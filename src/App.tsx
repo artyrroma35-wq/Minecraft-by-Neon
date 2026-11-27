@@ -1,0 +1,731 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnvilModal } from './components/AnvilModal';
+import { BeaconModal } from './components/BeaconModal';
+import { ChatConsole } from './components/ChatConsole';
+import { ChestModal } from './components/ChestModal';
+import { EnchantModal } from './components/EnchantModal';
+import { FurnaceModal } from './components/FurnaceModal';
+import { GameHud } from './components/GameHud';
+import { GameOverModal } from './components/GameOverModal';
+import { InventoryModal } from './components/InventoryModal';
+import { MobileControls } from './components/MobileControls';
+import { MultiplayerModal } from './components/MultiplayerModal';
+import { PauseModal } from './components/PauseModal';
+import { SmithingModal } from './components/SmithingModal';
+import { TitleScreen } from './components/TitleScreen';
+import { TradeModal } from './components/TradeModal';
+import { WorldMapModal } from './components/WorldMapModal';
+import {
+  GameMode,
+  hasSavedWorld,
+  HudSnapshot,
+  MinecraftEngine,
+} from './engine/MinecraftEngine';
+import { WeatherType } from './engine/sky';
+import { TOTAL_ADVANCEMENTS } from './game/advancements';
+import {
+  ArmorLoadout,
+  createEmptyArmorLoadout,
+  MAX_ARMOR_DEFENSE,
+  MAX_ARMOR_TOUGHNESS,
+} from './game/armor';
+import { AudioChannel, DEFAULT_AUDIO_SETTINGS } from './game/audioMixer';
+import { BeaconEffectId } from './game/beacon';
+import { BlockId } from './game/blocks';
+import { createStarterInventory, InventorySlot, SmeltRecipe } from './game/crafting';
+import { GraphicsQuality } from './game/dimensions';
+import { EnchantOption } from './game/enchanting';
+import { createRaidState } from './game/expansions';
+import {
+  COORDS_PREF_STORAGE_KEY,
+  parseCoordsVisiblePref,
+  serializeCoordsVisiblePref,
+} from './game/hudPrefs';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { auth, sanitizeCloudRoomCode } from './firebase';
+import { DimensionId } from './game/world';
+import { TradeOffer } from './game/trading';
+
+function detectMobileDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const narrow = window.innerWidth <= 900;
+  return coarse || narrow;
+}
+
+const INITIAL_HUD: HudSnapshot = {
+  appState: 'title',
+  mode: 'survival',
+  dimension: 'overworld',
+  graphicsQuality: 'high',
+  shaderPackEnabled: true,
+  seed: 'MINECRAFT-42',
+  hp: 20,
+  maxHp: 20,
+  hunger: 20,
+  maxHunger: 20,
+  oxygen: 10,
+  maxOxygen: 10,
+  armor: createEmptyArmorLoadout(),
+  armorDefense: 0,
+  maxArmorDefense: MAX_ARMOR_DEFENSE,
+  armorToughness: 0,
+  maxArmorToughness: MAX_ARMOR_TOUGHNESS,
+  xpLevel: 0,
+  xpProgress: 0,
+  selectedSlot: 0,
+  inventory: createStarterInventory(false),
+  offhandSlot: null,
+  x: 0,
+  y: 26,
+  z: 0,
+  facing: 'N',
+  headingDeg: 0,
+  biome: 'Plains',
+  timeLabel: 'Day',
+  weather: 'clear',
+  cameraView: 'first',
+  dayCount: 1,
+  flying: false,
+  gliding: false,
+  underwater: false,
+  inLava: false,
+  blockingWithShield: false,
+  ridingBoat: false,
+  ridingHorse: false,
+  ridingMinecart: false,
+  horseJumpCharge: 0,
+  spyglassZooming: false,
+  nowPlayingDisc: null,
+  activeBeacon: null,
+  beaconEffect: null,
+  bowCharge: 0,
+  attackCharge: 1,
+  portalOverlay: 0,
+  activeBoss: null,
+  statusEffects: [],
+  activeChestSlots: null,
+  activeEnchantBookshelves: 0,
+  damageFlash: 0,
+  pointerLocked: false,
+  targetBlockName: null,
+  targetInteractionHint: null,
+  arrowCount: 0,
+  miningProgress: 0,
+  blocksMined: 0,
+  blocksPlaced: 0,
+  mobsDefeated: 0,
+  usingCraftingTable: false,
+  hasCustomSpawn: false,
+  muted: false,
+  audioSettings: { ...DEFAULT_AUDIO_SETTINGS },
+  renderDistance: 3,
+  toastMessage: null,
+  advancementBanner: null,
+  advancementsUnlocked: 0,
+  advancementsTotal: TOTAL_ADVANCEMENTS,
+  pickupFeed: [],
+  hotbarPulseTokens: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+  backpackPulseToken: 0,
+  raid: createRaidState(),
+  totemFlash: 0,
+  darknessPulse: 0,
+  conduitActive: false,
+  heroOfVillage: false,
+  chatOpen: false,
+  chatMessages: [],
+  waypoints: [],
+  multiplayer: {
+    connected: false,
+    roomId: 'SURVIVAL-1',
+    roomSeed: 'MINECRAFT-42',
+    playerName: 'Стив',
+    errorMessage: null,
+    players: [],
+  },
+};
+
+export default function App() {
+  const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<MinecraftEngine | null>(null);
+  const manualTouchPrefRef = useRef<boolean>(false);
+  const manualMinimapPrefRef = useRef<boolean>(false);
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const pendingInviteRoomRef = useRef<string | null>(null);
+  const [saveExists, setSaveExists] = useState<boolean>(() => hasSavedWorld());
+  const [touchControlsEnabled, setTouchControlsEnabled] = useState<boolean>(() =>
+    detectMobileDevice(),
+  );
+  const [minimapVisible, setMinimapVisible] = useState<boolean>(() => !detectMobileDevice());
+  const [coordsVisible, setCoordsVisible] = useState<boolean>(() => {
+    try {
+      return parseCoordsVisiblePref(window.localStorage.getItem(COORDS_PREF_STORAGE_KEY), true);
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  const handleToggleCoords = useCallback(() => {
+    setCoordsVisible((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(COORDS_PREF_STORAGE_KEY, serializeCoordsVisiblePref(next));
+      } catch {
+        // Ignore storage quota / privacy restrictions
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => {
+      const mobile = detectMobileDevice();
+      if (!manualTouchPrefRef.current) {
+        setTouchControlsEnabled(mobile);
+      }
+      if (!manualMinimapPrefRef.current) {
+        setMinimapVisible(!mobile);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.code === 'KeyB') {
+        manualMinimapPrefRef.current = true;
+        setMinimapVisible((v) => !v);
+      } else if (e.code === 'F3') {
+        e.preventDefault();
+        handleToggleCoords();
+      }
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [handleToggleCoords]);
+
+  useEffect(() => {
+    const mount = canvasMountRef.current;
+    if (!mount) return;
+
+    const engine = new MinecraftEngine(mount, (snapshot) => {
+      setHud(snapshot);
+    });
+    engine.setTouchMode(detectMobileDevice());
+    engineRef.current = engine;
+
+    const params = new URLSearchParams(window.location.search);
+    const shadersParam = params.get('shaders');
+    if (shadersParam === '0' || shadersParam === 'false') {
+      engine.setShaderPackEnabled(false, false);
+    } else if (shadersParam === '1' || shadersParam === 'true') {
+      engine.setShaderPackEnabled(true, false);
+    }
+    const weatherParam = params.get('weather');
+    if (weatherParam === 'rain' || weatherParam === 'snow') {
+      engine.setWeather(weatherParam, true);
+    }
+    const timeParam = params.get('time');
+    if (timeParam === 'dawn' || timeParam === 'day' || timeParam === 'sunset' || timeParam === 'night') {
+      engine.setTimeOfDay(timeParam);
+    }
+    const inviteRoomParam = params.get('room');
+    if (inviteRoomParam && inviteRoomParam.trim().length > 0) {
+      const cleanCode = sanitizeCloudRoomCode(inviteRoomParam);
+      pendingInviteRoomRef.current = cleanCode;
+      engine.startGame('survival');
+      engine.openMultiplayer(cleanCode);
+    } else if (params.get('autostart') === '1') {
+      const modeParam = params.get('mode') === 'creative' ? 'creative' : 'survival';
+      engine.startGame(modeParam);
+      const dimParam = params.get('dimension');
+      if (dimParam === 'nether' || dimParam === 'end') {
+        engine.travelToDimension(dimParam);
+      }
+      if (params.get('look') === 'sun') {
+        engine.faceSun();
+      }
+    }
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  // Auto-join invited ?room=CODE room as soon as Firebase auth is ready & user is signed in
+  useEffect(() => {
+    const inviteCode = pendingInviteRoomRef.current;
+    if (!inviteCode || !authReady || !authUser || !engineRef.current) return;
+    pendingInviteRoomRef.current = null;
+    const displayName = authUser.displayName?.split(' ')[0]?.slice(0, 18) || 'Стив';
+    void engineRef.current.connectMultiplayer(inviteCode, displayName, true);
+  }, [authReady, authUser]);
+
+  useEffect(() => {
+    engineRef.current?.setTouchMode(touchControlsEnabled);
+  }, [touchControlsEnabled]);
+
+  const handleToggleTouchControls = useCallback(() => {
+    manualTouchPrefRef.current = true;
+    setTouchControlsEnabled((v) => !v);
+  }, []);
+
+  const handleToggleMinimap = useCallback(() => {
+    manualMinimapPrefRef.current = true;
+    setMinimapVisible((v) => !v);
+  }, []);
+
+  const getMinimapData = useCallback(() => {
+    return engineRef.current?.getMinimapData() ?? null;
+  }, []);
+
+  const handleStart = useCallback((mode: GameMode, seed: string) => {
+    engineRef.current?.startGame(mode, seed);
+  }, []);
+
+  const handleContinue = useCallback(() => {
+    engineRef.current?.loadSavedWorld();
+  }, []);
+
+  const handleSelectSlot = useCallback((idx: number) => {
+    engineRef.current?.selectHotbarSlot(idx);
+  }, []);
+
+  const handleOpenInventory = useCallback(() => {
+    engineRef.current?.openInventory(false);
+  }, []);
+
+  const handleOpenWorldMap = useCallback(() => {
+    engineRef.current?.openWorldMap();
+  }, []);
+
+  const handleOpenMultiplayer = useCallback(() => {
+    engineRef.current?.openMultiplayer();
+  }, []);
+
+  const handleOpenMultiplayerFromTitle = useCallback(() => {
+    engineRef.current?.startGame(hud.mode, hud.seed);
+    engineRef.current?.openMultiplayer();
+  }, [hud.mode, hud.seed]);
+
+  const handleOpenChat = useCallback(() => {
+    engineRef.current?.setChatOpen(true);
+  }, []);
+
+  const handleCloseChat = useCallback(() => {
+    engineRef.current?.setChatOpen(false);
+  }, []);
+
+  const handleSendChat = useCallback((text: string) => {
+    engineRef.current?.sendChatOrCommand(text);
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    engineRef.current?.toggleMute();
+  }, []);
+
+  const handleChangeAudioVolume = useCallback((channel: AudioChannel, value: number) => {
+    engineRef.current?.setAudioVolume(channel, value);
+  }, []);
+
+  const handlePause = useCallback(() => {
+    engineRef.current?.pauseGame();
+  }, []);
+
+  const handleResume = useCallback(() => {
+    engineRef.current?.resumeGame();
+  }, []);
+
+  const handleSave = useCallback(() => {
+    const ok = engineRef.current?.saveWorld();
+    if (ok) setSaveExists(true);
+  }, []);
+
+  const handleChangeMode = useCallback((mode: GameMode) => {
+    engineRef.current?.setGameMode(mode);
+  }, []);
+
+  const handleSetTime = useCallback((preset: 'dawn' | 'day' | 'sunset' | 'night') => {
+    engineRef.current?.setTimeOfDay(preset);
+  }, []);
+
+  const handleSetWeather = useCallback((weather: WeatherType) => {
+    engineRef.current?.setWeather(weather);
+  }, []);
+
+  const handleToggleCameraView = useCallback(() => {
+    engineRef.current?.toggleCameraView();
+  }, []);
+
+  const handleSmelt = useCallback((recipe: SmeltRecipe) => {
+    engineRef.current?.smeltRecipe(recipe);
+  }, []);
+
+  const handleChangeRenderDistance = useCallback((chunks: number) => {
+    engineRef.current?.setRenderDistance(chunks);
+  }, []);
+
+  const handleChangeGraphicsQuality = useCallback((quality: GraphicsQuality) => {
+    engineRef.current?.setGraphicsQuality(quality);
+  }, []);
+
+  const handleToggleShaderPack = useCallback(() => {
+    engineRef.current?.toggleShaderPack();
+  }, []);
+
+  const handleVillagerTrade = useCallback((offer: TradeOffer) => {
+    engineRef.current?.executeVillagerTrade(offer);
+  }, []);
+
+  const handleReturnToTitle = useCallback(() => {
+    const ok = engineRef.current?.saveWorld();
+    if (ok) setSaveExists(true);
+    engineRef.current?.returnToTitle();
+  }, []);
+
+  const handleUpdateInventory = useCallback((next: InventorySlot[]) => {
+    engineRef.current?.setInventory(next);
+  }, []);
+
+  const handleUpdateOffhand = useCallback((next: InventorySlot) => {
+    engineRef.current?.setOffhandSlot(next);
+  }, []);
+
+  const handleSwapOffhand = useCallback(() => {
+    engineRef.current?.swapOffhand();
+  }, []);
+
+  const handleVirtualMove = useCallback((fwd: number, strafe: number) => {
+    engineRef.current?.setVirtualMove(fwd, strafe);
+  }, []);
+
+  const handleVirtualJump = useCallback((held: boolean) => {
+    engineRef.current?.setVirtualJump(held);
+  }, []);
+
+  const handleVirtualSprint = useCallback((active: boolean) => {
+    engineRef.current?.setVirtualSprint(active);
+  }, []);
+
+  const handleVirtualSneak = useCallback((active: boolean) => {
+    engineRef.current?.setVirtualSneak(active);
+  }, []);
+
+  const handleVirtualMine = useCallback((held: boolean) => {
+    engineRef.current?.setVirtualMining(held);
+  }, []);
+
+  const handleVirtualUse = useCallback(() => {
+    engineRef.current?.triggerVirtualUse();
+  }, []);
+
+  const handleUpdateArmor = (next: ArmorLoadout) => {
+    engineRef.current?.setArmor(next);
+  };
+
+  const handleUpdateChest = (nextChest: InventorySlot[], nextInventory: InventorySlot[]) => {
+    engineRef.current?.updateActiveChest(nextChest, nextInventory);
+  };
+
+  const handleEnchantSlot = (slotIndex: number, option: EnchantOption) => {
+    engineRef.current?.enchantInventorySlot(slotIndex, option);
+  };
+
+  const handleAnvilForge = (primaryIdx: number, secondaryIdx: number | null, customName: string) => {
+    engineRef.current?.applyAnvilForge(primaryIdx, secondaryIdx, customName);
+  };
+
+  const handleBeaconEffect = (effect: BeaconEffectId | null) => {
+    engineRef.current?.setBeaconEffect(effect);
+  };
+
+  const handleSmithingUpgrade = useCallback((slotIdx: number) => {
+    engineRef.current?.applySmithingUpgrade(slotIdx);
+  }, []);
+
+  const handleSampleWorldMap = useCallback((radius: number) => {
+    return (
+      engineRef.current?.getWorldMapSample(radius) ?? {
+        size: 1,
+        centerX: 0,
+        centerZ: 0,
+        colors: ['#1e293b'],
+      }
+    );
+  }, []);
+
+  const handleAddWaypoint = useCallback((name: string, color?: string) => {
+    engineRef.current?.addWaypoint(name, color);
+  }, []);
+
+  const handleRemoveWaypoint = useCallback((id: string) => {
+    engineRef.current?.removeWaypoint(id);
+  }, []);
+
+  const handleTeleport = useCallback((x: number, y: number, z: number) => {
+    engineRef.current?.teleportTo(x, y, z);
+  }, []);
+
+  const handleConnectMultiplayer = useCallback(async (roomId: string, playerName: string, isPublic = true) => {
+    await engineRef.current?.connectMultiplayer(roomId, playerName, isPublic);
+  }, []);
+
+  const handleDisconnectMultiplayer = useCallback(() => {
+    engineRef.current?.disconnectMultiplayer();
+  }, []);
+
+  const handleTeleportToPlayer = useCallback((x: number, y: number, z: number, dimension: DimensionId) => {
+    engineRef.current?.teleportToPlayer(x, y, z, dimension);
+  }, []);
+
+  const handleGiveCreativeItem = (id: BlockId) => {
+    engineRef.current?.giveCreativeItem(id);
+  };
+
+  const handleRespawn = () => {
+    engineRef.current?.respawnPlayer();
+  };
+
+  return (
+    <main className="relative w-full h-full overflow-hidden bg-[#7db5ff] touch-game-surface">
+      {/* Isolated WebGL canvas container (never re-mounted on HUD updates) */}
+      <div
+        ref={canvasMountRef}
+        data-testid="voxel-canvas"
+        className="fixed inset-0 w-full h-full touch-game-surface"
+      />
+
+      {hud.appState === 'title' && (
+        <TitleScreen
+          initialMode={hud.mode}
+          initialSeed={hud.seed}
+          hasSave={saveExists}
+          onStart={handleStart}
+          onContinue={handleContinue}
+          onOpenMultiplayer={handleOpenMultiplayerFromTitle}
+        />
+      )}
+
+      {(hud.appState === 'playing' ||
+        hud.appState === 'inventory' ||
+        hud.appState === 'furnace' ||
+        hud.appState === 'chest' ||
+        hud.appState === 'enchant' ||
+        hud.appState === 'trade' ||
+        hud.appState === 'anvil' ||
+        hud.appState === 'beacon' ||
+        hud.appState === 'smithing' ||
+        hud.appState === 'multiplayer') && (
+        <GameHud
+          hud={hud}
+          touchControlsEnabled={touchControlsEnabled}
+          minimapVisible={minimapVisible}
+          coordsVisible={coordsVisible}
+          getMinimapData={getMinimapData}
+          onToggleTouchControls={handleToggleTouchControls}
+          onToggleCameraView={handleToggleCameraView}
+          onSelectSlot={handleSelectSlot}
+          onSwapOffhand={handleSwapOffhand}
+          onOpenInventory={handleOpenInventory}
+          onOpenWorldMap={handleOpenWorldMap}
+          onOpenMultiplayer={handleOpenMultiplayer}
+          onOpenChat={handleOpenChat}
+          onToggleMute={handleToggleMute}
+          onPause={handlePause}
+        />
+      )}
+
+      {hud.appState === 'playing' && (
+        <ChatConsole
+          open={hud.chatOpen}
+          messages={hud.chatMessages}
+          onSubmit={handleSendChat}
+          onClose={handleCloseChat}
+        />
+      )}
+
+      {hud.appState === 'playing' && touchControlsEnabled && (
+        <MobileControls
+          flying={hud.flying}
+          creative={hud.mode === 'creative'}
+          onMoveChange={handleVirtualMove}
+          onJumpChange={handleVirtualJump}
+          onSprintToggle={handleVirtualSprint}
+          onSneakChange={handleVirtualSneak}
+          onMineChange={handleVirtualMine}
+          onPlaceUse={handleVirtualUse}
+        />
+      )}
+
+      {hud.appState === 'inventory' && (
+        <InventoryModal
+          mode={hud.mode}
+          inventory={hud.inventory}
+          offhandSlot={hud.offhandSlot}
+          armor={hud.armor}
+          usingCraftingTable={hud.usingCraftingTable}
+          onUpdateInventory={handleUpdateInventory}
+          onUpdateOffhand={handleUpdateOffhand}
+          onUpdateArmor={handleUpdateArmor}
+          onGiveCreativeItem={handleGiveCreativeItem}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'furnace' && (
+        <FurnaceModal
+          inventory={hud.inventory}
+          onSmelt={handleSmelt}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'chest' && hud.activeChestSlots && (
+        <ChestModal
+          chestSlots={hud.activeChestSlots}
+          inventory={hud.inventory}
+          onUpdate={handleUpdateChest}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'enchant' && (
+        <EnchantModal
+          inventory={hud.inventory}
+          xpLevel={hud.xpLevel}
+          creative={hud.mode === 'creative'}
+          nearbyBookshelves={hud.activeEnchantBookshelves}
+          onEnchantSlot={handleEnchantSlot}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'trade' && (
+        <TradeModal
+          inventory={hud.inventory}
+          creative={hud.mode === 'creative'}
+          heroOfVillage={hud.heroOfVillage}
+          onTrade={handleVillagerTrade}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'anvil' && (
+        <AnvilModal
+          inventory={hud.inventory}
+          xpLevel={hud.xpLevel}
+          creative={hud.mode === 'creative'}
+          onForge={handleAnvilForge}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'beacon' && hud.activeBeacon && (
+        <BeaconModal
+          x={hud.activeBeacon.x}
+          y={hud.activeBeacon.y}
+          z={hud.activeBeacon.z}
+          tier={hud.activeBeacon.tier}
+          skyClear={hud.activeBeacon.skyClear}
+          currentEffect={hud.activeBeacon.effect}
+          onSelectEffect={handleBeaconEffect}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'smithing' && (
+        <SmithingModal
+          inventory={hud.inventory}
+          mode={hud.mode}
+          onUpgrade={handleSmithingUpgrade}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'worldmap' && (
+        <WorldMapModal
+          dimension={hud.dimension}
+          playerX={Math.round(hud.x)}
+          playerY={Math.round(hud.y)}
+          playerZ={Math.round(hud.z)}
+          headingDeg={hud.headingDeg}
+          waypoints={hud.waypoints}
+          remotePlayers={hud.multiplayer.players}
+          sampleMap={handleSampleWorldMap}
+          onAddWaypoint={handleAddWaypoint}
+          onRemoveWaypoint={handleRemoveWaypoint}
+          onTeleport={handleTeleport}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'multiplayer' && (
+        <MultiplayerModal
+          authUser={authUser}
+          authReady={authReady}
+          connected={hud.multiplayer.connected}
+          roomId={hud.multiplayer.roomId}
+          roomSeed={hud.multiplayer.roomSeed}
+          playerName={hud.multiplayer.playerName}
+          errorMessage={hud.multiplayer.errorMessage}
+          players={hud.multiplayer.players}
+          onConnect={handleConnectMultiplayer}
+          onDisconnect={handleDisconnectMultiplayer}
+          onTeleportToPlayer={handleTeleportToPlayer}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'paused' && (
+        <PauseModal
+          hud={hud}
+          touchControlsEnabled={touchControlsEnabled}
+          minimapVisible={minimapVisible}
+          coordsVisible={coordsVisible}
+          onToggleTouchControls={handleToggleTouchControls}
+          onToggleCameraView={handleToggleCameraView}
+          onToggleMinimap={handleToggleMinimap}
+          onToggleCoords={handleToggleCoords}
+          onOpenWorldMap={handleOpenWorldMap}
+          onOpenMultiplayer={handleOpenMultiplayer}
+          onSetWeather={handleSetWeather}
+          onToggleMute={handleToggleMute}
+          onChangeAudioVolume={handleChangeAudioVolume}
+          onResume={handleResume}
+          onSave={handleSave}
+          onChangeMode={handleChangeMode}
+          onSetTime={handleSetTime}
+          onChangeGraphicsQuality={handleChangeGraphicsQuality}
+          onToggleShaderPack={handleToggleShaderPack}
+          onChangeRenderDistance={handleChangeRenderDistance}
+          onReturnToTitle={handleReturnToTitle}
+        />
+      )}
+
+      {hud.appState === 'gameover' && (
+        <GameOverModal
+          hud={hud}
+          onRespawn={handleRespawn}
+          onReturnToTitle={handleReturnToTitle}
+        />
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Minecraft",
+  "description": "A full-featured 3D voxel sandbox game with procedural biomes, mining, building, crafting, day/night cycles, mobs, and Survival and Creative modes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

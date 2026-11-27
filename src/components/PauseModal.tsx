@@ -1,0 +1,342 @@
+import { GameMode, HudSnapshot } from '../engine/MinecraftEngine';
+import { WeatherType } from '../engine/sky';
+import { AudioChannel } from '../game/audioMixer';
+import { GraphicsQuality } from '../game/dimensions';
+import { tTime } from '../game/i18n';
+
+interface PauseModalProps {
+  hud: HudSnapshot;
+  touchControlsEnabled: boolean;
+  minimapVisible: boolean;
+  coordsVisible: boolean;
+  onToggleTouchControls: () => void;
+  onToggleCameraView: () => void;
+  onToggleMinimap: () => void;
+  onToggleCoords: () => void;
+  onOpenWorldMap: () => void;
+  onOpenMultiplayer: () => void;
+  onSetWeather: (weather: WeatherType) => void;
+  onToggleMute: () => void;
+  onChangeAudioVolume: (channel: AudioChannel, value: number) => void;
+  onResume: () => void;
+  onSave: () => void;
+  onChangeMode: (mode: GameMode) => void;
+  onSetTime: (preset: 'dawn' | 'day' | 'sunset' | 'night') => void;
+  onChangeGraphicsQuality: (quality: GraphicsQuality) => void;
+  onToggleShaderPack: () => void;
+  onChangeRenderDistance: (chunks: number) => void;
+  onReturnToTitle: () => void;
+}
+
+export function PauseModal({
+  hud,
+  touchControlsEnabled,
+  minimapVisible,
+  coordsVisible,
+  onToggleTouchControls,
+  onToggleCameraView,
+  onToggleMinimap,
+  onToggleCoords,
+  onOpenWorldMap,
+  onOpenMultiplayer,
+  onSetWeather,
+  onToggleMute,
+  onChangeAudioVolume,
+  onResume,
+  onSave,
+  onChangeMode,
+  onSetTime,
+  onChangeGraphicsQuality,
+  onToggleShaderPack,
+  onChangeRenderDistance,
+  onReturnToTitle,
+}: PauseModalProps) {
+  return (
+    <div
+      className="fixed inset-0 z-30 flex items-center justify-center p-4"
+      style={{ backgroundColor: 'rgba(10, 12, 16, 0.72)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Пауза"
+    >
+      <div className="mc-panel w-full max-w-[440px] p-4 sm:p-5 flex flex-col gap-3 max-h-[92vh] overflow-y-auto">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-pixel text-base sm:text-lg text-[#242424]">Пауза</h2>
+          <span className="font-mono-num text-xs font-semibold text-[#4a4a4a] truncate">
+            Сид: {hud.seed}
+          </span>
+        </div>
+
+        {/* Compact session metrics */}
+        <div className="grid grid-cols-4 gap-1.5 p-2 bg-[#b2b2b2] border-2 border-[#757575] text-center">
+          <div>
+            <div className="font-pixel text-sm text-[#1e1e1e] font-mono-num">{hud.blocksMined}</div>
+            <div className="text-[10px] font-medium text-[#4a4a4a]">Добыто</div>
+          </div>
+          <div>
+            <div className="font-pixel text-sm text-[#1e1e1e] font-mono-num">{hud.blocksPlaced}</div>
+            <div className="text-[10px] font-medium text-[#4a4a4a]">Построено</div>
+          </div>
+          <div>
+            <div className="font-pixel text-sm text-[#1e1e1e] font-mono-num">День {hud.dayCount}</div>
+            <div className="text-[10px] font-medium text-[#4a4a4a]">{tTime(hud.timeLabel)}</div>
+          </div>
+          <div>
+            <div className="font-pixel text-sm text-[#1e1e1e] font-mono-num">
+              {hud.advancementsUnlocked}/{hud.advancementsTotal}
+            </div>
+            <div className="text-[10px] font-medium text-[#4a4a4a]">Цели</div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onResume}
+          className="mc-btn-primary w-full py-3 font-pixel text-sm cursor-pointer whitespace-nowrap"
+        >
+          Вернуться в игру
+        </button>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={onOpenWorldMap}
+            className="mc-btn py-2.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
+          >
+            Карта мира [M]
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenMultiplayer}
+            className={`${hud.multiplayer.connected ? 'mc-btn-primary' : 'mc-btn'} py-2.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap`}
+          >
+            {hud.multiplayer.connected ? `Кооп (${hud.multiplayer.players.length + 1})` : 'Сетевая игра'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={onSave}
+            className="mc-btn py-2.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
+          >
+            Сохранить мир
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChangeMode(hud.mode === 'survival' ? 'creative' : 'survival')}
+            className="mc-btn py-2.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
+          >
+            Режим: {hud.mode === 'survival' ? 'Выживание' : 'Творч.'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onToggleCoords}
+            aria-pressed={coordsVisible}
+            data-testid="toggle-coords-btn"
+            className={`${coordsVisible ? 'mc-btn-primary' : 'mc-btn'} py-2.5 px-2.5 font-pixel text-[11px] cursor-pointer whitespace-nowrap`}
+          >
+            Коорд.: {coordsVisible ? 'ВКЛ' : 'ВЫКЛ'}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleMinimap}
+            aria-pressed={minimapVisible}
+            className="mc-btn py-2.5 px-2.5 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
+          >
+            Миникарта: {minimapVisible ? 'ВКЛ' : 'ВЫКЛ'}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleCameraView}
+            className="mc-btn py-2.5 px-2.5 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
+          >
+            Вид: {hud.cameraView === 'third' ? '3-е лицо' : '1-е лицо'}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleTouchControls}
+            aria-pressed={touchControlsEnabled}
+            className="mc-btn py-2.5 px-2.5 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
+          >
+            Сенсор: {touchControlsEnabled ? 'ВКЛ' : 'ВЫКЛ'}
+          </button>
+        </div>
+
+        {/* Time of Day & Weather quick controls */}
+        <div className="flex flex-col gap-1.5">
+          <span className="font-pixel text-[11px] text-[#3b3b3b]">Время суток и погода</span>
+          <div className="grid grid-cols-4 gap-1.5">
+            <button
+              type="button"
+              onClick={() => onSetTime('dawn')}
+              className="mc-btn py-2 font-pixel text-[10px] cursor-pointer"
+            >
+              Рассвет
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetTime('day')}
+              className="mc-btn py-2 font-pixel text-[10px] cursor-pointer"
+            >
+              День
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetTime('sunset')}
+              className="mc-btn py-2 font-pixel text-[10px] cursor-pointer"
+            >
+              Закат
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetTime('night')}
+              className="mc-btn py-2 font-pixel text-[10px] cursor-pointer"
+            >
+              Ночь
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={() => onSetWeather('clear')}
+              className={`${hud.weather === 'clear' ? 'mc-btn-primary' : 'mc-btn'} py-2 font-pixel text-xs cursor-pointer`}
+            >
+              Ясно
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetWeather('rain')}
+              className={`${hud.weather === 'rain' ? 'mc-btn-primary' : 'mc-btn'} py-2 font-pixel text-xs cursor-pointer`}
+            >
+              Дождь
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetWeather('snow')}
+              className={`${hud.weather === 'snow' ? 'mc-btn-primary' : 'mc-btn'} py-2 font-pixel text-xs cursor-pointer`}
+            >
+              Снег
+            </button>
+          </div>
+        </div>
+
+        {/* Audio Mixer */}
+        <div className="flex flex-col gap-1.5 pt-1 border-t border-[#8a8a8a]/50">
+          <div className="flex items-center justify-between">
+            <span className="font-pixel text-[11px] text-[#3b3b3b]">Аудио-микшер</span>
+            <button
+              type="button"
+              onClick={onToggleMute}
+              className={`${hud.muted ? 'mc-btn' : 'mc-btn-primary'} py-1 px-2.5 font-pixel text-[10px] cursor-pointer`}
+            >
+              {hud.muted ? 'Звук: ВЫКЛ' : 'Звук: ВКЛ'}
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+            {(
+              [
+                ['master', 'Общая'],
+                ['sfx', 'Эффекты'],
+                ['ambient', 'Окружение'],
+                ['music', 'Музыка'],
+              ] as const
+            ).map(([channel, label]) => {
+              const pct = Math.round(hud.audioSettings[channel] * 100);
+              return (
+                <div key={channel} className="flex flex-col gap-0.5">
+                  <label
+                    htmlFor={`audio-${channel}`}
+                    className="flex items-center justify-between text-[10px] font-pixel text-[#3b3b3b]"
+                  >
+                    <span>{label}</span>
+                    <span className="font-mono-num">{pct}%</span>
+                  </label>
+                  <input
+                    id={`audio-${channel}`}
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={pct}
+                    onChange={(e) => onChangeAudioVolume(channel, Number(e.target.value) / 100)}
+                    className="w-full accent-[#4c8c38] cursor-pointer"
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Graphics Quality Preset & BSL Shaderpack */}
+        <div className="flex flex-col gap-1.5 pt-1 border-t border-[#8a8a8a]/50">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-pixel text-[11px] text-[#3b3b3b]">Графика и шейдеры</span>
+            <button
+              type="button"
+              onClick={onToggleShaderPack}
+              aria-pressed={hud.shaderPackEnabled}
+              data-testid="toggle-shaders-btn"
+              className={`${hud.shaderPackEnabled ? 'mc-btn-primary' : 'mc-btn'} py-1 px-2.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+            >
+              Шейдеры: {hud.shaderPackEnabled ? 'BSL ВКЛ' : 'ВЫКЛ'}
+            </button>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5" data-testid="graphics-quality-presets">
+            {(
+              [
+                ['low', 'Низк.'],
+                ['medium', 'Средн.'],
+                ['high', 'Высок.'],
+                ['ultra', 'Ультра'],
+              ] as const
+            ).map(([q, label]) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => onChangeGraphicsQuality(q)}
+                aria-pressed={hud.graphicsQuality === q}
+                className={`${hud.graphicsQuality === q ? 'mc-btn-primary' : 'mc-btn'} py-1.5 font-pixel text-[10px] cursor-pointer`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Render Distance */}
+        <div className="flex items-center justify-between gap-3 pt-1">
+          <label htmlFor="render-dist" className="font-pixel text-[11px] text-[#3b3b3b]">
+            Дальность: {hud.renderDistance} чанк.
+          </label>
+          <input
+            id="render-dist"
+            type="range"
+            min={2}
+            max={6}
+            step={1}
+            value={hud.renderDistance}
+            onChange={(e) => onChangeRenderDistance(Number(e.target.value))}
+            className="w-32 accent-[#4c8c38] cursor-pointer"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={onReturnToTitle}
+          className="mc-btn w-full py-2.5 font-pixel text-xs cursor-pointer mt-1 whitespace-nowrap"
+        >
+          Сохранить и выйти в меню
+        </button>
+      </div>
+    </div>
+  );
+}

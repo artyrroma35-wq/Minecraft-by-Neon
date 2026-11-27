@@ -1,0 +1,278 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-pixel: 'Silkscreen', 'JetBrains Mono', monospace;
+    --font-ui: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-pixel {
+  font-family: var(--font-pixel);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Authentic Minecraft stone-beveled button styling (zero backdrop-filter) */
+.mc-btn {
+  background-color: #727272;
+  border: 2px solid #1e1e1e;
+  box-shadow:
+    inset 2px 2px 0px #a8a8a8,
+    inset -2px -3px 0px #4c4c4c,
+    0 3px 0 rgba(0, 0, 0, 0.35);
+  color: #f3f3f3;
+  text-shadow: 2px 2px 0px #2b2b2b;
+  transition: background-color 110ms ease, transform 80ms ease;
+}
+
+.mc-btn:hover:not(:disabled) {
+  background-color: #7d8ba8;
+  box-shadow:
+    inset 2px 2px 0px #b7c4e0,
+    inset -2px -3px 0px #4f5c78,
+    0 3px 0 rgba(0, 0, 0, 0.4);
+  color: #ffffa0;
+}
+
+.mc-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow:
+    inset 2px 2px 0px #4c4c4c,
+    inset -2px -2px 0px #969696;
+}
+
+.mc-btn:disabled {
+  background-color: #4d4d4d;
+  color: #969696;
+  box-shadow:
+    inset 2px 2px 0px #636363,
+    inset -2px -2px 0px #333333;
+  cursor: not-allowed;
+}
+
+.mc-btn-primary {
+  background-color: #4c8c38;
+  border: 2px solid #192d13;
+  box-shadow:
+    inset 2px 2px 0px #7ec464,
+    inset -2px -3px 0px #2e5d21,
+    0 3px 0 rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  text-shadow: 2px 2px 0px #1f3c16;
+  transition: background-color 110ms ease, transform 80ms ease;
+}
+
+.mc-btn-primary:hover:not(:disabled) {
+  background-color: #5ba443;
+  box-shadow:
+    inset 2px 2px 0px #94da7a,
+    inset -2px -3px 0px #366d27,
+    0 3px 0 rgba(0, 0, 0, 0.5);
+  color: #ffffb8;
+}
+
+.mc-btn-primary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Classic stone inventory panel */
+.mc-panel {
+  background-color: #c6c6c6;
+  border: 3px solid #1a1a1a;
+  box-shadow:
+    inset 3px 3px 0px #ffffff,
+    inset -3px -3px 0px #555555,
+    0 14px 36px rgba(0, 0, 0, 0.55);
+  color: #2b2b2b;
+}
+
+/* Deep deepslate dark stone panel for high-contrast modals */
+.mc-panel-dark {
+  background-color: #1c2028;
+  border: 3px solid #0b0d12;
+  box-shadow:
+    inset 2px 2px 0px rgba(255, 255, 255, 0.14),
+    inset -2px -2px 0px rgba(0, 0, 0, 0.65),
+    0 16px 40px rgba(0, 0, 0, 0.72);
+  color: #f8fafc;
+}
+
+.mc-slot {
+  background-color: #8b8b8b;
+  border-top: 2px solid #373737;
+  border-left: 2px solid #373737;
+  border-right: 2px solid #ffffff;
+  border-bottom: 2px solid #ffffff;
+}
+
+.mc-slot:hover {
+  background-color: #a4a4a4;
+}
+
+.mc-hotbar-slot {
+  background-color: rgba(28, 28, 30, 0.72);
+  border: 2px solid #3f3f44;
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.55), inset -1px -1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.mc-hotbar-slot-active {
+  background-color: rgba(48, 48, 52, 0.85);
+  border: 3px solid #f4f4f0;
+  box-shadow:
+    0 0 0 2px #1a1a1a,
+    inset 2px 2px 0 rgba(255, 255, 255, 0.3);
+}
+
+.mc-text-shadow {
+  text-shadow: 2px 2px 0px rgba(0, 0, 0, 0.85);
+}
+
+@keyframes splashPulse {
+  0%, 100% {
+    transform: rotate(-14deg) scale(1);
+  }
+  50% {
+    transform: rotate(-14deg) scale(1.06);
+  }
+}
+
+.mc-splash {
+  animation: splashPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes mcPickupPop {
+  0% {
+    transform: translateY(6px) scale(0.68);
+  }
+  42% {
+    transform: translateY(-4px) scale(1.24);
+  }
+  72% {
+    transform: translateY(1px) scale(0.95);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mcPickupRing {
+  0% {
+    opacity: 0.95;
+    box-shadow: inset 0 0 0 2px #ffe066, 0 0 10px rgba(255, 224, 102, 0.75);
+  }
+  100% {
+    opacity: 0;
+    box-shadow: inset 0 0 0 2px rgba(255, 224, 102, 0), 0 0 0 rgba(255, 224, 102, 0);
+  }
+}
+
+@keyframes mcPickupFeedIn {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.88);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.mc-pickup-pop {
+  animation: mcPickupPop 360ms cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
+}
+
+.mc-pickup-ring {
+  animation: mcPickupRing 420ms ease-out forwards;
+}
+
+.mc-pickup-feed-item {
+  animation: mcPickupFeedIn 280ms cubic-bezier(0.22, 1.2, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-splash {
+    animation: none;
+    transform: rotate(-14deg);
+  }
+  .mc-pickup-pop,
+  .mc-pickup-ring,
+  .mc-pickup-feed-item {
+    animation: none;
+  }
+}
+
+/* Mobile touch ergonomics: prevent accidental scroll, double-tap zoom, and callouts */
+.touch-game-surface {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.mc-touch-btn {
+  background-color: rgba(42, 44, 48, 0.58);
+  border: 2px solid rgba(20, 20, 24, 0.78);
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 255, 255, 0.22),
+    inset -2px -2px 0 rgba(0, 0, 0, 0.35);
+  color: rgba(255, 255, 255, 0.92);
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 80ms ease, transform 70ms ease;
+}
+
+.mc-touch-btn-active,
+.mc-touch-btn:active {
+  background-color: rgba(94, 156, 62, 0.82);
+  border-color: rgba(235, 255, 220, 0.9);
+  color: #ffffff;
+  transform: scale(0.95);
+}
+
+.mc-touch-action-mine {
+  background-color: rgba(168, 56, 46, 0.74);
+  border: 2px solid rgba(28, 12, 12, 0.85);
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 196, 190, 0.32),
+    inset -2px -2px 0 rgba(90, 22, 18, 0.55);
+  color: #ffffff;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mc-touch-action-place {
+  background-color: rgba(66, 134, 52, 0.76);
+  border: 2px solid rgba(16, 36, 14, 0.85);
+  box-shadow:
+    inset 2px 2px 0 rgba(186, 242, 168, 0.32),
+    inset -2px -2px 0 rgba(34, 76, 26, 0.55);
+  color: #ffffff;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}

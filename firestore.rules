@@ -1,0 +1,256 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Reusable hardened global primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 2 && code.size() <= 24 && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isValidDimension(dim) {
+      return dim is string && dim.size() >= 3 && dim.size() <= 16 && (dim == 'overworld' || dim == 'nether' || dim == 'end');
+    }
+
+    function isValidHexColor(hex) {
+      return hex is string && hex.size() == 7 && hex.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function roomExists(roomId) {
+      return exists(/databases/$(database)/documents/rooms/$(roomId));
+    }
+
+    function isRoomMember(roomId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid));
+    }
+
+    function isRoomHost(roomId) {
+      return isSignedIn() && get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid;
+    }
+
+    // Pillar 2: Standalone Validation Blueprints (called on both create and update)
+    function isValidRoom(data) {
+      return data.keys().hasAll(['roomId', 'seed', 'hostUid', 'hostName', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'seed', 'hostUid', 'hostName', 'isPublic', 'createdAt', 'updatedAt'])
+        && isValidRoomCode(data.roomId)
+        && data.seed is string && data.seed.size() >= 1 && data.seed.size() <= 48 && data.seed.matches('^[A-Za-z0-9_\\- ]+$')
+        && isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 24
+        && data.isPublic is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlayer(data) {
+      return data.keys().hasAll([
+          'uid', 'roomId', 'name', 'color', 'dimension',
+          'x', 'y', 'z', 'yaw', 'pitch',
+          'heldItem', 'swinging', 'gliding', 'sneaking', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'roomId', 'name', 'color', 'dimension',
+          'x', 'y', 'z', 'yaw', 'pitch',
+          'heldItem', 'swinging', 'gliding', 'sneaking', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidRoomCode(data.roomId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 24
+        && isValidHexColor(data.color)
+        && isValidDimension(data.dimension)
+        && data.x is number && data.x >= -100000 && data.x <= 100000
+        && data.y is number && data.y >= -64 && data.y <= 512
+        && data.z is number && data.z >= -100000 && data.z <= 100000
+        && data.yaw is number && data.yaw >= -1000 && data.yaw <= 1000
+        && data.pitch is number && data.pitch >= -4 && data.pitch <= 4
+        && data.heldItem is int && data.heldItem >= -1 && data.heldItem <= 255
+        && data.swinging is bool
+        && data.gliding is bool
+        && data.sneaking is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBlockDelta(data) {
+      return data.keys().hasAll(['roomId', 'authorUid', 'dimension', 'x', 'y', 'z', 'blockId', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'authorUid', 'dimension', 'x', 'y', 'z', 'blockId', 'updatedAt'])
+        && isValidRoomCode(data.roomId)
+        && isValidId(data.authorUid)
+        && data.authorUid == request.auth.uid
+        && isValidDimension(data.dimension)
+        && data.x is int && data.x >= -100000 && data.x <= 100000
+        && data.y is int && data.y >= 1 && data.y <= 63
+        && data.z is int && data.z >= -100000 && data.z <= 100000
+        && data.blockId is int && data.blockId >= 0 && data.blockId <= 255
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['roomId', 'senderUid', 'senderName', 'color', 'text', 'kind', 'createdAt'])
+        && data.keys().hasOnly(['roomId', 'senderUid', 'senderName', 'color', 'text', 'kind', 'createdAt'])
+        && isValidRoomCode(data.roomId)
+        && isValidId(data.senderUid)
+        && data.senderUid == request.auth.uid
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 24
+        && isValidHexColor(data.color)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 240
+        && data.kind is string && data.kind.size() >= 1 && data.kind.size() <= 16 && (data.kind == 'player' || data.kind == 'system')
+        && data.createdAt is timestamp;
+    }
+
+    // Collection 1: /rooms/{roomId}
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isValidRoomCode(roomId);
+      allow list: if isSignedIn() && existing().isPublic == true;
+
+      allow create: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && isValidRoom(incoming())
+        && incoming().roomId == roomId
+        && incoming().hostUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && isValidRoom(incoming())
+        && incoming().roomId == existing().roomId
+        && incoming().seed == existing().seed
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Host settings update
+          (existing().hostUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isPublic', 'hostName', 'updatedAt']))
+          ||
+          // Action: Member activity touch
+          (isRoomMember(roomId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && existing().hostUid == request.auth.uid;
+
+      // Collection 2: /rooms/{roomId}/players/{playerId}
+      match /players/{playerId} {
+        allow get: if isSignedIn() && isValidRoomCode(roomId) && isValidId(playerId) && roomExists(roomId);
+        allow list: if isSignedIn() && existing().roomId == roomId;
+
+        allow create: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidId(playerId)
+          && playerId == request.auth.uid
+          && isValidPlayer(incoming())
+          && incoming().roomId == roomId
+          && incoming().updatedAt == request.time
+          && roomExists(roomId);
+
+        allow update: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidId(playerId)
+          && playerId == request.auth.uid
+          && isValidPlayer(incoming())
+          && incoming().uid == existing().uid
+          && incoming().roomId == existing().roomId
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Live pose & presence heartbeat
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'color', 'dimension', 'x', 'y', 'z',
+              'yaw', 'pitch', 'heldItem', 'swinging', 'gliding', 'sneaking', 'updatedAt'
+            ])
+          )
+          && roomExists(roomId);
+
+        allow delete: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidId(playerId)
+          && (playerId == request.auth.uid || isRoomHost(roomId));
+      }
+
+      // Collection 3: /rooms/{roomId}/blocks/{blockId}
+      match /blocks/{blockId} {
+        allow get: if isSignedIn() && isValidRoomCode(roomId) && isValidId(blockId) && isRoomMember(roomId);
+        allow list: if isSignedIn() && existing().roomId == roomId;
+
+        allow create: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidId(blockId)
+          && isValidBlockDelta(incoming())
+          && incoming().roomId == roomId
+          && incoming().updatedAt == request.time
+          && roomExists(roomId)
+          && isRoomMember(roomId);
+
+        allow update: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidId(blockId)
+          && isValidBlockDelta(incoming())
+          && incoming().roomId == existing().roomId
+          && incoming().dimension == existing().dimension
+          && incoming().x == existing().x
+          && incoming().y == existing().y
+          && incoming().z == existing().z
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Modify block at coordinates
+            incoming().diff(existing()).affectedKeys().hasOnly(['blockId', 'authorUid', 'updatedAt'])
+          )
+          && roomExists(roomId)
+          && isRoomMember(roomId);
+
+        allow delete: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidId(blockId)
+          && isRoomHost(roomId);
+      }
+
+      // Collection 4: /rooms/{roomId}/messages/{messageId}
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidRoomCode(roomId) && isValidId(messageId) && isRoomMember(roomId);
+        allow list: if isSignedIn() && existing().roomId == roomId;
+
+        allow create: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming())
+          && incoming().roomId == roomId
+          && incoming().createdAt == request.time
+          && roomExists(roomId)
+          && isRoomMember(roomId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidId(messageId)
+          && (existing().senderUid == request.auth.uid || isRoomHost(roomId));
+      }
+    }
+  }
+}

@@ -1,0 +1,292 @@
+{
+  "entities": {
+    "MultiplayerRoom": {
+      "title": "MultiplayerRoom",
+      "description": "A persistent cross-device Minecraft co-op world room with synchronized seed.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Unique uppercase room code used to join or share."
+        },
+        "seed": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[A-Za-z0-9_\\- ]+$",
+          "description": "Deterministic world generation seed shared by all players in the room."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the room creator."
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Display name of the room host."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the room appears in the public room directory."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest room activity."
+        }
+      },
+      "required": [
+        "roomId",
+        "seed",
+        "hostUid",
+        "hostName",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Live 3D presence and pose state for a connected player in a room.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Parent room ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Player display name."
+        },
+        "color": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Avatar shirt and map pin hex color."
+        },
+        "dimension": {
+          "type": "string",
+          "enum": ["overworld", "nether", "end"],
+          "description": "Current dimension the player is in."
+        },
+        "x": {
+          "type": "number",
+          "description": "World X coordinate."
+        },
+        "y": {
+          "type": "number",
+          "description": "World Y coordinate."
+        },
+        "z": {
+          "type": "number",
+          "description": "World Z coordinate."
+        },
+        "yaw": {
+          "type": "number",
+          "description": "Horizontal look yaw in radians."
+        },
+        "pitch": {
+          "type": "number",
+          "description": "Vertical look pitch in radians."
+        },
+        "heldItem": {
+          "type": "number",
+          "description": "BlockId currently held in main hand (-1 if empty)."
+        },
+        "swinging": {
+          "type": "boolean",
+          "description": "Whether the player is swinging their tool or weapon."
+        },
+        "gliding": {
+          "type": "boolean",
+          "description": "Whether the player is gliding with Elytra."
+        },
+        "sneaking": {
+          "type": "boolean",
+          "description": "Whether the player is sneaking."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last heartbeat/pose update."
+        }
+      },
+      "required": [
+        "uid",
+        "roomId",
+        "name",
+        "color",
+        "dimension",
+        "x",
+        "y",
+        "z",
+        "yaw",
+        "pitch",
+        "heldItem",
+        "swinging",
+        "gliding",
+        "sneaking",
+        "updatedAt"
+      ]
+    },
+    "RoomBlockDelta": {
+      "title": "RoomBlockDelta",
+      "description": "Persistent voxel block placement or destruction in a multiplayer room.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Parent room ID."
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the player who last edited this block."
+        },
+        "dimension": {
+          "type": "string",
+          "enum": ["overworld", "nether", "end"],
+          "description": "Dimension where the block resides."
+        },
+        "x": {
+          "type": "number",
+          "description": "Integer block X coordinate."
+        },
+        "y": {
+          "type": "number",
+          "description": "Integer block Y coordinate (1..63)."
+        },
+        "z": {
+          "type": "number",
+          "description": "Integer block Z coordinate."
+        },
+        "blockId": {
+          "type": "number",
+          "description": "Voxel BlockId value (0..255)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the block edit."
+        }
+      },
+      "required": [
+        "roomId",
+        "authorUid",
+        "dimension",
+        "x",
+        "y",
+        "z",
+        "blockId",
+        "updatedAt"
+      ]
+    },
+    "RoomChatMessage": {
+      "title": "RoomChatMessage",
+      "description": "A persistent chat or system event message in a multiplayer room.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Parent room ID."
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the message author."
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Display name of the sender."
+        },
+        "color": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Sender tag color."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "description": "Message text content."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["player", "system"],
+          "description": "Message category."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was sent."
+        }
+      },
+      "required": [
+        "roomId",
+        "senderUid",
+        "senderName",
+        "color",
+        "text",
+        "kind",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/MultiplayerRoom" },
+      "description": "Multiplayer room metadata, synchronized world seed, and visibility."
+    },
+    "/rooms/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Active player membership and live 3D pose documents inside a room."
+    },
+    "/rooms/{roomId}/blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/RoomBlockDelta" },
+      "description": "Persistent real-time block edits inside a room."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomChatMessage" },
+      "description": "Persistent real-time chat messages inside a room."
+    }
+  }
+}
