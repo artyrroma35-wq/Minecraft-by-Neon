@@ -34,6 +34,14 @@ import {
   stepPlayerPhysics,
 } from '../game/physics';
 import { raycastVoxel, raycastVoxelInto, VoxelHit } from '../game/raycast';
+import {
+  blockOffsetToLatLng,
+  computeLiveGeoElevationM,
+  getGeoArchetypeHeight,
+  getGeoArchetypeLabelRu,
+  type GeoWorldPlace,
+  type GeoWorldProfile,
+} from '../game/geoWorld';
 import { AdaptivePerformanceController, SpatialHashGrid2D } from '../game/perfOptimizer';
 import { AudioChannel, AudioSettings, getMovementSfxKind } from '../game/audioMixer';
 import {
@@ -203,6 +211,11 @@ export type AppState =
   | 'smithing'
   | 'worldmap'
   | 'multiplayer'
+  | 'gdrive'
+  | 'gsheets'
+  | 'gmail'
+  | 'gmaps'
+  | 'workspace'
   | 'paused'
   | 'gameover';
 export type CameraView = 'first' | 'third';
@@ -296,6 +309,19 @@ export interface HudSnapshot {
   chatOpen: boolean;
   chatMessages: ChatMessage[];
   waypoints: WorldWaypoint[];
+  geoLocation: {
+    placeName: string;
+    lat: number;
+    lng: number;
+    realElevationM: number;
+    minElevationM: number;
+    maxElevationM: number;
+    placesCount: number;
+    hasRoute: boolean;
+    temperatureC: number | null;
+    localTimeLabel: string | null;
+    conditionText: string | null;
+  } | null;
   multiplayer: {
     connected: boolean;
     roomId: string;
@@ -569,6 +595,11 @@ export class MinecraftEngine {
   private chatOpen = false;
   private chatHadPointerLock = false;
   private overlayHadPointerLock = false;
+  private gdriveOpenedFromTitle = false;
+  private gsheetsOpenedFromTitle = false;
+  private gmailOpenedFromTitle = false;
+  private gmapsOpenedFromTitle = false;
+  private workspaceOpenedFromTitle = false;
   private chatMessages: ChatMessage[] = [
     {
       id: 'welcome-sys',
@@ -580,6 +611,8 @@ export class MinecraftEngine {
     },
   ];
   private waypoints: WorldWaypoint[] = [];
+  private geoProfile: GeoWorldProfile | null = null;
+  private geoMarkerGroup: THREE.Group | null = null;
   private mpConnected = false;
   private mpRoomId = 'SURVIVAL-1';
   private mpRoomSeed = 'MINECRAFT-42';
@@ -1833,6 +1866,31 @@ export class MinecraftEngine {
   }
 
   resumeGame(): void {
+    if (this.appState === 'gdrive' && this.gdriveOpenedFromTitle) {
+      this.gdriveOpenedFromTitle = false;
+      this.returnToTitle();
+      return;
+    }
+    if (this.appState === 'gsheets' && this.gsheetsOpenedFromTitle) {
+      this.gsheetsOpenedFromTitle = false;
+      this.returnToTitle();
+      return;
+    }
+    if (this.appState === 'gmail' && this.gmailOpenedFromTitle) {
+      this.gmailOpenedFromTitle = false;
+      this.returnToTitle();
+      return;
+    }
+    if (this.appState === 'gmaps' && this.gmapsOpenedFromTitle) {
+      this.gmapsOpenedFromTitle = false;
+      this.returnToTitle();
+      return;
+    }
+    if (this.appState === 'workspace' && this.workspaceOpenedFromTitle) {
+      this.workspaceOpenedFromTitle = false;
+      this.returnToTitle();
+      return;
+    }
     if (
       this.appState === 'paused' ||
       this.appState === 'inventory' ||
@@ -1844,7 +1902,12 @@ export class MinecraftEngine {
       this.appState === 'beacon' ||
       this.appState === 'smithing' ||
       this.appState === 'worldmap' ||
-      this.appState === 'multiplayer'
+      this.appState === 'multiplayer' ||
+      this.appState === 'gdrive' ||
+      this.appState === 'gsheets' ||
+      this.appState === 'gmail' ||
+      this.appState === 'gmaps' ||
+      this.appState === 'workspace'
     ) {
       this.clearAllInputs();
       this.chatOpen = false;
@@ -1874,7 +1937,12 @@ export class MinecraftEngine {
       this.appState === 'beacon' ||
       this.appState === 'smithing' ||
       this.appState === 'worldmap' ||
-      this.appState === 'multiplayer'
+      this.appState === 'multiplayer' ||
+      this.appState === 'gdrive' ||
+      this.appState === 'gsheets' ||
+      this.appState === 'gmail' ||
+      this.appState === 'gmaps' ||
+      this.appState === 'workspace'
     ) {
       this.clearAllInputs();
       this.chatOpen = false;
@@ -1908,7 +1976,12 @@ export class MinecraftEngine {
       this.appState === 'beacon' ||
       this.appState === 'smithing' ||
       this.appState === 'worldmap' ||
-      this.appState === 'multiplayer'
+      this.appState === 'multiplayer' ||
+      this.appState === 'gdrive' ||
+      this.appState === 'gsheets' ||
+      this.appState === 'gmail' ||
+      this.appState === 'gmaps' ||
+      this.appState === 'workspace'
     ) {
       this.resumeGame();
     }
@@ -2115,6 +2188,100 @@ export class MinecraftEngine {
     this.emitHud(true);
   }
 
+  openGoogleDrive(): void {
+    if (this.appState === 'gdrive') {
+      this.resumeGame();
+      return;
+    }
+    this.gdriveOpenedFromTitle = this.appState === 'title';
+    this.clearAllInputs();
+    this.chatOpen = false;
+    this.appState = 'gdrive';
+    this.exitPointerLockSafe();
+    this.syncDocumentState();
+    this.emitHud(true);
+  }
+
+  openGoogleSheets(): void {
+    if (this.appState === 'gsheets') {
+      this.resumeGame();
+      return;
+    }
+    this.gsheetsOpenedFromTitle =
+      this.appState === 'title' ||
+      (this.appState === 'workspace' && this.workspaceOpenedFromTitle) ||
+      (this.appState === 'gmail' && this.gmailOpenedFromTitle);
+    this.workspaceOpenedFromTitle = false;
+    this.gmailOpenedFromTitle = false;
+    this.clearAllInputs();
+    this.chatOpen = false;
+    this.appState = 'gsheets';
+    this.exitPointerLockSafe();
+    this.syncDocumentState();
+    this.emitHud(true);
+  }
+
+  openGmail(): void {
+    if (this.appState === 'gmail') {
+      this.resumeGame();
+      return;
+    }
+    this.gmailOpenedFromTitle =
+      this.appState === 'title' ||
+      (this.appState === 'workspace' && this.workspaceOpenedFromTitle) ||
+      (this.appState === 'gsheets' && this.gsheetsOpenedFromTitle);
+    this.workspaceOpenedFromTitle = false;
+    this.gsheetsOpenedFromTitle = false;
+    this.clearAllInputs();
+    this.chatOpen = false;
+    this.appState = 'gmail';
+    this.exitPointerLockSafe();
+    this.syncDocumentState();
+    this.emitHud(true);
+  }
+
+  openGoogleMaps(): void {
+    if (this.appState === 'gmaps') {
+      this.resumeGame();
+      return;
+    }
+    this.gmapsOpenedFromTitle =
+      this.appState === 'title' ||
+      (this.appState === 'workspace' && this.workspaceOpenedFromTitle) ||
+      (this.appState === 'gsheets' && this.gsheetsOpenedFromTitle) ||
+      (this.appState === 'gmail' && this.gmailOpenedFromTitle);
+    this.workspaceOpenedFromTitle = false;
+    this.gsheetsOpenedFromTitle = false;
+    this.gmailOpenedFromTitle = false;
+    this.clearAllInputs();
+    this.chatOpen = false;
+    this.appState = 'gmaps';
+    this.exitPointerLockSafe();
+    this.syncDocumentState();
+    this.emitHud(true);
+  }
+
+  openGoogleWorkspace(): void {
+    if (this.appState === 'workspace') {
+      this.resumeGame();
+      return;
+    }
+    this.workspaceOpenedFromTitle =
+      this.appState === 'title' ||
+      (this.appState === 'gsheets' && this.gsheetsOpenedFromTitle) ||
+      (this.appState === 'gmail' && this.gmailOpenedFromTitle) ||
+      (this.appState === 'gmaps' && this.gmapsOpenedFromTitle);
+    this.gsheetsOpenedFromTitle = false;
+    this.gmailOpenedFromTitle = false;
+    this.gmapsOpenedFromTitle = false;
+    this.clearAllInputs();
+    this.chatOpen = false;
+    this.appState = 'workspace';
+    this.exitPointerLockSafe();
+    this.syncDocumentState();
+    this.emitHud(true);
+  }
+
   async connectMultiplayer(roomId: string, playerName: string, isPublic = true): Promise<void> {
     this.mpRoomId = roomId.trim().toUpperCase() || 'SURVIVAL-1';
     this.mpPlayerName = playerName.trim() || 'Стив';
@@ -2200,6 +2367,27 @@ export class MinecraftEngine {
     this.waypoints = this.waypoints.filter((w) => w.id !== id);
     saveWaypoints(this.waypoints);
     this.emitHud(true);
+  }
+
+  importWaypoints(incoming: WorldWaypoint[]): number {
+    const existingKeys = new Set(
+      this.waypoints.map((w) => `${w.name.toLowerCase()}|${w.x}|${w.y}|${w.z}|${w.dimension}`),
+    );
+    const toAdd: WorldWaypoint[] = [];
+    for (const wp of incoming) {
+      const key = `${wp.name.toLowerCase()}|${wp.x}|${wp.y}|${wp.z}|${wp.dimension}`;
+      if (!existingKeys.has(key)) {
+        existingKeys.add(key);
+        toAdd.push(wp);
+      }
+    }
+    if (toAdd.length > 0) {
+      this.waypoints = [...this.waypoints, ...toAdd].slice(-60);
+      saveWaypoints(this.waypoints);
+      this.showToast(`Импортировано меток из Google Таблиц: ${toAdd.length}`);
+      this.emitHud(true);
+    }
+    return toAdd.length;
   }
 
   teleportTo(x: number, y: number, z: number): void {
@@ -2751,6 +2939,9 @@ export class MinecraftEngine {
       this.showToast('Возвращение в Обычный мир!');
     }
 
+    if (this.geoMarkerGroup) {
+      this.geoMarkerGroup.visible = target === 'overworld';
+    }
     this.rebuildInitialChunks();
     this.sound.playAdvancement();
     this.spawnParticles(this.player.x, this.player.y + 1.1, this.player.z, '#c084fc', 24);
@@ -2815,7 +3006,141 @@ export class MinecraftEngine {
     this.emitHud(true);
   }
 
-  resetWorldWithSeed(seed: string, mode: GameMode = this.mode): void {
+  private clearGeoPlaceMarkers(): void {
+    if (!this.geoMarkerGroup) return;
+    this.geoMarkerGroup.traverse((obj) => {
+      if (obj instanceof THREE.Sprite) {
+        const mat = obj.material as THREE.SpriteMaterial;
+        mat.map?.dispose();
+        mat.dispose();
+      } else if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        const mat = obj.material;
+        if (Array.isArray(mat)) {
+          mat.forEach((m) => m.dispose());
+        } else {
+          mat.dispose();
+        }
+      }
+    });
+    this.scene.remove(this.geoMarkerGroup);
+    this.geoMarkerGroup = null;
+  }
+
+  private createGeoPlaceSignSprite(
+    title: string,
+    subtitle: string,
+    accentHex: string,
+  ): THREE.Sprite {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Outer shadow frame
+      ctx.fillStyle = 'rgba(10, 14, 22, 0.86)';
+      ctx.fillRect(8, 10, 496, 104);
+
+      // Accent top bar + crisp voxel border
+      ctx.fillStyle = accentHex;
+      ctx.fillRect(8, 10, 496, 8);
+      ctx.strokeStyle = accentHex;
+      ctx.lineWidth = 4;
+      ctx.strokeRect(10, 12, 492, 100);
+
+      // Subtle inner highlight line
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(16, 22, 480, 84);
+
+      // Title
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold 31px "Segoe UI", system-ui, -apple-system, sans-serif';
+      const clippedTitle = title.length > 26 ? `${title.slice(0, 25)}…` : title;
+      ctx.fillStyle = '#020617';
+      ctx.fillText(clippedTitle, 258, 56);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(clippedTitle, 256, 54);
+
+      // Subtitle (category / rating / distance)
+      ctx.font = '600 21px "Segoe UI", system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(subtitle, 256, 91);
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.minFilter = THREE.LinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    const material = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      fog: false,
+    });
+    const sprite = new THREE.Sprite(material);
+    sprite.scale.set(8.4, 2.1, 1);
+    sprite.renderOrder = 10;
+    return sprite;
+  }
+
+  private rebuildGeoPlaceMarkers(profile: GeoWorldProfile): void {
+    this.clearGeoPlaceMarkers();
+    const group = new THREE.Group();
+    group.name = 'GeoPlaceMarkers';
+
+    const addLandmarkBeam = (x: number, baseY: number, z: number, colorHex: string, height = 26) => {
+      const geo = new THREE.CylinderGeometry(0.14, 0.24, height, 6, 1, true);
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(colorHex),
+        transparent: true,
+        opacity: 0.18,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+      });
+      const beam = new THREE.Mesh(geo, mat);
+      beam.position.set(x + 0.5, baseY + height * 0.5, z + 0.5);
+      beam.renderOrder = 6;
+      group.add(beam);
+    };
+
+    const majorTypes = new Set<GeoWorldPlace['archetype']>(['landmark', 'skyscraper', 'worship', 'civic']);
+
+    for (const place of profile.places) {
+      const surfY = Math.max(SEA_LEVEL + 1, this.overworldWorld.getSurfaceHeightAt(place.x, place.z));
+      const structH = getGeoArchetypeHeight(place.archetype);
+      const ratingPart = typeof place.rating === 'number' ? `★ ${place.rating.toFixed(1)} · ` : '';
+      const distPart = place.distanceMeters > 0 ? `${place.distanceMeters} м` : 'рядом';
+      const subtitle = `${ratingPart}${getGeoArchetypeLabelRu(place.archetype)} · ${distPart}`;
+
+      const sprite = this.createGeoPlaceSignSprite(place.name, subtitle, place.color);
+      sprite.position.set(place.x + 0.5, surfY + structH + 2.5, place.z + 0.5);
+      group.add(sprite);
+
+      if (majorTypes.has(place.archetype)) {
+        addLandmarkBeam(place.x, surfY + Math.max(2, structH - 2), place.z, place.color, 26);
+      }
+    }
+
+    group.visible = this.dimension === 'overworld';
+    this.scene.add(group);
+    this.geoMarkerGroup = group;
+  }
+
+  resetWorldFromGeoProfile(profile: GeoWorldProfile, mode: GameMode = this.mode): void {
+    this.resetWorldWithSeed(profile.seed, mode, profile);
+    this.gmapsOpenedFromTitle = false;
+    this.appState = 'playing';
+    this.emitHud(true);
+  }
+
+  resetWorldWithSeed(seed: string, mode: GameMode = this.mode, geoProfile?: GeoWorldProfile): void {
     for (const rec of this.chunkMeshes.values()) {
       this.disposeChunkMesh(rec);
     }
@@ -2826,6 +3151,7 @@ export class MinecraftEngine {
     this.clearBoats();
     this.clearMinecarts();
     this.clearBeaconBeams();
+    this.clearGeoPlaceMarkers();
     this.dismountHorse();
     this.stopActiveJukebox(false);
     this.campfireCooks.length = 0;
@@ -2852,7 +3178,8 @@ export class MinecraftEngine {
     this.endReturnPortalOpened = false;
 
     this.mode = mode;
-    this.overworldWorld = new VoxelWorld(seed, 'overworld');
+    this.geoProfile = geoProfile ?? null;
+    this.overworldWorld = new VoxelWorld(seed, 'overworld', geoProfile);
     this.netherWorld = new VoxelWorld(`${seed}-NETHER`, 'nether');
     this.endWorld = new VoxelWorld(`${seed}-END`, 'end');
     this.endDragon = createInitialEndDragonState(END_ISLAND_BASE_Y);
@@ -2877,73 +3204,132 @@ export class MinecraftEngine {
     this.blocksMined = 0;
     this.blocksPlaced = 0;
     this.mobsDefeated = 0;
-    this.sky.timeOfDay = 0.22;
+    if (geoProfile?.syncEnvironment && geoProfile.environment) {
+      this.sky.timeOfDay = geoProfile.environment.minecraftTimeOfDay;
+      this.sky.setWeather(geoProfile.environment.minecraftWeather, true);
+    } else {
+      this.sky.timeOfDay = 0.22;
+      this.sky.setWeather('clear', true);
+    }
     this.sky.dayCount = 1;
-    this.sky.setWeather('clear', true);
     this.weatherSystem.clear();
 
     this.rebuildInitialChunks();
     this.mobs.spawnInitialPassiveMobs(this.world, spawn.x, spawn.z);
+
+    if (geoProfile) {
+      this.rebuildGeoPlaceMarkers(geoProfile);
+      // Tilt spawn view gently upward so the hero landmark tower, glowing beacon & 3D holographic sign frame cleanly
+      if (geoProfile.places.length > 0) {
+        this.player.pitch = 0.24;
+      }
+
+      // Populate named Overworld waypoints for every real Google Maps place built into this world
+      const nonGeoWaypoints = this.waypoints.filter((w) => !w.id.startsWith('geo-'));
+      const centerNorm = geoProfile.placeName.trim().toLowerCase();
+      const hasMatchingPlace = geoProfile.places.some(
+        (p) => p.name.trim().toLowerCase() === centerNorm,
+      );
+      const centerWaypoint: WorldWaypoint[] = hasMatchingPlace
+        ? []
+        : [
+            {
+              id: `geo-center-${Date.now()}`,
+              name: geoProfile.placeName.slice(0, 24),
+              x: 0,
+              y: Math.round(spawn.y),
+              z: 0,
+              dimension: 'overworld',
+              color: '#facc15',
+            },
+          ];
+      const geoWaypoints: WorldWaypoint[] = [
+        ...centerWaypoint,
+        ...geoProfile.places.map((p, idx) => {
+          const py = Math.max(SEA_LEVEL + 2, this.overworldWorld.getSurfaceHeightAt(p.x, p.z) + 2);
+          return {
+            id: `geo-place-${Date.now()}-${idx}`,
+            name: p.name.slice(0, 24),
+            x: p.x,
+            y: py,
+            z: p.z,
+            dimension: 'overworld' as const,
+            color: p.color,
+          };
+        }),
+      ];
+      this.waypoints = [...nonGeoWaypoints, ...geoWaypoints].slice(-60);
+      saveWaypoints(this.waypoints);
+
+      const elevText = geoProfile.hasRealElevation
+        ? `рельеф ${Math.round(geoProfile.minElevationM)}…${Math.round(geoProfile.maxElevationM)} м`
+        : 'рельеф местности';
+      const routeText = geoProfile.routePoints.length >= 2 ? ', дорога по маршруту проложена' : '';
+      const envPart =
+        geoProfile.syncEnvironment && geoProfile.environment
+          ? `, время ${geoProfile.environment.localTimeLabel}${
+              typeof geoProfile.environment.temperatureC === 'number'
+                ? ` (${geoProfile.environment.temperatureC > 0 ? '+' : ''}${Math.round(geoProfile.environment.temperatureC)}°C)`
+                : ''
+            }`
+          : '';
+      const summary = `Построен 3D-мир «${geoProfile.placeName}»: ${elevText}, объектов рядом: ${geoProfile.places.length}${routeText}${envPart}. Нажмите M для карты объектов!`;
+      this.pushSystemChat(summary);
+      this.showToast(`3D-мир «${geoProfile.placeName}» построен (${geoProfile.places.length} мест рядом)!`);
+    }
+
     this.updateHeldViewmodel();
     this.emitHud(true);
   }
 
-  saveWorld(): boolean {
-    try {
-      const data: SavedWorldData = {
-        seed: this.world.seed,
-        mode: this.mode,
-        player: {
-          x: this.player.x,
-          y: this.player.y,
-          z: this.player.z,
-          yaw: this.player.yaw,
-          pitch: this.player.pitch,
-        },
-        spawnPoint: this.customSpawn ?? undefined,
-        weather: this.sky.weather,
-        openedChests: Array.from(this.openedChests),
-        chests: serializeChests(this.chestStorages),
-        advancements: Array.from(this.unlockedAdvancements),
-        hp: this.hp,
-        hunger: this.hunger,
-        xpLevel: this.xpLevel,
-        xpProgress: this.xpProgress,
-        timeOfDay: this.sky.timeOfDay,
-        dayCount: this.sky.dayCount,
-        inventory: this.inventory,
-        offhandSlot: this.offhandSlot,
-        beacons: Array.from(this.beaconBeams.values()).map((b) => ({
-          x: b.x,
-          y: b.y,
-          z: b.z,
-          effect: b.effect,
-        })),
-        armor: { ...this.armor },
-        selectedSlot: this.selectedSlot,
-        blocksMined: this.blocksMined,
-        blocksPlaced: this.blocksPlaced,
-        mobsDefeated: this.mobsDefeated,
-        modifications: this.world.exportModifications(),
-      };
-      localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(data));
-      this.showToast('Мир сохранён!');
-      this.emitHud(true);
-      return true;
-    } catch {
-      this.showToast('Не удалось сохранить мир');
-      return false;
-    }
+  exportWorldSnapshot(): SavedWorldData {
+    return {
+      seed: this.world.seed,
+      mode: this.mode,
+      player: {
+        x: this.player.x,
+        y: this.player.y,
+        z: this.player.z,
+        yaw: this.player.yaw,
+        pitch: this.player.pitch,
+      },
+      spawnPoint: this.customSpawn ?? undefined,
+      weather: this.sky.weather,
+      openedChests: Array.from(this.openedChests),
+      chests: serializeChests(this.chestStorages),
+      advancements: Array.from(this.unlockedAdvancements),
+      hp: this.hp,
+      hunger: this.hunger,
+      xpLevel: this.xpLevel,
+      xpProgress: this.xpProgress,
+      timeOfDay: this.sky.timeOfDay,
+      dayCount: this.sky.dayCount,
+      inventory: this.inventory,
+      offhandSlot: this.offhandSlot,
+      beacons: Array.from(this.beaconBeams.values()).map((b) => ({
+        x: b.x,
+        y: b.y,
+        z: b.z,
+        effect: b.effect,
+      })),
+      armor: { ...this.armor },
+      selectedSlot: this.selectedSlot,
+      blocksMined: this.blocksMined,
+      blocksPlaced: this.blocksPlaced,
+      mobsDefeated: this.mobsDefeated,
+      modifications: this.world.exportModifications(),
+    };
   }
 
-  loadSavedWorld(): boolean {
+  importWorldSnapshot(data: SavedWorldData, toastLabel?: string): boolean {
     try {
-      const raw = localStorage.getItem(SAVE_STORAGE_KEY);
-      if (!raw) return false;
-      const data = JSON.parse(raw) as SavedWorldData;
+      this.gdriveOpenedFromTitle = false;
+      this.gsheetsOpenedFromTitle = false;
+      this.gmailOpenedFromTitle = false;
+      this.gmapsOpenedFromTitle = false;
+      this.workspaceOpenedFromTitle = false;
       this.resetWorldWithSeed(data.seed || 'MINECRAFT-42', data.mode || 'survival');
       this.world.importModifications(data.modifications || []);
-      // Rebuild modified chunks
       for (const chunk of this.world.getLoadedChunks()) {
         if (chunk.dirty) {
           this.buildAndAttachChunk(chunk.cx, chunk.cz);
@@ -2990,8 +3376,43 @@ export class MinecraftEngine {
       }
       this.updateHeldViewmodel();
       this.startGame(this.mode);
-      this.showToast('Сохранённый мир загружен!');
+      this.showToast(toastLabel ? `Загружен мир из Google Диска: «${toastLabel}»!` : 'Сохранённый мир загружен!');
       return true;
+    } catch {
+      return false;
+    }
+  }
+
+  captureScreenshotBlob(): Promise<Blob | null> {
+    this.postPipeline.render();
+    return new Promise((resolve) => {
+      try {
+        this.renderer.domElement.toBlob((blob) => resolve(blob), 'image/png');
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  saveWorld(): boolean {
+    try {
+      const data = this.exportWorldSnapshot();
+      localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(data));
+      this.showToast('Мир сохранён!');
+      this.emitHud(true);
+      return true;
+    } catch {
+      this.showToast('Не удалось сохранить мир');
+      return false;
+    }
+  }
+
+  loadSavedWorld(): boolean {
+    try {
+      const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+      if (!raw) return false;
+      const data = JSON.parse(raw) as SavedWorldData;
+      return this.importWorldSnapshot(data);
     } catch {
       return false;
     }
@@ -3080,7 +3501,12 @@ export class MinecraftEngine {
         this.appState === 'beacon' ||
         this.appState === 'smithing' ||
         this.appState === 'worldmap' ||
-        this.appState === 'multiplayer'
+        this.appState === 'multiplayer' ||
+        this.appState === 'gdrive' ||
+        this.appState === 'gsheets' ||
+        this.appState === 'gmail' ||
+        this.appState === 'gmaps' ||
+        this.appState === 'workspace'
       ) {
         this.resumeGame();
       } else if (this.appState === 'playing') {
@@ -7703,6 +8129,37 @@ export class MinecraftEngine {
       chatOpen: this.chatOpen,
       chatMessages: [...this.chatMessages],
       waypoints: [...this.waypoints],
+      geoLocation:
+        this.geoProfile && this.dimension === 'overworld'
+          ? (() => {
+              const liveLatLng = blockOffsetToLatLng(
+                this.geoProfile.centerLat,
+                this.geoProfile.centerLng,
+                this.player.x,
+                this.player.z,
+                this.geoProfile.metersPerBlock,
+              );
+              const liveElev = computeLiveGeoElevationM(
+                this.geoProfile,
+                this.player.x,
+                this.player.y,
+                this.player.z,
+              );
+              return {
+                placeName: this.geoProfile.placeName,
+                lat: liveLatLng.lat,
+                lng: liveLatLng.lng,
+                realElevationM: liveElev,
+                minElevationM: Math.round(this.geoProfile.minElevationM),
+                maxElevationM: Math.round(this.geoProfile.maxElevationM),
+                placesCount: this.geoProfile.places.length,
+                hasRoute: this.geoProfile.routePoints.length >= 2,
+                temperatureC: this.geoProfile.environment?.temperatureC ?? null,
+                localTimeLabel: this.geoProfile.environment?.localTimeLabel ?? null,
+                conditionText: this.geoProfile.environment?.conditionText ?? null,
+              };
+            })()
+          : null,
       multiplayer: {
         connected: this.mpConnected,
         roomId: this.mpRoomId,
@@ -7746,6 +8203,7 @@ export class MinecraftEngine {
     this.clearBoats();
     this.clearMinecarts();
     this.clearBeaconBeams();
+    this.clearGeoPlaceMarkers();
     this.stopActiveJukebox(false);
     this.mobs.clearAll();
     this.multiplayer?.dispose();

@@ -158,8 +158,8 @@ service cloud.firestore {
 
       // Collection 2: /rooms/{roomId}/players/{playerId}
       match /players/{playerId} {
-        allow get: if isSignedIn() && isValidRoomCode(roomId) && isValidId(playerId) && roomExists(roomId);
-        allow list: if isSignedIn() && existing().roomId == roomId;
+        allow get: if isSignedIn() && isValidRoomCode(roomId) && isValidId(playerId) && roomExists(roomId) && (playerId == request.auth.uid || isRoomMember(roomId));
+        allow list: if isSignedIn() && isRoomMember(roomId) && existing().roomId == roomId;
 
         allow create: if isVerifiedUser()
           && isValidRoomCode(roomId)
@@ -196,7 +196,7 @@ service cloud.firestore {
       // Collection 3: /rooms/{roomId}/blocks/{blockId}
       match /blocks/{blockId} {
         allow get: if isSignedIn() && isValidRoomCode(roomId) && isValidId(blockId) && isRoomMember(roomId);
-        allow list: if isSignedIn() && existing().roomId == roomId;
+        allow list: if isSignedIn() && isRoomMember(roomId) && existing().roomId == roomId;
 
         allow create: if isVerifiedUser()
           && isValidRoomCode(roomId)
@@ -233,7 +233,7 @@ service cloud.firestore {
       // Collection 4: /rooms/{roomId}/messages/{messageId}
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidRoomCode(roomId) && isValidId(messageId) && isRoomMember(roomId);
-        allow list: if isSignedIn() && existing().roomId == roomId;
+        allow list: if isSignedIn() && isRoomMember(roomId) && existing().roomId == roomId;
 
         allow create: if isVerifiedUser()
           && isValidRoomCode(roomId)

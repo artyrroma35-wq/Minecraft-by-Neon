@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -5,25 +6,58 @@ import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   MultiplayerRoomState,
+  isValidWorldDimension,
   sanitizeRoomId,
   type ClientToServerMsg,
   type ServerToClientMsg,
 } from './src/game/multiplayerProtocol.ts';
+import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import {
+  createRateLimiter,
+  isAllowedRequestOrigin,
+  securityHeadersMiddleware,
+} from './src/middleware/security.ts';
+import { getOrCreateUser } from './src/db/users.ts';
+import {
+  QuotaExceededError,
+  createUserWaypoint,
+  deleteUserSavedWorld,
+  deleteUserWaypoint,
+  getUserPlayerStats,
+  getUserSavedWorldById,
+  listUserSavedWorlds,
+  listUserWaypoints,
+  saveUserWorld,
+  upsertUserPlayerStats,
+} from './src/db/worlds.ts';
+import {
+  parsePositiveIntId,
+  parseSaveWorldBody,
+  parseStatsBody,
+  parseWaypointBody,
+} from './src/services/cloudSavesValidation.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const WS_MAX_PAYLOAD_BYTES = 16 * 1024;
+const WS_MAX_CONNECTIONS_PER_IP = 12;
+const WS_MAX_MSGS_PER_SECOND = 40;
+
 interface ClientSession {
   ws: WebSocket;
+  ip: string;
   playerId: string;
   roomId: string | null;
   name: string;
+  msgWindowStart: number;
+  msgWindowCount: number;
 }
 
-const roomState = new MultiplayerRoomState();
+const roomState = new MultiplayerRoomState({ maxRooms: 200, maxPlayersPerRoom: 32 });
 const sessions = new Map<WebSocket, ClientSession>();
 const roomSockets = new Map<string, Set<WebSocket>>();
-let playerSeq = 1;
+const wsConnectionsByIp = new Map<string, number>();
 
 function sendMsg(ws: WebSocket, msg: ServerToClientMsg): void {
   if (ws.readyState === WebSocket.OPEN) {
@@ -65,16 +99,384 @@ function detachSession(session: ClientSession): void {
   }
 }
 
+function cleanupSocketConnection(ws: WebSocket, session: ClientSession): void {
+  if (!sessions.has(ws)) return;
+  detachSession(session);
+  sessions.delete(ws);
+  const current = wsConnectionsByIp.get(session.ip) ?? 0;
+  if (current <= 1) {
+    wsConnectionsByIp.delete(session.ip);
+  } else {
+    wsConnectionsByIp.set(session.ip, current - 1);
+  }
+}
+
 async function startServer(): Promise<void> {
   const app = express();
-  app.use(express.json());
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(securityHeadersMiddleware);
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, rooms: roomState.listRooms().length });
+  // Strict 64 KB default JSON limit; 5 MB is allowed ONLY on POST /api/cloud/worlds
+  const smallJsonParser = express.json({ limit: '64kb' });
+  const worldSaveJsonParser = express.json({ limit: '5mb' });
+
+  const generalApiLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 90,
+    keyPrefix: 'general',
+  });
+  const mapsConfigLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 30,
+    keyPrefix: 'maps-config',
+  });
+  const mapsEnvironmentLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 30,
+    keyPrefix: 'maps-env',
+  });
+  const cloudApiLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 60,
+    keyPrefix: 'cloud',
   });
 
-  app.get('/api/rooms', (_req, res) => {
-    res.json({ rooms: roomState.listRooms() });
+  app.get('/api/health', generalApiLimiter.middleware, (_req, res) => {
+    const summary = roomState.getSummary();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, rooms: summary.activeRooms });
+  });
+
+  // Expose only aggregate room/player counts without revealing private room codes
+  app.get('/api/rooms', generalApiLimiter.middleware, (_req, res) => {
+    const summary = roomState.getSummary();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      activeRooms: summary.activeRooms,
+      totalPlayers: summary.totalPlayers,
+    });
+  });
+
+  app.get('/api/maps-config', mapsConfigLimiter.middleware, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!isAllowedRequestOrigin(req)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+    const apiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
+    res.json({ apiKey });
+  });
+
+  app.get('/api/maps/environment', mapsEnvironmentLimiter.middleware, async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      return res.status(400).json({ error: 'Invalid lat/lng coordinates' });
+    }
+
+    const now = new Date();
+    const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60;
+    const solarHour = (((utcHours + lng / 15) % 24) + 24) % 24;
+    const fallbackHour = Math.floor(solarHour);
+    const fallbackMin = Math.floor((solarHour - fallbackHour) * 60);
+    const fallbackTimeLabel = `${String(fallbackHour).padStart(2, '0')}:${String(fallbackMin).padStart(2, '0')}`;
+
+    const apiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
+    if (!apiKey) {
+      return res.json({
+        source: 'solar-fallback',
+        temperatureC: null,
+        conditionType: 'CLEAR',
+        conditionText: null,
+        isDaytime: solarHour >= 6 && solarHour < 19,
+        localHour: solarHour,
+        localTimeLabel: fallbackTimeLabel,
+        timeZoneId: null,
+      });
+    }
+
+    try {
+      const url = new URL('https://weather.googleapis.com/v1/currentConditions:lookup');
+      url.searchParams.set('key', apiKey);
+      url.searchParams.set('location.latitude', lat.toFixed(5));
+      url.searchParams.set('location.longitude', lng.toFixed(5));
+      url.searchParams.set('unitsSystem', 'METRIC');
+      url.searchParams.set('languageCode', 'ru');
+
+      const weatherRes = await fetch(url.toString(), {
+        method: 'GET',
+        headers: {
+          'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+        },
+        signal: AbortSignal.timeout(4500),
+      });
+
+      if (weatherRes.status === 429) {
+        return res.status(429).json({ quotaExceeded: true, error: 'RESOURCE_EXHAUSTED' });
+      }
+
+      if (!weatherRes.ok) {
+        return res.json({
+          source: 'solar-fallback',
+          temperatureC: null,
+          conditionType: 'CLEAR',
+          conditionText: null,
+          isDaytime: solarHour >= 6 && solarHour < 19,
+          localHour: solarHour,
+          localTimeLabel: fallbackTimeLabel,
+          timeZoneId: null,
+        });
+      }
+
+      const data = (await weatherRes.json()) as {
+        timeZone?: { id?: string };
+        isDaytime?: boolean;
+        weatherCondition?: { type?: string; description?: { text?: string } };
+        temperature?: { degrees?: number };
+      };
+
+      const timeZoneId = data.timeZone?.id ?? null;
+      let localHour = solarHour;
+      let localTimeLabel = fallbackTimeLabel;
+      if (timeZoneId) {
+        try {
+          const parts = new Intl.DateTimeFormat('en-GB', {
+            timeZone: timeZoneId,
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          }).formatToParts(now);
+          const h = Number(parts.find((p) => p.type === 'hour')?.value);
+          const m = Number(parts.find((p) => p.type === 'minute')?.value);
+          if (Number.isFinite(h) && Number.isFinite(m)) {
+            localHour = (h % 24) + m / 60;
+            localTimeLabel = `${String(h % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+          }
+        } catch {
+          // Keep solar fallback time
+        }
+      }
+
+      return res.json({
+        source: 'google-weather',
+        temperatureC:
+          typeof data.temperature?.degrees === 'number' ? Math.round(data.temperature.degrees) : null,
+        conditionType: data.weatherCondition?.type ?? 'CLEAR',
+        conditionText: data.weatherCondition?.description?.text ?? null,
+        isDaytime: typeof data.isDaytime === 'boolean' ? data.isDaytime : localHour >= 6 && localHour < 19,
+        localHour,
+        localTimeLabel,
+        timeZoneId,
+      });
+    } catch {
+      return res.json({
+        source: 'solar-fallback',
+        temperatureC: null,
+        conditionType: 'CLEAR',
+        conditionText: null,
+        isDaytime: solarHour >= 6 && solarHour < 19,
+        localHour: solarHour,
+        localTimeLabel: fallbackTimeLabel,
+        timeZoneId: null,
+      });
+    }
+  });
+
+  async function resolveSqlUser(req: AuthRequest) {
+    const uid = req.user?.uid;
+    if (!uid) {
+      throw new Error('Unauthorized');
+    }
+    const email = req.user?.email || `${uid}@firebase.local`;
+    const displayName = typeof req.user?.name === 'string' ? req.user.name : null;
+    return getOrCreateUser(uid, email, displayName);
+  }
+
+  app.use('/api/cloud', cloudApiLimiter.middleware, (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+
+  app.get('/api/cloud/me', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await resolveSqlUser(req);
+      const [worlds, stats] = await Promise.all([
+        listUserSavedWorlds(user.id),
+        getUserPlayerStats(user.id),
+      ]);
+      res.json({
+        user: {
+          id: user.id,
+          uid: user.uid,
+          email: user.email,
+          displayName: user.displayName,
+        },
+        worlds,
+        stats,
+      });
+    } catch (error: unknown) {
+      console.error('Error in GET /api/cloud/me:', error instanceof Error ? error.message : 'unknown');
+      res.status(500).json({ error: 'Failed to load profile' });
+    }
+  });
+
+  app.get('/api/cloud/worlds', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await resolveSqlUser(req);
+      const worlds = await listUserSavedWorlds(user.id);
+      res.json({ worlds });
+    } catch (error: unknown) {
+      console.error('Error in GET /api/cloud/worlds:', error instanceof Error ? error.message : 'unknown');
+      res.status(500).json({ error: 'Failed to fetch saved worlds' });
+    }
+  });
+
+  app.get('/api/cloud/worlds/:id', requireAuth, async (req: AuthRequest, res) => {
+    const worldId = parsePositiveIntId(req.params.id);
+    if (!worldId) {
+      return res.status(400).json({ error: 'Invalid world ID' });
+    }
+    try {
+      const user = await resolveSqlUser(req);
+      const world = await getUserSavedWorldById(user.id, worldId);
+      if (!world) {
+        return res.status(404).json({ error: 'Saved world not found' });
+      }
+      res.json({ world });
+    } catch (error: unknown) {
+      console.error('Error in GET /api/cloud/worlds/:id:', error instanceof Error ? error.message : 'unknown');
+      res.status(500).json({ error: 'Failed to load saved world' });
+    }
+  });
+
+  app.post('/api/cloud/worlds', requireAuth, worldSaveJsonParser, async (req: AuthRequest, res) => {
+    const parsed = parseSaveWorldBody(req.body);
+    if (!parsed) {
+      return res.status(400).json({ error: 'Invalid world save payload' });
+    }
+    try {
+      const user = await resolveSqlUser(req);
+      const world = await saveUserWorld(user.id, parsed);
+      const statsInput = parseStatsBody({
+        blocksMined: parsed.blocksMined,
+        blocksPlaced: parsed.blocksPlaced,
+        mobsDefeated: parsed.mobsDefeated,
+        dayCount: parsed.dayCount,
+        xpLevel: parsed.xpLevel,
+        advancementsUnlocked: req.body?.advancementsUnlocked ?? 0,
+      });
+      if (statsInput) {
+        await upsertUserPlayerStats(user.id, statsInput);
+      }
+      res.status(201).json({ world });
+    } catch (error: unknown) {
+      if (error instanceof QuotaExceededError) {
+        return res.status(409).json({ error: error.message });
+      }
+      console.error('Error in POST /api/cloud/worlds:', error instanceof Error ? error.message : 'unknown');
+      res.status(500).json({ error: 'Failed to save world' });
+    }
+  });
+
+  app.delete('/api/cloud/worlds/:id', requireAuth, async (req: AuthRequest, res) => {
+    const worldId = parsePositiveIntId(req.params.id);
+    if (!worldId) {
+      return res.status(400).json({ error: 'Invalid world ID' });
+    }
+    try {
+      const user = await resolveSqlUser(req);
+      const deleted = await deleteUserSavedWorld(user.id, worldId);
+      if (!deleted) {
+        return res.status(404).json({ error: 'Saved world not found' });
+      }
+      res.json({ ok: true });
+    } catch (error: unknown) {
+      console.error('Error in DELETE /api/cloud/worlds/:id:', error instanceof Error ? error.message : 'unknown');
+      res.status(500).json({ error: 'Failed to delete saved world' });
+    }
+  });
+
+  app.get('/api/cloud/waypoints', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await resolveSqlUser(req);
+      const seed = typeof req.query.seed === 'string' && req.query.seed.trim()
+        ? req.query.seed.trim().slice(0, 64)
+        : undefined;
+      const waypoints = await listUserWaypoints(user.id, seed);
+      res.json({ waypoints });
+    } catch (error: unknown) {
+      console.error('Error in GET /api/cloud/waypoints:', error instanceof Error ? error.message : 'unknown');
+      res.status(500).json({ error: 'Failed to fetch waypoints' });
+    }
+  });
+
+  app.post('/api/cloud/waypoints', requireAuth, smallJsonParser, async (req: AuthRequest, res) => {
+    const parsed = parseWaypointBody(req.body);
+    if (!parsed) {
+      return res.status(400).json({ error: 'Invalid waypoint payload' });
+    }
+    try {
+      const user = await resolveSqlUser(req);
+      const waypoint = await createUserWaypoint(user.id, parsed);
+      res.status(201).json({ waypoint });
+    } catch (error: unknown) {
+      if (error instanceof QuotaExceededError) {
+        return res.status(409).json({ error: error.message });
+      }
+      console.error('Error in POST /api/cloud/waypoints:', error instanceof Error ? error.message : 'unknown');
+      res.status(500).json({ error: 'Failed to save waypoint' });
+    }
+  });
+
+  app.delete('/api/cloud/waypoints/:id', requireAuth, async (req: AuthRequest, res) => {
+    const waypointId = parsePositiveIntId(req.params.id);
+    if (!waypointId) {
+      return res.status(400).json({ error: 'Invalid waypoint ID' });
+    }
+    try {
+      const user = await resolveSqlUser(req);
+      const deleted = await deleteUserWaypoint(user.id, waypointId);
+      if (!deleted) {
+        return res.status(404).json({ error: 'Waypoint not found' });
+      }
+      res.json({ ok: true });
+    } catch (error: unknown) {
+      console.error('Error in DELETE /api/cloud/waypoints/:id:', error instanceof Error ? error.message : 'unknown');
+      res.status(500).json({ error: 'Failed to delete waypoint' });
+    }
+  });
+
+  app.post('/api/cloud/stats', requireAuth, smallJsonParser, async (req: AuthRequest, res) => {
+    const parsed = parseStatsBody(req.body);
+    if (!parsed) {
+      return res.status(400).json({ error: 'Invalid stats payload' });
+    }
+    try {
+      const user = await resolveSqlUser(req);
+      const stats = await upsertUserPlayerStats(user.id, parsed);
+      res.json({ stats });
+    } catch (error: unknown) {
+      console.error('Error in POST /api/cloud/stats:', error instanceof Error ? error.message : 'unknown');
+      res.status(500).json({ error: 'Failed to update player stats' });
+    }
+  });
+
+  // Return safe JSON error for oversized or malformed JSON bodies on /api/*
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (req.path.startsWith('/api/') && err && typeof err === 'object') {
+      const status =
+        'status' in err && typeof (err as { status?: unknown }).status === 'number'
+          ? (err as { status: number }).status
+          : 400;
+      if (status === 413) {
+        return res.status(413).json({ error: 'Payload too large' });
+      }
+      if (status >= 400 && status < 500) {
+        return res.status(status).json({ error: 'Malformed request body' });
+      }
+      return res.status(500).json({ error: 'Internal server error' });
+    }
+    next(err);
   });
 
   const isProd = process.env.NODE_ENV === 'production';
@@ -94,18 +496,59 @@ async function startServer(): Promise<void> {
   }
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    maxPayload: WS_MAX_PAYLOAD_BYTES,
+    verifyClient: (info, callback) => {
+      if (!isAllowedRequestOrigin(info.req)) {
+        callback(false, 403, 'Forbidden origin');
+        return;
+      }
+      const forwarded = typeof info.req.headers['x-forwarded-for'] === 'string'
+        ? info.req.headers['x-forwarded-for'].split(',')[0].trim()
+        : '';
+      const ip = (forwarded || info.req.socket?.remoteAddress || 'unknown').slice(0, 64);
+      const count = wsConnectionsByIp.get(ip) ?? 0;
+      if (count >= WS_MAX_CONNECTIONS_PER_IP) {
+        callback(false, 429, 'Too many connections');
+        return;
+      }
+      callback(true);
+    },
+  });
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    const forwarded = typeof req.headers['x-forwarded-for'] === 'string'
+      ? req.headers['x-forwarded-for'].split(',')[0].trim()
+      : '';
+    const ip = (forwarded || req.socket?.remoteAddress || 'unknown').slice(0, 64);
+    wsConnectionsByIp.set(ip, (wsConnectionsByIp.get(ip) ?? 0) + 1);
+
     const session: ClientSession = {
       ws,
-      playerId: `p_${playerSeq++}_${Math.random().toString(36).slice(2, 6)}`,
+      ip,
+      playerId: `p_${crypto.randomBytes(8).toString('hex')}`,
       roomId: null,
       name: 'Игрок',
+      msgWindowStart: Date.now(),
+      msgWindowCount: 0,
     };
     sessions.set(ws, session);
 
     ws.on('message', (rawBuf) => {
+      const now = Date.now();
+      if (now - session.msgWindowStart >= 1000) {
+        session.msgWindowStart = now;
+        session.msgWindowCount = 1;
+      } else {
+        session.msgWindowCount += 1;
+        if (session.msgWindowCount > WS_MAX_MSGS_PER_SECOND) {
+          ws.close(1008, 'Rate limit exceeded');
+          return;
+        }
+      }
+
       let msg: ClientToServerMsg;
       try {
         msg = JSON.parse(String(rawBuf)) as ClientToServerMsg;
@@ -115,21 +558,34 @@ async function startServer(): Promise<void> {
       if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
 
       if (msg.type === 'ping') {
-        sendMsg(ws, { type: 'pong', ts: msg.ts });
+        const ts = typeof msg.ts === 'number' && Number.isFinite(msg.ts) ? msg.ts : now;
+        sendMsg(ws, { type: 'pong', ts });
         return;
       }
 
       if (msg.type === 'join') {
+        if (typeof msg.roomId !== 'string' || typeof msg.name !== 'string') return;
         const nextRoomId = sanitizeRoomId(msg.roomId);
+        if (!roomState.canJoinRoom(nextRoomId, session.playerId)) {
+          ws.close(1013, 'Room or server capacity reached');
+          return;
+        }
         if (session.roomId && session.roomId !== nextRoomId) {
           detachSession(session);
         }
-        const { room, player, alreadyJoined } = roomState.joinPlayer(
-          nextRoomId,
-          session.playerId,
-          msg.name,
-          msg.color,
-        );
+        let joined: ReturnType<MultiplayerRoomState['joinPlayer']>;
+        try {
+          joined = roomState.joinPlayer(
+            nextRoomId,
+            session.playerId,
+            msg.name,
+            typeof msg.color === 'string' ? msg.color : undefined,
+          );
+        } catch {
+          ws.close(1013, 'Room or server capacity reached');
+          return;
+        }
+        const { room, player, alreadyJoined } = joined;
         session.roomId = room.id;
         session.name = player.name;
         let sockSet = roomSockets.get(room.id);
@@ -167,6 +623,7 @@ async function startServer(): Promise<void> {
       if (!session.roomId) return;
 
       if (msg.type === 'pose') {
+        if (!isValidWorldDimension(msg.dimension)) return;
         const updated = roomState.updatePlayerPose(session.roomId, session.playerId, {
           dimension: msg.dimension,
           x: msg.x,
@@ -186,6 +643,7 @@ async function startServer(): Promise<void> {
       }
 
       if (msg.type === 'block') {
+        if (!isValidWorldDimension(msg.dimension)) return;
         const delta = roomState.applyBlockDelta(
           session.roomId,
           session.playerId,
@@ -202,6 +660,7 @@ async function startServer(): Promise<void> {
       }
 
       if (msg.type === 'chat') {
+        if (typeof msg.text !== 'string') return;
         const chatMsg = roomState.addChatMessage(session.roomId, session.name, msg.text, 'player');
         if (chatMsg) {
           broadcastRoom(session.roomId, { type: 'chat', message: chatMsg });
@@ -210,13 +669,11 @@ async function startServer(): Promise<void> {
     });
 
     ws.on('close', () => {
-      detachSession(session);
-      sessions.delete(ws);
+      cleanupSocketConnection(ws, session);
     });
 
     ws.on('error', () => {
-      detachSession(session);
-      sessions.delete(ws);
+      cleanupSocketConnection(ws, session);
     });
   });
 

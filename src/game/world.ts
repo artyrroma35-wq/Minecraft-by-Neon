@@ -15,6 +15,13 @@ import {
   STRONGHOLD_PORTAL_X,
   STRONGHOLD_PORTAL_Z,
 } from './endDimension';
+import {
+  computeGeoSurfaceHeight,
+  rasterizeRouteBlocks,
+  sampleGeoElevationMeters,
+  type GeoWorldPlace,
+  type GeoWorldProfile,
+} from './geoWorld';
 import { fastChunkKey } from './graphicsMath';
 import { SeededNoise } from './noise';
 import { packBlockKey, unpackBlockKey, type UnpackedCoord } from './perfOptimizer';
@@ -88,6 +95,9 @@ export function worldToLocal(v: number): number {
 export class VoxelWorld {
   readonly seed: string;
   readonly dimension: DimensionId;
+  readonly geoProfile?: GeoWorldProfile;
+  private readonly geoRoadSet: Set<string>;
+  private readonly geoLampSet: Set<string>;
   private readonly noise: SeededNoise;
   private readonly biomeNoise: SeededNoise;
   private readonly caveNoise: SeededNoise;
@@ -104,9 +114,35 @@ export class VoxelWorld {
   /** Monotonic version incremented on every block mutation so minimap terrain cache invalidates cleanly. */
   terrainVersion = 0;
 
-  constructor(seed = 'BLOCKCRAFT-42', dimension: DimensionId = 'overworld') {
+  constructor(seed = 'BLOCKCRAFT-42', dimension: DimensionId = 'overworld', geoProfile?: GeoWorldProfile) {
     this.seed = seed;
     this.dimension = dimension;
+    this.geoProfile = dimension === 'overworld' ? geoProfile : undefined;
+    if (this.geoProfile) {
+      const roadCells = new Set<string>();
+      const lampCells = new Set<string>();
+      if (this.geoProfile.routePoints.length >= 2) {
+        const raster = rasterizeRouteBlocks(this.geoProfile.routePoints, 1);
+        for (const k of raster.roadSet) roadCells.add(k);
+        for (const k of raster.lampSet) lampCells.add(k);
+      }
+      // Pave walkable cobblestone footpaths connecting Arrival Plaza (0,0) to nearby real-world places
+      for (const place of this.geoProfile.places.slice(0, 8)) {
+        const pathRaster = rasterizeRouteBlocks(
+          [
+            { x: 0, z: 0 },
+            { x: place.x, z: place.z },
+          ],
+          0,
+        );
+        for (const k of pathRaster.roadSet) roadCells.add(k);
+      }
+      this.geoRoadSet = roadCells;
+      this.geoLampSet = lampCells;
+    } else {
+      this.geoRoadSet = new Set();
+      this.geoLampSet = new Set();
+    }
     const dimTag = dimension === 'nether' ? ':nether' : dimension === 'end' ? ':end' : '';
     this.noise = new SeededNoise(`${seed}${dimTag}:terrain`);
     this.biomeNoise = new SeededNoise(`${seed}${dimTag}:biome`);
@@ -122,6 +158,17 @@ export class VoxelWorld {
       if (x >= 14 && x <= 34 && z >= -2 && z <= 18) return 'Nether Fortress';
       const soul = this.biomeNoise.fbm2D(x * 0.012, z * 0.012, 3);
       return soul > 0.14 ? 'Soul Valley' : 'Nether Wastes';
+    }
+
+    if (this.geoProfile) {
+      const distGeo = Math.hypot(x, z);
+      if (distGeo <= this.geoProfile.radiusBlocks + 16) {
+        const elevM = sampleGeoElevationMeters(this.geoProfile, x, z);
+        if (elevM >= 1900 || (this.geoProfile.baseBiome === 'Snowy Peaks' && elevM >= this.geoProfile.minElevationM + 200)) {
+          return 'Snowy Peaks';
+        }
+        return this.geoProfile.baseBiome;
+      }
     }
 
     // Keep the immediate spawn valley lush and welcoming (Plains / Oak Forest)
@@ -176,6 +223,22 @@ export class VoxelWorld {
     const continent = this.noise.fbm2D(x * 0.012, z * 0.012, 4);
     const hills = this.noise.fbm2D(x * 0.032 + 52.1, z * 0.032 - 31.4, 3);
     const biome = knownBiome ?? this.getBiomeAt(x, z);
+
+    if (this.geoProfile) {
+      const geoH = computeGeoSurfaceHeight(this.geoProfile, x, z);
+      const dist = Math.hypot(x, z);
+      const r = this.geoProfile.radiusBlocks;
+      if (dist <= r - 6) {
+        // Subtle organic micro-detail (except underwater or directly on flat urban plazas)
+        const micro = this.geoProfile.isUrban || geoH <= SEA_LEVEL ? 0 : hills * 0.7;
+        return Math.max(5, Math.min(CHUNK_HEIGHT - 8, Math.round(geoH + micro)));
+      }
+      if (dist < r + 24) {
+        const blend = (dist - (r - 6)) / 30;
+        const procH = SEA_LEVEL + 3 + continent * 11 + hills * 3.5;
+        return Math.max(5, Math.min(CHUNK_HEIGHT - 8, Math.round(geoH * (1 - blend) + procH * blend)));
+      }
+    }
 
     let height = SEA_LEVEL + 3 + continent * 14 + hills * 4.5;
 
@@ -540,12 +603,464 @@ export class VoxelWorld {
     // Carve underground Lush Caves & Abandoned Mineshafts before surface structures
     this.placeUndergroundDungeonsInChunk(blocks, cx, cz, heights);
 
-    // Place procedural landmarks (Starter Cabin, Village Trading Post, Ruined Nether Portal, Desert Pyramid, Outposts)
-    this.placeStructuresInChunk(blocks, cx, cz, heights, biomes);
+    if (this.geoProfile) {
+      // Build real-world Google Maps features: Arrival Plaza, Routes API roads/bridges, and Places API 3D buildings
+      this.placeGeoWorldFeaturesInChunk(blocks, cx, cz);
+    } else {
+      // Place procedural landmarks (Starter Cabin, Village Trading Post, Ruined Nether Portal, Desert Pyramid, Outposts)
+      this.placeStructuresInChunk(blocks, cx, cz, heights, biomes);
+    }
 
     // Apply any persisted player modifications inside this chunk in O(k)
     const hasMods = this.applyChunkModifications(cx, cz, blocks);
     return this.finalizeChunk(cx, cz, blocks, hasMods);
+  }
+
+  private placeGeoWorldFeaturesInChunk(blocks: Uint8Array, cx: number, cz: number): void {
+    const profile = this.geoProfile;
+    if (!profile) return;
+
+    const startX = cx * CHUNK_SIZE;
+    const startZ = cz * CHUNK_SIZE;
+    const endX = startX + CHUNK_SIZE - 1;
+    const endZ = startZ + CHUNK_SIZE - 1;
+
+    const setWorld = (wx: number, y: number, wz: number, id: BlockId) => {
+      if (wx < startX || wx > endX || wz < startZ || wz > endZ || y < 1 || y >= CHUNK_HEIGHT - 1) return;
+      blocks[blockIndex(wx - startX, y, wz - startZ)] = id;
+    };
+
+    const clearAbove = (wx: number, fromY: number, wz: number, toY = Math.min(CHUNK_HEIGHT - 2, fromY + 18)) => {
+      if (wx < startX || wx > endX || wz < startZ || wz > endZ) return;
+      for (let y = Math.max(1, fromY); y <= toY; y++) {
+        blocks[blockIndex(wx - startX, y, wz - startZ)] = BlockId.Air;
+      }
+    };
+
+    // 1. Pave Google Maps Routes API road & bridges inside this chunk
+    if (this.geoRoadSet.size > 0) {
+      for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          const wx = startX + lx;
+          const wz = startZ + lz;
+          const key = `${wx},${wz}`;
+          if (this.geoRoadSet.has(key)) {
+            const surfY = this.getSurfaceHeightAt(wx, wz);
+            const roadY = Math.max(SEA_LEVEL + 1, surfY);
+            const isBridge = surfY <= SEA_LEVEL;
+            setWorld(wx, roadY, wz, isBridge ? BlockId.OakPlanks : BlockId.Cobblestone);
+            if (!isBridge && roadY > 2) {
+              setWorld(wx, roadY - 1, wz, BlockId.Stone);
+            }
+            clearAbove(wx, roadY + 1, wz, roadY + 5);
+          } else if (this.geoLampSet.has(key)) {
+            const surfY = this.getSurfaceHeightAt(wx, wz);
+            const lampBaseY = Math.max(SEA_LEVEL + 1, surfY);
+            setWorld(wx, lampBaseY, wz, BlockId.Cobblestone);
+            setWorld(wx, lampBaseY + 1, wz, BlockId.OakFence);
+            setWorld(wx, lampBaseY + 2, wz, BlockId.OakFence);
+            setWorld(wx, lampBaseY + 3, wz, BlockId.OakFence);
+            setWorld(wx, lampBaseY + 4, wz, BlockId.Lantern);
+          }
+        }
+      }
+    }
+
+    // 2. Build Geo Arrival Plaza or Floating Pier at origin (0, 0)
+    if (startX <= 5 && endX >= -5 && startZ <= 5 && endZ >= -5) {
+      const originSurfY = this.getSurfaceHeightAt(0, 0);
+      const isWaterOrigin = originSurfY <= SEA_LEVEL;
+      const plazaY = isWaterOrigin ? SEA_LEVEL + 1 : originSurfY;
+
+      for (let dz = -3; dz <= 3; dz++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          if (isWaterOrigin) {
+            setWorld(dx, plazaY, dz, BlockId.OakPlanks);
+            if (Math.abs(dx) === 3 && Math.abs(dz) === 3) {
+              for (let py = Math.max(2, originSurfY); py < plazaY; py++) {
+                setWorld(dx, py, dz, BlockId.OakLog);
+              }
+            }
+          } else {
+            for (let y = Math.max(2, plazaY - 3); y < plazaY; y++) {
+              setWorld(dx, y, dz, BlockId.Cobblestone);
+            }
+            const isBorder = Math.abs(dx) === 3 || Math.abs(dz) === 3;
+            setWorld(dx, plazaY, dz, isBorder ? BlockId.ChiseledSandstone : BlockId.Cobblestone);
+          }
+          clearAbove(dx, plazaY + 1, dz, plazaY + 10);
+        }
+      }
+
+      // Corner glowing lanterns
+      for (const sx of [-3, 3]) {
+        for (const sz of [-3, 3]) {
+          setWorld(sx, plazaY + 1, sz, BlockId.OakFence);
+          setWorld(sx, plazaY + 2, sz, BlockId.Lantern);
+        }
+      }
+
+      // Flush golden compass inlay in plaza floor so player spawns with completely unobstructed skyline view
+      setWorld(0, plazaY, 0, BlockId.Glowstone);
+      setWorld(-1, plazaY, 0, BlockId.GoldBlock);
+      setWorld(1, plazaY, 0, BlockId.GoldBlock);
+      setWorld(0, plazaY, -1, BlockId.GoldBlock);
+      setWorld(0, plazaY, 1, BlockId.GoldBlock);
+    }
+
+    // 3. Build 3D Voxel Architecture for every real nearby Google Maps Place intersecting this chunk
+    for (const place of profile.places) {
+      const pad = place.footprintRadius + 2;
+      if (
+        place.x + pad < startX ||
+        place.x - pad > endX ||
+        place.z + pad < startZ ||
+        place.z - pad > endZ
+      ) {
+        continue;
+      }
+      this.buildGeoPlaceStructure(place, setWorld, clearAbove);
+    }
+  }
+
+  private buildGeoPlaceStructure(
+    place: GeoWorldPlace,
+    setWorld: (wx: number, y: number, wz: number, id: BlockId) => void,
+    clearAbove: (wx: number, fromY: number, wz: number, toY?: number) => void,
+  ): void {
+    const cx = place.x;
+    const cz = place.z;
+    const rawY = this.getSurfaceHeightAt(cx, cz);
+    const baseY = Math.max(SEA_LEVEL + 1, Math.min(CHUNK_HEIGHT - 19, rawY));
+
+    const layFoundation = (rx: number, rz: number, floorId: BlockId, clearH = 18) => {
+      for (let dz = -rz; dz <= rz; dz++) {
+        for (let dx = -rx; dx <= rx; dx++) {
+          for (let y = Math.max(2, baseY - 4); y < baseY; y++) {
+            setWorld(cx + dx, y, cz + dz, BlockId.Cobblestone);
+          }
+          setWorld(cx + dx, baseY, cz + dz, floorId);
+          clearAbove(cx + dx, baseY + 1, cz + dz, baseY + clearH);
+        }
+      }
+    };
+
+    switch (place.archetype) {
+      case 'landmark': {
+        // Iconic 4-Legged Arched Monument Tower (7x7 base with open central arches, balcony, gold ring & beacon spire, 16 blocks tall)
+        layFoundation(3, 3, BlockId.ChiseledSandstone, 20);
+        // 4 monumental corner legs + upper arches (dy 1..5)
+        for (let dy = 1; dy <= 5; dy++) {
+          for (const sx of [-2, 2]) {
+            for (const sz of [-2, 2]) {
+              const legBlock = dy === 1 ? BlockId.ChiseledSandstone : dy === 5 ? BlockId.IronBlock : BlockId.Stone;
+              setWorld(cx + sx, baseY + dy, cz + sz, legBlock);
+              // Inner diagonal leg bracing at base
+              if (dy <= 2) {
+                setWorld(cx + (sx > 0 ? 1 : -1), baseY + dy, cz + sz, BlockId.Stone);
+                setWorld(cx + sx, baseY + dy, cz + (sz > 0 ? 1 : -1), BlockId.Stone);
+              }
+            }
+          }
+          // Arch crowns connecting the 4 legs at dy=4..5
+          if (dy === 4 || dy === 5) {
+            for (let d = -1; d <= 1; d++) {
+              const archMat = dy === 5 ? BlockId.ChiseledSandstone : BlockId.Stone;
+              setWorld(cx + d, baseY + dy, cz - 2, archMat);
+              setWorld(cx + d, baseY + dy, cz + 2, archMat);
+              setWorld(cx - 2, baseY + dy, cz + d, archMat);
+              setWorld(cx + 2, baseY + dy, cz + d, archMat);
+            }
+          }
+        }
+        // First observation deck balcony (dy=6, 5x5 with iron railing & lanterns)
+        for (let dz = -2; dz <= 2; dz++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            setWorld(cx + dx, baseY + 6, cz + dz, Math.abs(dx) === 2 || Math.abs(dz) === 2 ? BlockId.IronBlock : BlockId.ChiseledSandstone);
+          }
+        }
+        for (const [lx, lz] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) {
+          setWorld(cx + lx, baseY + 7, cz + lz, BlockId.Lantern);
+        }
+        // Tapered lattice tower shaft (3x3, dy 7..12) with gold belt & glass observatory
+        for (let dy = 7; dy <= 12; dy++) {
+          for (let dz = -1; dz <= 1; dz++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const onEdge = Math.abs(dx) === 1 || Math.abs(dz) === 1;
+              if (!onEdge) continue;
+              const isCorner = Math.abs(dx) === 1 && Math.abs(dz) === 1;
+              let mat = BlockId.IronBlock;
+              if (dy === 9) mat = BlockId.GoldBlock;
+              else if (dy === 11) mat = isCorner ? BlockId.IronBlock : BlockId.Glass;
+              else if (!isCorner && dy % 2 === 0) mat = BlockId.Glass;
+              setWorld(cx + dx, baseY + dy, cz + dz, mat);
+            }
+          }
+        }
+        // Spire pinnacle with glowing beacon crown (dy 13..16)
+        setWorld(cx, baseY + 13, cz, BlockId.GoldBlock);
+        setWorld(cx, baseY + 14, cz, BlockId.IronBlock);
+        setWorld(cx, baseY + 15, cz, BlockId.Beacon);
+        setWorld(cx, baseY + 16, cz, BlockId.Glowstone);
+        // Plaza corner lanterns
+        for (const [lx, lz] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) {
+          setWorld(cx + lx, baseY + 1, cz + lz, BlockId.OakFence);
+          setWorld(cx + lx, baseY + 2, cz + lz, BlockId.Lantern);
+        }
+        break;
+      }
+
+      case 'skyscraper': {
+        // Modern Glass & Iron High-Rise / Hotel / Mall Tower (7x7, 15 blocks tall with glowing floor bands)
+        layFoundation(3, 3, BlockId.Stone, 19);
+        for (let dy = 1; dy <= 12; dy++) {
+          for (let dz = -3; dz <= 3; dz++) {
+            for (let dx = -3; dx <= 3; dx++) {
+              const onEdge = Math.abs(dx) === 3 || Math.abs(dz) === 3;
+              if (!onEdge) {
+                // Interior glowing floor slabs every 4 blocks for warm skyline glow through glass
+                if (dy % 4 === 0 && Math.abs(dx) <= 1 && Math.abs(dz) <= 1) {
+                  setWorld(cx + dx, baseY + dy, cz + dz, dx === 0 && dz === 0 ? BlockId.SeaLantern : BlockId.Stone);
+                }
+                continue;
+              }
+              const isDoor = dz === 3 && Math.abs(dx) <= 1 && dy <= 2;
+              if (isDoor) continue;
+              const isCorner = Math.abs(dx) === 3 && Math.abs(dz) === 3;
+              if (isCorner) {
+                setWorld(cx + dx, baseY + dy, cz + dz, BlockId.IronBlock);
+              } else if (dy === 1 || dy % 4 === 0) {
+                setWorld(cx + dx, baseY + dy, cz + dz, BlockId.Stone);
+              } else {
+                setWorld(cx + dx, baseY + dy, cz + dz, BlockId.Glass);
+              }
+            }
+          }
+        }
+        // Rooftop terrace & penthouse crown (dy 13..15)
+        for (let dz = -3; dz <= 3; dz++) {
+          for (let dx = -3; dx <= 3; dx++) {
+            setWorld(
+              cx + dx,
+              baseY + 13,
+              cz + dz,
+              Math.abs(dx) === 3 || Math.abs(dz) === 3 ? BlockId.IronBlock : BlockId.Stone,
+            );
+          }
+        }
+        for (const [lx, lz] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) {
+          setWorld(cx + lx, baseY + 14, cz + lz, BlockId.Lantern);
+        }
+        setWorld(cx, baseY + 14, cz, BlockId.IronBlock);
+        setWorld(cx, baseY + 15, cz, BlockId.SeaLantern);
+        break;
+      }
+
+      case 'park': {
+        // Lush Real-World Park with trees, flowers, stone border & central glowing water fountain
+        layFoundation(4, 4, BlockId.Grass, 12);
+        for (let dz = -4; dz <= 4; dz++) {
+          for (let dx = -4; dx <= 4; dx++) {
+            if (Math.abs(dx) === 4 || Math.abs(dz) === 4) {
+              setWorld(cx + dx, baseY, cz + dz, BlockId.Cobblestone);
+              if ((Math.abs(dx) === 4 && Math.abs(dz) === 4)) {
+                setWorld(cx + dx, baseY + 1, cz + dz, BlockId.OakFence);
+                setWorld(cx + dx, baseY + 2, cz + dz, BlockId.Lantern);
+              }
+            } else if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1) {
+              // Central fountain
+              setWorld(cx + dx, baseY, cz + dz, BlockId.Stone);
+              if (dx === 0 && dz === 0) {
+                setWorld(cx, baseY + 1, cz, BlockId.Glowstone);
+                setWorld(cx, baseY + 2, cz, BlockId.Water);
+              } else {
+                setWorld(cx + dx, baseY + 1, cz + dz, BlockId.Water);
+              }
+            } else if ((dx + dz) % 2 === 0 && Math.abs(dx) !== 3 && Math.abs(dz) !== 3) {
+              setWorld(cx + dx, baseY + 1, cz + dz, (dx * 3 + dz) % 2 === 0 ? BlockId.FlowerRed : BlockId.FlowerYellow);
+            }
+          }
+        }
+        // Two miniature park trees at opposite corners
+        for (const [tx, tz] of [[-3, -3], [3, 3]]) {
+          for (let dy = 1; dy <= 3; dy++) setWorld(cx + tx, baseY + dy, cz + tz, BlockId.OakLog);
+          for (let lx = -1; lx <= 1; lx++) {
+            for (let lz = -1; lz <= 1; lz++) {
+              setWorld(cx + tx + lx, baseY + 4, cz + tz + lz, BlockId.OakLeaves);
+            }
+          }
+          setWorld(cx + tx, baseY + 5, cz + tz, BlockId.OakLeaves);
+        }
+        break;
+      }
+
+      case 'civic': {
+        // Classical Museum / University / Library Hall (9x7, 6 blocks tall)
+        layFoundation(4, 3, BlockId.Stone, 10);
+        for (let dy = 1; dy <= 5; dy++) {
+          for (let dz = -3; dz <= 3; dz++) {
+            for (let dx = -4; dx <= 4; dx++) {
+              const onEdge = Math.abs(dx) === 4 || Math.abs(dz) === 3;
+              if (!onEdge) continue;
+              const isEntrance = dz === 3 && Math.abs(dx) <= 1 && dy <= 2;
+              if (isEntrance) {
+                if (dx === 0 && dy === 1) setWorld(cx + dx, baseY + dy, cz + dz, BlockId.DoorClosed);
+                continue;
+              }
+              const isColumn = Math.abs(dx) === 4 || (dz === 3 && Math.abs(dx) === 2);
+              const isWindow = dy === 2 || dy === 3;
+              setWorld(
+                cx + dx,
+                baseY + dy,
+                cz + dz,
+                isColumn ? BlockId.ChiseledSandstone : isWindow ? BlockId.Glass : BlockId.Stone,
+              );
+            }
+          }
+        }
+        // Roof & warm interior bookshelves/lanterns
+        for (let dz = -3; dz <= 3; dz++) {
+          for (let dx = -4; dx <= 4; dx++) {
+            setWorld(cx + dx, baseY + 6, cz + dz, Math.abs(dx) === 4 || Math.abs(dz) === 3 ? BlockId.ChiseledSandstone : BlockId.OakPlanks);
+          }
+        }
+        setWorld(cx - 2, baseY + 1, cz - 2, BlockId.Bookshelf);
+        setWorld(cx + 2, baseY + 1, cz - 2, BlockId.Bookshelf);
+        setWorld(cx, baseY + 5, cz, BlockId.Lantern);
+        break;
+      }
+
+      case 'worship': {
+        // Stone Chapel / Cathedral with tall Bell Tower (7x7)
+        layFoundation(3, 3, BlockId.Cobblestone, 15);
+        for (let dy = 1; dy <= 4; dy++) {
+          for (let dz = -3; dz <= 3; dz++) {
+            for (let dx = -3; dx <= 3; dx++) {
+              const onEdge = Math.abs(dx) === 3 || Math.abs(dz) === 3;
+              if (!onEdge) continue;
+              if (dz === 3 && dx === 0 && dy <= 2) {
+                if (dy === 1) setWorld(cx, baseY + 1, cz + 3, BlockId.DoorClosed);
+                continue;
+              }
+              setWorld(cx + dx, baseY + dy, cz + dz, dy === 2 && (dx === 0 || dz === 0) ? BlockId.Glass : BlockId.Stone);
+            }
+          }
+        }
+        for (let dz = -3; dz <= 3; dz++) {
+          for (let dx = -3; dx <= 3; dx++) {
+            setWorld(cx + dx, baseY + 5, cz + dz, BlockId.OakPlanks);
+          }
+        }
+        // Central steeple / bell tower
+        for (let dy = 6; dy <= 10; dy++) {
+          for (let dz = -1; dz <= 1; dz++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (Math.abs(dx) === 1 || Math.abs(dz) === 1) {
+                setWorld(cx + dx, baseY + dy, cz + dz, dy === 9 && (dx === 0 || dz === 0) ? BlockId.Air : BlockId.Stone);
+              }
+            }
+          }
+        }
+        setWorld(cx, baseY + 9, cz, BlockId.Lantern);
+        setWorld(cx, baseY + 11, cz, BlockId.GoldBlock);
+        setWorld(cx, baseY + 12, cz, BlockId.Glowstone);
+        break;
+      }
+
+      case 'transit': {
+        // Iron & Stone Transit Station with actual Minecraft Rails!
+        layFoundation(4, 2, BlockId.Stone, 8);
+        for (let dx = -4; dx <= 4; dx++) {
+          setWorld(cx + dx, baseY + 1, cz, BlockId.Rail);
+          setWorld(cx + dx, baseY + 4, cz - 1, BlockId.IronBlock);
+          setWorld(cx + dx, baseY + 4, cz, BlockId.Glass);
+          setWorld(cx + dx, baseY + 4, cz + 1, BlockId.IronBlock);
+        }
+        for (const sx of [-4, 0, 4]) {
+          for (let dy = 1; dy <= 3; dy++) {
+            setWorld(cx + sx, baseY + dy, cz - 2, BlockId.IronBlock);
+            setWorld(cx + sx, baseY + dy, cz + 2, BlockId.IronBlock);
+          }
+        }
+        setWorld(cx - 2, baseY + 3, cz, BlockId.Lantern);
+        setWorld(cx + 2, baseY + 3, cz, BlockId.Lantern);
+        break;
+      }
+
+      case 'arena': {
+        // Stepped Open-Air Stadium Arena (9x9) with 4 corner floodlights
+        layFoundation(4, 4, BlockId.Grass, 10);
+        for (let dz = -4; dz <= 4; dz++) {
+          for (let dx = -4; dx <= 4; dx++) {
+            const distEdge = Math.max(Math.abs(dx), Math.abs(dz));
+            if (distEdge === 4) {
+              setWorld(cx + dx, baseY + 1, cz + dz, BlockId.Stone);
+              setWorld(cx + dx, baseY + 2, cz + dz, BlockId.Cobblestone);
+            } else if (distEdge === 3) {
+              setWorld(cx + dx, baseY + 1, cz + dz, BlockId.CobbleSlab);
+            }
+          }
+        }
+        for (const sx of [-4, 4]) {
+          for (const sz of [-4, 4]) {
+            for (let dy = 3; dy <= 6; dy++) setWorld(cx + sx, baseY + dy, cz + sz, BlockId.IronBlock);
+            setWorld(cx + sx, baseY + 7, cz + sz, BlockId.Glowstone);
+          }
+        }
+        break;
+      }
+
+      case 'waterfront': {
+        // Oak Boardwalk Pier with lanterns & treasure chest
+        layFoundation(4, 2, BlockId.OakPlanks, 7);
+        for (let dx = -4; dx <= 4; dx++) {
+          setWorld(cx + dx, baseY + 1, cz - 2, BlockId.OakFence);
+          setWorld(cx + dx, baseY + 1, cz + 2, BlockId.OakFence);
+        }
+        setWorld(cx - 4, baseY + 2, cz - 2, BlockId.Lantern);
+        setWorld(cx + 4, baseY + 2, cz + 2, BlockId.Lantern);
+        setWorld(cx, baseY + 1, cz, BlockId.Chest);
+        break;
+      }
+
+      case 'shop':
+      default: {
+        // Cozy Brick & Timber Cafe / Shop with Striped Wool Awning
+        layFoundation(3, 2, BlockId.OakPlanks, 8);
+        for (let dy = 1; dy <= 3; dy++) {
+          for (let dz = -2; dz <= 2; dz++) {
+            for (let dx = -3; dx <= 3; dx++) {
+              const onEdge = Math.abs(dx) === 3 || Math.abs(dz) === 2;
+              if (!onEdge) continue;
+              if (dz === 2 && dx === 0 && dy <= 2) {
+                if (dy === 1) setWorld(cx, baseY + 1, cz + 2, BlockId.DoorClosed);
+                continue;
+              }
+              const isCorner = Math.abs(dx) === 3 && Math.abs(dz) === 2;
+              const isWindow = dy === 2 && (Math.abs(dx) === 1 || Math.abs(dx) === 2) && dz === 2;
+              setWorld(
+                cx + dx,
+                baseY + dy,
+                cz + dz,
+                isCorner ? BlockId.OakLog : isWindow ? BlockId.Glass : BlockId.Bricks,
+              );
+            }
+          }
+        }
+        // Roof & colorful striped awning
+        for (let dz = -2; dz <= 2; dz++) {
+          for (let dx = -3; dx <= 3; dx++) {
+            setWorld(cx + dx, baseY + 4, cz + dz, BlockId.OakPlanks);
+          }
+        }
+        for (let dx = -3; dx <= 3; dx++) {
+          setWorld(cx + dx, baseY + 3, cz + 3, dx % 2 === 0 ? BlockId.WoolRed : BlockId.WoolWhite);
+        }
+        setWorld(cx, baseY + 3, cz, BlockId.Lantern);
+        setWorld(cx - 2, baseY + 1, cz - 1, BlockId.CraftingTable);
+        break;
+      }
+    }
   }
 
   private placeStructuresInChunk(
@@ -1751,6 +2266,14 @@ export class VoxelWorld {
    * facing toward the scenic valley lake and mountain landmark.
    */
   findSafeSpawn(): { x: number; y: number; z: number; yaw: number } {
+    if (this.geoProfile) {
+      const sx = 0;
+      const sz = 0;
+      const topY = Math.max(SEA_LEVEL + 1, this.findHighestSolidY(sx, sz));
+      const primary = this.geoProfile.places[0];
+      const yaw = primary ? Math.atan2(-(primary.x - sx), -(primary.z - sz)) : 0;
+      return { x: sx + 0.5, y: topY + 1.05, z: sz + 0.5, yaw };
+    }
     for (let r = 0; r <= 12; r++) {
       for (let dz = -r; dz <= r; dz++) {
         for (let dx = -r; dx <= r; dx++) {

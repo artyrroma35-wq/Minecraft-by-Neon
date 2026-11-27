@@ -15,6 +15,8 @@ interface PauseModalProps {
   onToggleCoords: () => void;
   onOpenWorldMap: () => void;
   onOpenMultiplayer: () => void;
+  onOpenGoogleDrive: () => void;
+  onOpenIntegrations: () => void;
   onSetWeather: (weather: WeatherType) => void;
   onToggleMute: () => void;
   onChangeAudioVolume: (channel: AudioChannel, value: number) => void;
@@ -39,6 +41,8 @@ export function PauseModal({
   onToggleCoords,
   onOpenWorldMap,
   onOpenMultiplayer,
+  onOpenGoogleDrive,
+  onOpenIntegrations,
   onSetWeather,
   onToggleMute,
   onChangeAudioVolume,
@@ -115,23 +119,41 @@ export function PauseModal({
           </button>
         </div>
 
+        <button
+          type="button"
+          onClick={onSave}
+          className="mc-btn w-full py-2.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
+        >
+          Сохранить мир (локально)
+        </button>
+
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
-            onClick={onSave}
+            data-testid="pause-gdrive-btn"
+            onClick={onOpenGoogleDrive}
             className="mc-btn py-2.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
           >
-            Сохранить мир
+            Google Диск
           </button>
 
           <button
             type="button"
-            onClick={() => onChangeMode(hud.mode === 'survival' ? 'creative' : 'survival')}
+            data-testid="pause-integrations-btn"
+            onClick={onOpenIntegrations}
             className="mc-btn py-2.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
           >
-            Режим: {hud.mode === 'survival' ? 'Выживание' : 'Творч.'}
+            Интеграции
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => onChangeMode(hud.mode === 'survival' ? 'creative' : 'survival')}
+          className="mc-btn w-full py-2 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
+        >
+          Режим: {hud.mode === 'survival' ? 'Выживание' : 'Творческий'}
+        </button>
 
         <div className="grid grid-cols-2 gap-2">
           <button

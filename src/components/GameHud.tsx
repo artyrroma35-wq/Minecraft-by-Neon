@@ -5,6 +5,7 @@ import { HOTBAR_SIZE } from '../game/crafting';
 import { formatCoordinates } from '../game/hudPrefs';
 import { tBeaconEffect, tBiome, tDimension, tEffect, tItemName, tTime } from '../game/i18n';
 import { HudSnapshot, MinimapData } from '../engine/MinecraftEngine';
+import { formatLatLngRu } from '../services/googleMapsHelpers';
 import { CompassHud } from './CompassHud';
 import { ItemIcon } from './ItemIcon';
 import { Minimap } from './Minimap';
@@ -25,6 +26,8 @@ interface GameHudProps {
   onOpenInventory: () => void;
   onOpenWorldMap: () => void;
   onOpenMultiplayer: () => void;
+  onOpenGoogleDrive: () => void;
+  onOpenIntegrations: () => void;
   onOpenChat: () => void;
   onToggleMute: () => void;
   onPause: () => void;
@@ -149,6 +152,8 @@ export const GameHud = memo(function GameHud({
   onOpenInventory,
   onOpenWorldMap,
   onOpenMultiplayer,
+  onOpenGoogleDrive,
+  onOpenIntegrations,
   onOpenChat,
   onToggleMute,
   onPause,
@@ -433,6 +438,37 @@ export const GameHud = memo(function GameHud({
           )}
         </div>
 
+        {hud.geoLocation && (
+          <div
+            className="px-2 py-1 sm:px-2.5 sm:py-1 text-[10px] sm:text-[11px] font-mono-num text-[#dcfce7] mc-text-shadow flex items-center gap-1.5 flex-wrap max-w-[90vw] sm:max-w-[600px]"
+            style={{ backgroundColor: 'rgba(15, 36, 25, 0.72)', border: '1px solid rgba(74, 222, 128, 0.45)' }}
+            data-testid="hud-geo-badge"
+          >
+            <span className="font-semibold text-[#4ade80] truncate max-w-[180px] sm:max-w-[220px]">
+              {hud.geoLocation.placeName}
+            </span>
+            <span className="text-white/40" aria-hidden="true">·</span>
+            <span>{formatLatLngRu(hud.geoLocation.lat, hud.geoLocation.lng)}</span>
+            <span className="text-white/40" aria-hidden="true">·</span>
+            <span className="text-[#93c5fd]">{hud.geoLocation.realElevationM} м</span>
+            {hud.geoLocation.localTimeLabel && (
+              <>
+                <span className="text-white/40" aria-hidden="true">·</span>
+                <span className="text-[#fde68a]">{hud.geoLocation.localTimeLabel}</span>
+              </>
+            )}
+            {typeof hud.geoLocation.temperatureC === 'number' && (
+              <>
+                <span className="text-white/40" aria-hidden="true">·</span>
+                <span className="text-[#bae6fd]">
+                  {hud.geoLocation.temperatureC > 0 ? '+' : ''}
+                  {Math.round(hud.geoLocation.temperatureC)}°C
+                </span>
+              </>
+            )}
+          </div>
+        )}
+
         {/* Active Potion, Beacon, Conduit & Hero Status Effects */}
         {(hud.statusEffects.length > 0 || beaconDef || hud.conduitActive || hud.heroOfVillage) && (
           <div className="flex items-center gap-1.5 flex-wrap" data-testid="hud-status-effects">
@@ -540,6 +576,48 @@ export const GameHud = memo(function GameHud({
         >
           <svg viewBox="0 0 20 20" className="w-5 h-5" fill="currentColor" aria-hidden="true">
             <path d="M7 5a2.5 2.5 0 110 5 2.5 2.5 0 010-5zm6.5 1a2 2 0 110 4 2 2 0 010-4zM3 15a4 4 0 018 0v1H3v-1zm9.5 0a3.3 3.3 0 014.5-3.1V16h-4.5v-1z" />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onOpenGoogleDrive();
+          }}
+          className="hidden sm:flex mc-btn w-10 h-10 items-center justify-center cursor-pointer"
+          aria-label="Google Диск (Облачные миры и скриншоты)"
+          title="Google Диск · Облачные миры"
+          data-testid="hud-gdrive-btn"
+        >
+          <svg viewBox="0 0 20 20" className="w-5 h-5" fill="currentColor" aria-hidden="true">
+            <path d="M7.2 3h5.6l4.7 8.2-2.8 4.8H5.3L2.5 11.2 7.2 3zm1.1 2L4.9 11l1.7 3h6.8l1.7-3-3.4-6H8.3z" />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onOpenIntegrations();
+          }}
+          className="hidden sm:flex mc-btn w-10 h-10 items-center justify-center cursor-pointer"
+          aria-label="Интеграции Google (Таблицы, Gmail, Календарь, Документы, Презентации, Задачи, Чат, Формы, Keep, Meet, Контакты, Класс)"
+          title="Интеграции · 12 сервисов Google"
+          data-testid="hud-integrations-btn"
+        >
+          <svg viewBox="0 0 20 20" className="w-5 h-5" fill="currentColor" aria-hidden="true">
+            <rect x="3" y="3" width="3.5" height="3.5" rx="0.5" />
+            <rect x="8.25" y="3" width="3.5" height="3.5" rx="0.5" />
+            <rect x="13.5" y="3" width="3.5" height="3.5" rx="0.5" />
+            <rect x="3" y="8.25" width="3.5" height="3.5" rx="0.5" />
+            <rect x="8.25" y="8.25" width="3.5" height="3.5" rx="0.5" />
+            <rect x="13.5" y="8.25" width="3.5" height="3.5" rx="0.5" />
+            <rect x="3" y="13.5" width="3.5" height="3.5" rx="0.5" />
+            <rect x="8.25" y="13.5" width="3.5" height="3.5" rx="0.5" />
+            <rect x="13.5" y="13.5" width="3.5" height="3.5" rx="0.5" />
           </svg>
         </button>
 

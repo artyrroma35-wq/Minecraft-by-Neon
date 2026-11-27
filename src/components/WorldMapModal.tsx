@@ -15,6 +15,8 @@ interface WorldMapModalProps {
   onAddWaypoint: (name: string, color?: string) => void;
   onRemoveWaypoint: (id: string) => void;
   onTeleport: (x: number, y: number, z: number) => void;
+  geoPlaceName?: string | null;
+  onOpenGoogleMaps?: () => void;
   onClose: () => void;
 }
 
@@ -32,6 +34,8 @@ export function WorldMapModal({
   onAddWaypoint,
   onRemoveWaypoint,
   onTeleport,
+  geoPlaceName,
+  onOpenGoogleMaps,
   onClose,
 }: WorldMapModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -39,7 +43,10 @@ export function WorldMapModal({
   const [wpColor, setWpColor] = useState(WAYPOINT_COLORS[0]);
   const radius = 64;
 
-  const dimLandmarks = WORLD_LANDMARKS.filter((l) => l.dimension === dimension);
+  const dimLandmarks =
+    geoPlaceName && dimension === 'overworld'
+      ? []
+      : WORLD_LANDMARKS.filter((l) => l.dimension === dimension);
   const dimWaypoints = waypoints.filter((w) => w.dimension === dimension);
   const dimPlayers = remotePlayers.filter((p) => p.dimension === dimension);
 
@@ -168,15 +175,27 @@ export function WorldMapModal({
         <div className="flex items-center justify-between border-b-2 border-black/40 pb-3 mb-4">
           <div>
             <h2 className="font-pixel text-base sm:text-lg text-[#f8fafc] mc-text-shadow">
-              Карта мира — {tDimension(dimension)}
+              Карта мира — {geoPlaceName && dimension === 'overworld' ? geoPlaceName : tDimension(dimension)}
             </h2>
             <p className="text-xs text-[#cbd5e1] font-mono-num">
               Ваши координаты: X {playerX} · Y {playerY} · Z {playerZ} (нажмите M или Esc чтобы закрыть)
             </p>
           </div>
-          <button type="button" onClick={onClose} className="mc-btn px-3 py-1.5 font-pixel text-xs">
-            Закрыть
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenGoogleMaps && (
+              <button
+                type="button"
+                data-testid="worldmap-open-gmaps-btn"
+                onClick={onOpenGoogleMaps}
+                className="mc-btn px-2.5 py-1.5 font-pixel text-xs cursor-pointer"
+              >
+                Google Карты
+              </button>
+            )}
+            <button type="button" onClick={onClose} className="mc-btn px-3 py-1.5 font-pixel text-xs cursor-pointer">
+              Закрыть
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-4">

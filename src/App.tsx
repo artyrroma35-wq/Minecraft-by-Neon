@@ -12,6 +12,11 @@ import { EnchantModal } from './components/EnchantModal';
 import { FurnaceModal } from './components/FurnaceModal';
 import { GameHud } from './components/GameHud';
 import { GameOverModal } from './components/GameOverModal';
+import { GmailModal } from './components/GmailModal';
+import { GoogleDriveModal } from './components/GoogleDriveModal';
+import { GoogleMapsModal } from './components/GoogleMapsModal';
+import { GoogleSheetsModal } from './components/GoogleSheetsModal';
+import { GoogleWorkspaceModal } from './components/GoogleWorkspaceModal';
 import { InventoryModal } from './components/InventoryModal';
 import { MobileControls } from './components/MobileControls';
 import { MultiplayerModal } from './components/MultiplayerModal';
@@ -25,9 +30,11 @@ import {
   hasSavedWorld,
   HudSnapshot,
   MinecraftEngine,
+  type SavedWorldData,
 } from './engine/MinecraftEngine';
 import { WeatherType } from './engine/sky';
 import { TOTAL_ADVANCEMENTS } from './game/advancements';
+import type { GeoWorldProfile } from './game/geoWorld';
 import {
   ArmorLoadout,
   createEmptyArmorLoadout,
@@ -47,9 +54,19 @@ import {
   serializeCoordsVisiblePref,
 } from './game/hudPrefs';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { auth, sanitizeCloudRoomCode } from './firebase';
+import {
+  auth,
+  sanitizeCloudRoomCode,
+  subscribeServiceTokens,
+  type GoogleServiceId,
+} from './firebase';
 import { DimensionId } from './game/world';
 import { TradeOffer } from './game/trading';
+import {
+  persistCloudWaypoint,
+  persistCloudWorldSnapshot,
+  syncCloudProfile,
+} from './services/cloudSavesApi';
 
 function detectMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -140,6 +157,7 @@ const INITIAL_HUD: HudSnapshot = {
   chatOpen: false,
   chatMessages: [],
   waypoints: [],
+  geoLocation: null,
   multiplayer: {
     connected: false,
     roomId: 'SURVIVAL-1',
@@ -156,8 +174,15 @@ export default function App() {
   const manualTouchPrefRef = useRef<boolean>(false);
   const manualMinimapPrefRef = useRef<boolean>(false);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const hudRef = useRef<HudSnapshot>(INITIAL_HUD);
+  hudRef.current = hud;
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const authUserRef = useRef<User | null>(null);
+  authUserRef.current = authUser;
   const [authReady, setAuthReady] = useState<boolean>(false);
+  const [serviceTokens, setServiceTokens] = useState<Partial<Record<GoogleServiceId, string>>>({});
+  const [gmailInitialRecipient, setGmailInitialRecipient] = useState<string | undefined>(undefined);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState<boolean>(false);
   const pendingInviteRoomRef = useRef<string | null>(null);
   const [saveExists, setSaveExists] = useState<boolean>(() => hasSavedWorld());
   const [touchControlsEnabled, setTouchControlsEnabled] = useState<boolean>(() =>
@@ -173,11 +198,25 @@ export default function App() {
   });
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
       setAuthReady(true);
+      if (user) {
+        void syncCloudProfile(user);
+      }
     });
-    return () => unsub();
+    const unsubTokens = subscribeServiceTokens((tokens) => {
+      setServiceTokens(tokens);
+    });
+    const onMapsQuotaExceeded = () => {
+      setMapsQuotaExceeded(true);
+    };
+    window.addEventListener('gmp-quota-exceeded', onMapsQuotaExceeded);
+    return () => {
+      unsubAuth();
+      unsubTokens();
+      window.removeEventListener('gmp-quota-exceeded', onMapsQuotaExceeded);
+    };
   }, []);
 
   const handleToggleCoords = useCallback(() => {
@@ -325,6 +364,53 @@ export default function App() {
     engineRef.current?.openMultiplayer();
   }, [hud.mode, hud.seed]);
 
+  const handleOpenGoogleDrive = useCallback(() => {
+    engineRef.current?.openGoogleDrive();
+  }, []);
+
+  const handleOpenGoogleSheets = useCallback(() => {
+    engineRef.current?.openGoogleSheets();
+  }, []);
+
+  const handleOpenGmail = useCallback(() => {
+    setGmailInitialRecipient(undefined);
+    engineRef.current?.openGmail();
+  }, []);
+
+  const handleOpenGoogleMaps = useCallback(() => {
+    engineRef.current?.openGoogleMaps();
+  }, []);
+
+  const handleBuildGeoWorld = useCallback((profile: GeoWorldProfile, modeOverride?: GameMode) => {
+    const mode = modeOverride ?? hudRef.current.mode;
+    engineRef.current?.resetWorldFromGeoProfile(profile, mode);
+  }, []);
+
+  const handleOpenWorkspace = useCallback(() => {
+    engineRef.current?.openGoogleWorkspace();
+  }, []);
+
+  const handleOpenGmailWithRecipient = useCallback((email: string) => {
+    setGmailInitialRecipient(email);
+    engineRef.current?.openGmail();
+  }, []);
+
+  const handleImportWaypoints = useCallback((waypoints: Parameters<MinecraftEngine['importWaypoints']>[0]): number => {
+    return engineRef.current?.importWaypoints(waypoints) ?? 0;
+  }, []);
+
+  const handleExportWorld = useCallback((): SavedWorldData | null => {
+    return engineRef.current?.exportWorldSnapshot() ?? null;
+  }, []);
+
+  const handleImportWorld = useCallback((data: SavedWorldData, label: string): boolean => {
+    return engineRef.current?.importWorldSnapshot(data, label) ?? false;
+  }, []);
+
+  const handleCaptureScreenshot = useCallback(async (): Promise<Blob | null> => {
+    return (await engineRef.current?.captureScreenshotBlob()) ?? null;
+  }, []);
+
   const handleOpenChat = useCallback(() => {
     engineRef.current?.setChatOpen(true);
   }, []);
@@ -353,10 +439,33 @@ export default function App() {
     engineRef.current?.resumeGame();
   }, []);
 
+  const backupCurrentWorldToCloud = useCallback(() => {
+    const user = authUserRef.current;
+    const snapshot = engineRef.current?.exportWorldSnapshot();
+    if (!user || !snapshot) return;
+    const current = hudRef.current;
+    void persistCloudWorldSnapshot(user, {
+      name: `Мир ${current.seed}`,
+      seed: current.seed,
+      mode: current.mode,
+      dimension: current.dimension,
+      dayCount: current.dayCount,
+      blocksMined: current.blocksMined,
+      blocksPlaced: current.blocksPlaced,
+      mobsDefeated: current.mobsDefeated,
+      xpLevel: current.xpLevel,
+      advancementsUnlocked: current.advancementsUnlocked,
+      snapshot,
+    });
+  }, []);
+
   const handleSave = useCallback(() => {
     const ok = engineRef.current?.saveWorld();
-    if (ok) setSaveExists(true);
-  }, []);
+    if (ok) {
+      setSaveExists(true);
+      backupCurrentWorldToCloud();
+    }
+  }, [backupCurrentWorldToCloud]);
 
   const handleChangeMode = useCallback((mode: GameMode) => {
     engineRef.current?.setGameMode(mode);
@@ -396,9 +505,12 @@ export default function App() {
 
   const handleReturnToTitle = useCallback(() => {
     const ok = engineRef.current?.saveWorld();
-    if (ok) setSaveExists(true);
+    if (ok) {
+      setSaveExists(true);
+      backupCurrentWorldToCloud();
+    }
     engineRef.current?.returnToTitle();
-  }, []);
+  }, [backupCurrentWorldToCloud]);
 
   const handleUpdateInventory = useCallback((next: InventorySlot[]) => {
     engineRef.current?.setInventory(next);
@@ -473,6 +585,19 @@ export default function App() {
 
   const handleAddWaypoint = useCallback((name: string, color?: string) => {
     engineRef.current?.addWaypoint(name, color);
+    const user = authUserRef.current;
+    if (user) {
+      const current = hudRef.current;
+      void persistCloudWaypoint(user, {
+        seed: current.seed,
+        dimension: current.dimension,
+        name,
+        x: current.x,
+        y: current.y,
+        z: current.z,
+        color,
+      });
+    }
   }, []);
 
   const handleRemoveWaypoint = useCallback((id: string) => {
@@ -505,6 +630,27 @@ export default function App() {
 
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#7db5ff] touch-game-surface">
+      {mapsQuotaExceeded && (
+        <div
+          className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm"
+          role="alert"
+          data-testid="gmp-quota-banner"
+        >
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+
       {/* Isolated WebGL canvas container (never re-mounted on HUD updates) */}
       <div
         ref={canvasMountRef}
@@ -520,6 +666,8 @@ export default function App() {
           onStart={handleStart}
           onContinue={handleContinue}
           onOpenMultiplayer={handleOpenMultiplayerFromTitle}
+          onOpenGoogleDrive={handleOpenGoogleDrive}
+          onOpenIntegrations={handleOpenWorkspace}
         />
       )}
 
@@ -532,7 +680,12 @@ export default function App() {
         hud.appState === 'anvil' ||
         hud.appState === 'beacon' ||
         hud.appState === 'smithing' ||
-        hud.appState === 'multiplayer') && (
+        hud.appState === 'multiplayer' ||
+        hud.appState === 'gdrive' ||
+        hud.appState === 'gsheets' ||
+        hud.appState === 'gmail' ||
+        hud.appState === 'gmaps' ||
+        hud.appState === 'workspace') && (
         <GameHud
           hud={hud}
           touchControlsEnabled={touchControlsEnabled}
@@ -546,6 +699,8 @@ export default function App() {
           onOpenInventory={handleOpenInventory}
           onOpenWorldMap={handleOpenWorldMap}
           onOpenMultiplayer={handleOpenMultiplayer}
+          onOpenGoogleDrive={handleOpenGoogleDrive}
+          onOpenIntegrations={handleOpenWorkspace}
           onOpenChat={handleOpenChat}
           onToggleMute={handleToggleMute}
           onPause={handlePause}
@@ -672,6 +827,8 @@ export default function App() {
           onAddWaypoint={handleAddWaypoint}
           onRemoveWaypoint={handleRemoveWaypoint}
           onTeleport={handleTeleport}
+          geoPlaceName={hud.geoLocation?.placeName ?? null}
+          onOpenGoogleMaps={handleOpenGoogleMaps}
           onClose={handleResume}
         />
       )}
@@ -693,6 +850,128 @@ export default function App() {
         />
       )}
 
+      {hud.appState === 'gdrive' && (
+        <GoogleDriveModal
+          authUser={authUser}
+          accessToken={serviceTokens.drive ?? null}
+          currentSeed={hud.seed}
+          currentDay={hud.dayCount}
+          isPlayingWorld={true}
+          onExportWorld={handleExportWorld}
+          onImportWorld={handleImportWorld}
+          onCaptureScreenshot={handleCaptureScreenshot}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'gsheets' && (
+        <GoogleSheetsModal
+          authUser={authUser}
+          accessToken={serviceTokens.sheets ?? null}
+          worldStats={{
+            seed: hud.seed,
+            mode: hud.mode,
+            dimension: hud.dimension,
+            dayCount: hud.dayCount,
+            biome: hud.biome,
+            x: hud.x,
+            y: hud.y,
+            z: hud.z,
+            blocksMined: hud.blocksMined,
+            blocksPlaced: hud.blocksPlaced,
+            mobsDefeated: hud.mobsDefeated,
+            xpLevel: hud.xpLevel,
+            advancementsUnlocked: hud.advancementsUnlocked,
+            advancementsTotal: hud.advancementsTotal,
+          }}
+          inventory={hud.inventory}
+          offhandSlot={hud.offhandSlot}
+          waypoints={hud.waypoints}
+          onImportWaypoints={handleImportWaypoints}
+          onBackToIntegrations={handleOpenWorkspace}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'gmail' && (
+        <GmailModal
+          authUser={authUser}
+          accessToken={serviceTokens.gmail ?? null}
+          initialRecipient={gmailInitialRecipient}
+          worldContext={{
+            seed: hud.seed,
+            mode: hud.mode,
+            dimension: hud.dimension,
+            dayCount: hud.dayCount,
+            biome: hud.biome,
+            x: hud.x,
+            y: hud.y,
+            z: hud.z,
+            blocksMined: hud.blocksMined,
+            blocksPlaced: hud.blocksPlaced,
+            mobsDefeated: hud.mobsDefeated,
+            xpLevel: hud.xpLevel,
+            advancementsUnlocked: hud.advancementsUnlocked,
+            advancementsTotal: hud.advancementsTotal,
+            roomId: hud.multiplayer.roomId,
+            connectedMultiplayer: hud.multiplayer.connected,
+            inviteUrl:
+              typeof window !== 'undefined'
+                ? `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(hud.multiplayer.roomId || 'SURVIVAL-1')}`
+                : '',
+            waypoints: hud.waypoints,
+          }}
+          onBackToIntegrations={handleOpenWorkspace}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'gmaps' && (
+        <GoogleMapsModal
+          currentSeed={hud.seed}
+          currentMode={hud.mode}
+          isPlayingWorld={true}
+          onBuildGeoWorld={handleBuildGeoWorld}
+          onAddWaypointFromMap={handleAddWaypoint}
+          onBackToIntegrations={handleOpenWorkspace}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'workspace' && (
+        <GoogleWorkspaceModal
+          authUser={authUser}
+          serviceTokens={serviceTokens}
+          worldContext={{
+            seed: hud.seed,
+            mode: hud.mode,
+            dimension: hud.dimension,
+            dayCount: hud.dayCount,
+            biome: hud.biome,
+            x: hud.x,
+            y: hud.y,
+            z: hud.z,
+            blocksMined: hud.blocksMined,
+            blocksPlaced: hud.blocksPlaced,
+            mobsDefeated: hud.mobsDefeated,
+            xpLevel: hud.xpLevel,
+            advancementsUnlocked: hud.advancementsUnlocked,
+            advancementsTotal: hud.advancementsTotal,
+            roomId: hud.multiplayer.roomId,
+            inviteUrl:
+              typeof window !== 'undefined'
+                ? `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(hud.multiplayer.roomId || 'SURVIVAL-1')}`
+                : '',
+            waypoints: hud.waypoints,
+          }}
+          onOpenSheets={handleOpenGoogleSheets}
+          onOpenGmail={handleOpenGmail}
+          onOpenMaps={handleOpenGoogleMaps}
+          onOpenGmailWithRecipient={handleOpenGmailWithRecipient}
+          onClose={handleResume}
+        />
+      )}
+
       {hud.appState === 'paused' && (
         <PauseModal
           hud={hud}
@@ -705,6 +984,8 @@ export default function App() {
           onToggleCoords={handleToggleCoords}
           onOpenWorldMap={handleOpenWorldMap}
           onOpenMultiplayer={handleOpenMultiplayer}
+          onOpenGoogleDrive={handleOpenGoogleDrive}
+          onOpenIntegrations={handleOpenWorkspace}
           onSetWeather={handleSetWeather}
           onToggleMute={handleToggleMute}
           onChangeAudioVolume={handleChangeAudioVolume}

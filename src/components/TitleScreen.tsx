@@ -8,6 +8,8 @@ interface TitleScreenProps {
   onStart: (mode: GameMode, seed: string) => void;
   onContinue: () => void;
   onOpenMultiplayer?: () => void;
+  onOpenGoogleDrive?: () => void;
+  onOpenIntegrations?: () => void;
 }
 
 const PRESET_SEEDS = ['MINECRAFT-42', 'EMERALD-VALLEY', 'FROST-PEAKS', 'DESERT-OASIS'];
@@ -19,6 +21,8 @@ export function TitleScreen({
   onStart,
   onContinue,
   onOpenMultiplayer,
+  onOpenGoogleDrive,
+  onOpenIntegrations,
 }: TitleScreenProps) {
   const [mode, setMode] = useState<GameMode>(initialMode);
   const [seed, setSeed] = useState(initialSeed);
@@ -172,6 +176,31 @@ export function TitleScreen({
           >
             Сетевая игра (Кооператив)
           </button>
+        )}
+
+        {(onOpenGoogleDrive || onOpenIntegrations) && (
+          <div className="grid grid-cols-2 gap-3 w-full">
+            {onOpenGoogleDrive && (
+              <button
+                type="button"
+                data-testid="title-gdrive-btn"
+                onClick={onOpenGoogleDrive}
+                className="mc-btn py-2.5 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
+              >
+                Google Диск
+              </button>
+            )}
+            {onOpenIntegrations && (
+              <button
+                type="button"
+                data-testid="title-integrations-btn"
+                onClick={onOpenIntegrations}
+                className="mc-btn py-2.5 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
+              >
+                Интеграции
+              </button>
+            )}
+          </div>
         )}
 
         <div className="grid grid-cols-2 gap-3 w-full">

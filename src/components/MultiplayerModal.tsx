@@ -4,6 +4,7 @@ import { signInWithGoogle, signOutGoogle, sanitizeCloudRoomCode } from '../fireb
 import { MultiplayerClient, type CloudRoomSummary } from '../engine/multiplayerClient';
 import { DimensionId } from '../game/world';
 import { tDimension } from '../game/i18n';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface RemotePlayerItem {
   id: string;
@@ -194,15 +195,15 @@ export function MultiplayerModal({
             <div className="text-xs text-[#e2e8f0] leading-relaxed">
               Войдите через Google, чтобы создавать общие миры и играть с друзьями с любых устройств (ПК, телефон), из разных сетей и с разных аккаунтов. Все постройки и чат синхронизируются в реальном времени через облако.
             </div>
-            <button
-              type="button"
-              data-testid="mp-google-signin-btn"
-              disabled={signingIn}
-              onClick={() => void handleGoogleSignIn()}
-              className="mc-btn-primary w-full py-2.5 px-4 font-pixel text-xs cursor-pointer disabled:opacity-60"
-            >
-              {signingIn ? 'Открываем окно Google...' : 'Войти через Google для сетевой игры'}
-            </button>
+            <div className="flex justify-center pt-1">
+              <GoogleSignInButton
+                testId="mp-google-signin-btn"
+                label="Войти через Google для сетевой игры"
+                loading={signingIn}
+                onClick={() => void handleGoogleSignIn()}
+                className="w-full"
+              />
+            </div>
           </div>
         ) : (
           <>
