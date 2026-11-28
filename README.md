@@ -1,14 +1,23 @@
-# Minecraft by Neon — 3D Воксельная Песочница в Браузере
+<div align="center">
+
+# Minecraft by Neon
+
+**Полноценная 3D-песочница Minecraft в браузере на Three.js, React 19, TypeScript и Web Workers**
 
 [![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5%2F7-3178c6.svg)](https://www.typescriptlang.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6.svg)](https://www.typescriptlang.org/)
 [![Three.js](https://img.shields.io/badge/Three.js-WebGL2-111827.svg)](https://threejs.org/)
 [![React](https://img.shields.io/badge/React-19-0ea5e9.svg)](https://react.dev/)
 
-Полноценная 3D-песочница в стиле Minecraft на **Three.js + React + TypeScript + Express/WebSocket**: три измерения, процедурный Faithful-32+ LabPBR-атлас, шейдеры уровня **Vibrant Visuals (Шейдеры+)**, дальняя прорисовка до **32 чанков (Distant Horizons)**, многопоточный мешер в **Web Workers**, кооперативный мультиплеер и облачные сохранения.
+**[Играть онлайн (Демо)](https://minecraft-by-neon.ai.studio)** · **[Архитектура и диаграммы](docs/ARCHITECTURE.md)** · **[История изменений](CHANGELOG.md)** · **[Контрибьюторам](CONTRIBUTING.md)**
 
-> **Живое демо:** [https://minecraft-by-neon.ai.studio](https://minecraft-by-neon.ai.studio)
+</div>
+
+---
+
+Три измерения (**Обычный мир**, **Незер**, **Край** с Эндер-драконом), процедурный Faithful-32+ LabPBR-атлас, шейдеры уровня **Vibrant Visuals (Шейдеры+)**, дальняя прорисовка до **32 чанков (Distant Horizons)**, многопоточный Greedy Mesher в **Web Workers**, кооперативный WebSocket-мультиплеер, облачные сохранения на PostgreSQL и генерация рельефа по реальным координатам Google Maps.
 
 ---
 
@@ -20,21 +29,31 @@
 ### Обычный мир — графика «Ультра», Шейдеры+ (Vibrant Visuals) и 32 чанка
 ![Обычный мир с Шейдерами+ и дальней прорисовкой](docs/screenshots/overworld-vibrant.png)
 
+### Интерактивная карта мира, структуры и путевые точки
+![Интерактивная карта мира и метки структур](docs/screenshots/world-map.png)
+
 ---
 
 ## Ключевые возможности
 
 ### Рендер и производительность
-- **Многопоточный мешер чанков (`Web Workers`)**: жадное объединение граней (Greedy Meshing) и 3D BFS-освещение выполняются вне главного потока с zero-copy передачей `ArrayBuffer` (Transferables) и generation-fencing при смене миров и измерений.
-- **Шейдеры+ (Vibrant Visuals)**: процедурные LabPBR-карты (`normal`, `roughness`, `metalness`, `emissive`), отражения на воде, подводная каустика, объёмные солнечные лучи (god rays), bloom и динамическая атмосфера.
-- **Дальняя прорисовка до 32 чанков**: многоуровневые LOD-кольца в духе Distant Horizons (`distantHorizons.ts`) и адаптивный контроллер бюджета кадра (`AdaptivePerformanceController`) с профилями графики от **Ультра Лайт** до **Ультра**.
-- **Оптимизированный бандл**: разделение чанков (Vite 8 / Rolldown), ленивая загрузка Firebase Auth, мультиплеера и Google-интеграций только по запросу.
+- **Многопоточный мешер чанков (`Web Workers`)**: Greedy Meshing с защитой от швов атласа (`aTileRect` + mip-aware inset) и 3D BFS-освещение выполняются в пуле воркеров без загрузки Three.js (~89 КБ воркер), с zero-copy передачей `ArrayBuffer` (Transferables) и generation-fencing.
+- **Шейдеры+ (Vibrant Visuals)**: процедурные LabPBR-карты (`normal`, `roughness`, `metalness`, `emissive`), отражения на воде, подводная каустика, god rays, bloom и динамическая атмосфера.
+- **Дальняя прорисовка до 32 чанков**: многоуровневые LOD-кольца в духе Distant Horizons (`distantHorizons.ts`) и адаптивный контроллер бюджета кадра (`AdaptivePerformanceController`).
+- **Оптимизированная загрузка**: Vite 8 / Rolldown code splitting; `vendor-firebase`, `vendor-maps`, мультиплеер и все модалки подгружаются лениво по действию пользователя (контролируется CI-проверкой).
 
-### Геймплей и мир
-- **3 измерения**: Обычный мир с биомами, пещерами и океанами, **Незер** (портал из обсидиана) и **Край** с Эндер-драконом.
-- **Глубокие механики**: крафт, печи, наковальня, стол зачарований, кузнечный стол (незерит), маяки с пирамидами и аурами, редстоун, рельсы и вагонетки, фермерство, рыбалка, торговля с жителями, динамическая погода и мобы.
-- **Гео-мир по реальным координатам**: генерация воксельного рельефа и ориентиров по координатам через Google Maps (`geoWorld.ts`).
-- **Мультиплеер и облако**: комнаты кооператива по WebSocket (`/ws`, `/api/rooms`), облачные сохранения на PostgreSQL + Drizzle ORM, резервное копирование миров и скриншотов.
+| Профиль графики | Назначение | Дальность LOD | Тени / Пост-обработка / Шейдеры+ |
+| --- | --- | --- | --- |
+| **Ультра Лайт** | Максимальный FPS на слабых ПК и смартфонах | Базовая | Отключены тяжёлые проходы, облегчённый рендер |
+| **Низкий / Средний** | Сбалансированная игра на ноутбуках | Расширенная | Мягкое освещение и адаптивный бюджет кадра |
+| **Высокий** | Детализированный мир с PBR-атласом | Высокая | Тени, LabPBR-материалы, динамическая погода |
+| **Ультра + Шейдеры+** | Графика уровня Vibrant Visuals | **До 32 чанков** | LabPBR, отражения воды, каустика, god rays, bloom |
+
+### Геймплей и фуллстек
+- **3 измерения**: Обычный мир с биомами, пещерами, океанами и деревнями; **Незер** через портал из обсидиана; **Край** с обсидиановыми башнями, кристаллами и Эндер-драконом.
+- **Глубокие механики**: верстак, печь, наковальня, стол зачарований, кузнечный стол (незерит), маяки с пирамидами и аурами, редстоун и скалк-сенсоры, рельсы, вагонетки, лодки, лошади, фермерство, рыбалка, торговля с жителями, рейды и мобы.
+- **Гео-мир по реальным координатам**: генерация воксельного рельефа и 3D-ориентиров по координатам через Google Maps (`geoWorld.ts`).
+- **Мультиплеер и облако**: кооперативные комнаты по WebSocket (`/ws`, `/api/rooms`), облачные сохранения на PostgreSQL + Drizzle ORM, строгие правила `firestore.rules` (default-deny), rate limiting и заголовки безопасности.
 
 ---
 
@@ -47,13 +66,13 @@
 | Прыжок / Всплытие / Полёт (Творчество) | `Space` (`2×Space` — полёт) |
 | Приседание / Спуск | `Shift` |
 | Ломать блок / Атаковать | `ЛКМ` |
-| Ставить блок / Взаимодействовать | `ПКМ` |
+| Ставить блок / Взаимодействовать / Сесть в транспорт | `ПКМ` |
 | Выбор слота хотбара | `1`–`9` или колесо мыши |
 | Поменять руки (левая/правая) | `F` |
 | Выбросить предмет | `Q` |
 | Инвентарь и крафт | `E` |
-| Карта мира | `M` |
-| Чат и команды (`/help`, `/time`, `/gamemode`, `/tp`) | `T` или `/` |
+| Карта мира и метки | `M` |
+| Чат и команды (`/help`, `/time`, `/gamemode`, `/tp`, `/locate`) | `T` или `/` |
 | Камера (1-е / 3-е лицо) | `F5` |
 | Приближение (Зум) | `Z` или `C` |
 | Переключить звук | `N` |
@@ -63,56 +82,63 @@
 
 ---
 
-## Архитектура проекта
+## Архитектура
+
+Подробные Mermaid-диаграммы и описание пайплайна воркеров вынесены в **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ```text
+├── .github/workflows/               # CI (типы, правила Firestore, тесты, бандл-бюджет) + CodeQL
+├── Dockerfile                       # Multi-stage продакшен-образ (Node 22, non-root, healthcheck)
 ├── server.ts                        # Express + WebSocket сервер, API комнат и облачных сейвов
 ├── firestore.rules                  # Строгие правила безопасности Firestore (default-deny)
 ├── src/
 │   ├── App.tsx                      # React UI, ленивая загрузка модалок и Firebase Auth
 │   ├── components/                  # HUD, инвентарь, карта, чаты, мультиплеер, модалки
-│   ├── game/                        # Чистая игровая логика (без зависимости от Three.js)
+│   ├── game/                        # Чистая игровая логика (0 зависимостей от Three.js)
 │   │   ├── chunkMesherCore.ts       # Greedy Meshing + буферы геометрии для Web Worker
 │   │   ├── lighting.ts              # 3D BFS-освещение (небесное + блочное)
-│   │   ├── world.ts / blocks.ts     # Генератор мира, биомы, структуры, каталог блоков
-│   │   └── ...                      # Крафт, редстоун, рельсы, маяки, зачарования, гео-мир
+│   │   └── world.ts / blocks.ts     # Генератор мира, биомы, структуры, каталог блоков
 │   ├── engine/                      # 3D-движок на Three.js
 │   │   ├── MinecraftEngine.ts       # Координатор сцены, ввода, физики и цикла кадра
-│   │   ├── chunkWorker.ts           # Выделенный ES-модуль Web Worker (без Three.js)
+│   │   ├── chunkWorker.ts           # Выделенный Web Worker (~89 КБ, без Three.js)
 │   │   ├── ChunkWorkerManager.ts    # Пул воркеров, Transferables и generation-fencing
-│   │   ├── mesher.ts                # Гидрация буферов из воркера в THREE.BufferGeometry
 │   │   ├── distantHorizons.ts       # Дальние LOD-кольца до 32 чанков
 │   │   ├── postProcessing.ts        # God rays, bloom, подводные эффекты
-│   │   └── systems/                 # Выделенные подсистемы движка
+│   │   └── systems/                 # Изолированные подсистемы движка
 │   │       ├── terrainMaterials.ts  # LabPBR + Шейдеры+ материалы рельефа и воды
 │   │       ├── dropSystem.ts        # 3D-дропы, слияние стаков, физика и магнит подбора
 │   │       ├── mapSampler.ts        # Кэшируемый сэмплер миникарты и карты мира
+│   │       ├── tntSystem.ts         # Физика, анимация фитиля и подрыв динамита
+│   │       ├── projectileSystem.ts  # Стрелы, огненные шары и Жемчуг Края (пул GPU)
+│   │       ├── vehicleSystem.ts     # Лодки на воде и вагонетки на рельсах
 │   │       ├── beaconSystem.ts      # 3D-лучи маяков и расчёт аур
 │   │       ├── geoMarkers.ts        # 3D-указатели и маяки Google Maps мест
 │   │       └── savePersistence.ts   # Сериализация и локальное хранение миров
 │   ├── services/                    # Облачные сохранения, санитайзеры, Google-интеграции
 │   └── db/                          # Схема PostgreSQL + Drizzle ORM
-└── docs/screenshots/                # Скриншоты игры для документации
+└── docs/                            # Архитектурная документация и скриншоты игры
 ```
 
 ---
 
-## Локальный запуск и разработка
+## Локальный запуск и самохостинг
 
-### Требования
-- Node.js 20+
-- npm
-
-### Установка и запуск
+### Через Node.js (разработка)
 ```bash
 npm install
 npm run dev
 ```
-После запуска приложение доступно на `http://localhost:3000`.
+Откройте `http://localhost:3000`.
 
-### Скрипты
+### Через Docker (продакшен)
 ```bash
-npm run check       # Полная проверка: типы, правила Firestore, все тесты и сборка
+docker build -t minecraft-by-neon .
+docker run -p 3000:3000 minecraft-by-neon
+```
+
+### Основные команды
+```bash
+npm run check       # Полная проверка: TypeScript, правила Firestore, все тесты и сборка
 npm test            # Запуск всех модульных тестов (node:test через tsx)
 npm run lint        # Проверка типов TypeScript (tsc --noEmit)
 npm run lint:rules  # Аудит правил безопасности firestore.rules (ESLint)
@@ -120,13 +146,14 @@ npm run build       # Продакшен-сборка клиентского б�
 npm start           # Запуск продакшен-сервера (Express + WebSocket)
 ```
 
-### Переменные окружения
-Список поддерживаемых переменных окружения (Cloud SQL, Google Maps API, OAuth) находится в `.env.example`. Для базового одиночного режима и локальной разработки внешние ключи не обязательны.
+Список опциональных переменных окружения (PostgreSQL, Google Maps API, OAuth) находится в `.env.example`. Для локальной одиночной игры внешние ключи не требуются.
 
 ---
 
 ## Участие в разработке, безопасность и лицензия
 
-- **Вклад в проект:** см. [CONTRIBUTING.md](CONTRIBUTING.md)
-- **Безопасность:** политика и чек-лист продакшен-защиты описаны в [SECURITY.md](SECURITY.md)
-- **Лицензия:** распространяется под лицензией [MIT](LICENSE)
+- **Архитектура:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **История версий:** [CHANGELOG.md](CHANGELOG.md)
+- **Вклад в проект:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Политика безопасности:** [SECURITY.md](SECURITY.md)
+- **Лицензия:** [MIT](LICENSE)

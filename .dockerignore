@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.git/
+.github/
+.playwright-cli/
+.aistudio/
+docs/
+*.log
+.env
+.env.*
+!.env.example
+*.pem
+*.key

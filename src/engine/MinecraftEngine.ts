@@ -119,7 +119,7 @@ import {
   isMusicDisc,
   MusicDiscId,
 } from '../game/jukebox';
-import { isRailBlock, stepMinecartOnRails } from '../game/rails';
+import { isRailBlock } from '../game/rails';
 import { executeTrade, TradeOffer } from '../game/trading';
 import { BiomeType, CHUNK_SIZE, SEA_LEVEL, VoxelWorld, WorldModification, worldToChunk } from '../game/world';
 import { AudioManager } from './audio';
@@ -135,6 +135,7 @@ import { BeaconSystem } from './systems/beaconSystem';
 import { DropSystem } from './systems/dropSystem';
 import { GeoPlaceMarkerSystem } from './systems/geoMarkers';
 import { type MinimapData, MinimapSampler, sampleWorldMapGrid } from './systems/mapSampler';
+import { ProjectileSystem } from './systems/projectileSystem';
 import {
   hasSavedWorld,
   readSavedWorldFromStorage,
@@ -142,6 +143,8 @@ import {
   writeSavedWorldToStorage,
 } from './systems/savePersistence';
 import { createTerrainMaterials } from './systems/terrainMaterials';
+import { TntSystem } from './systems/tntSystem';
+import { VehicleSystem } from './systems/vehicleSystem';
 import { FluidSimulation, FluidTickResult } from '../game/fluids';
 import {
   facingFromLook,
@@ -375,62 +378,6 @@ const _camDir = new THREE.Vector3();
 const _sunDirScratch = new THREE.Vector3();
 const _sunProjScratch = new THREE.Vector3();
 
-// Shared Projectile GPU Geometries & Materials (zero per-shot WebGL allocations!)
-let sharedProjResources: {
-  fireballCoreGeo: THREE.BoxGeometry;
-  fireballCoreMat: THREE.MeshStandardMaterial;
-  fireballAuraGeo: THREE.BoxGeometry;
-  fireballAuraMat: THREE.MeshBasicMaterial;
-  pearlGeo: THREE.BoxGeometry;
-  pearlMat: THREE.MeshStandardMaterial;
-  arrowShaftGeo: THREE.BoxGeometry;
-  arrowShaftPlayerMat: THREE.MeshStandardMaterial;
-  arrowShaftMobMat: THREE.MeshStandardMaterial;
-  arrowTipGeo: THREE.BoxGeometry;
-  arrowTipPlayerMat: THREE.MeshStandardMaterial;
-  arrowTipMobMat: THREE.MeshStandardMaterial;
-  arrowFletchGeo: THREE.BoxGeometry;
-  arrowFletchMat: THREE.MeshStandardMaterial;
-} | null = null;
-
-function getSharedProjectileResources() {
-  if (!sharedProjResources) {
-    sharedProjResources = {
-      fireballCoreGeo: new THREE.BoxGeometry(0.34, 0.34, 0.34),
-      fireballCoreMat: new THREE.MeshStandardMaterial({
-        color: 0xffb324,
-        emissive: 0xff5500,
-        emissiveIntensity: 2.55,
-        roughness: 0.2,
-      }),
-      fireballAuraGeo: new THREE.BoxGeometry(0.48, 0.48, 0.48),
-      fireballAuraMat: new THREE.MeshBasicMaterial({
-        color: 0xff7b10,
-        transparent: true,
-        opacity: 0.42,
-        toneMapped: false,
-      }),
-      pearlGeo: new THREE.BoxGeometry(0.26, 0.26, 0.26),
-      pearlMat: new THREE.MeshStandardMaterial({
-        color: 0x0f766e,
-        emissive: 0x2dd4bf,
-        emissiveIntensity: 1.1,
-        roughness: 0.2,
-        metalness: 0.4,
-      }),
-      arrowShaftGeo: new THREE.BoxGeometry(0.045, 0.045, 0.62),
-      arrowShaftPlayerMat: new THREE.MeshStandardMaterial({ color: 0x8f663a, roughness: 0.8 }),
-      arrowShaftMobMat: new THREE.MeshStandardMaterial({ color: 0x6f5133, roughness: 0.8 }),
-      arrowTipGeo: new THREE.BoxGeometry(0.085, 0.085, 0.12),
-      arrowTipPlayerMat: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.55 }),
-      arrowTipMobMat: new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35, metalness: 0.55 }),
-      arrowFletchGeo: new THREE.BoxGeometry(0.14, 0.14, 0.14),
-      arrowFletchMat: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.9 }),
-    };
-  }
-  return sharedProjResources;
-}
-
 function detectSoftwareGl(): boolean {
   try {
     const gl = document.createElement('canvas').getContext('webgl2');
@@ -603,45 +550,15 @@ export class MinecraftEngine {
   private nextPickupUid = 1;
   private hotbarPulseTokens: number[] = new Array(HOTBAR_SIZE).fill(0);
   private backpackPulseToken = 0;
-  private readonly flyingArrows: Array<{
-    x: number;
-    y: number;
-    z: number;
-    vx: number;
-    vy: number;
-    vz: number;
-    life: number;
-    stuck: boolean;
-    owner: 'player' | 'mob';
-    kind: 'arrow' | 'fireball' | 'pearl';
-    damage: number;
-    mesh: THREE.Group;
-  }> = [];
-  private readonly boats: Array<{
-    id: number;
-    x: number;
-    y: number;
-    z: number;
-    yaw: number;
-    vx: number;
-    vz: number;
-    mesh: THREE.Group;
-  }> = [];
-  private nextBoatId = 1;
-  private ridingBoatId: number | null = null;
-  private readonly minecarts: Array<{
-    id: number;
-    x: number;
-    y: number;
-    z: number;
-    vx: number;
-    vz: number;
-    yaw: number;
-    clickAccum: number;
-    mesh: THREE.Group;
-  }> = [];
-  private nextMinecartId = 1;
-  private ridingMinecartId: number | null = null;
+  private readonly projectileSystem: ProjectileSystem;
+  private readonly vehicleSystem: VehicleSystem;
+  private readonly tntSystem: TntSystem;
+  private get ridingBoatId(): number | null {
+    return this.vehicleSystem.ridingBoatId;
+  }
+  private get ridingMinecartId(): number | null {
+    return this.vehicleSystem.ridingMinecartId;
+  }
   private ridingHorseId: number | null = null;
   private horseJumpCharge = 0;
   private horseJumpCharging = false;
@@ -671,14 +588,6 @@ export class MinecraftEngine {
   private waterTickAccum = 0;
   private lavaTickAccum = 0;
   private plateCheckAccum = 0;
-  private readonly primedTnts: Array<{
-    x: number;
-    y: number;
-    z: number;
-    vy: number;
-    fuse: number;
-    mesh: THREE.Mesh;
-  }> = [];
 
   // Third-person player avatar & dynamic warm torch/glowstone light
   private readonly avatar: PlayerAvatarRig;
@@ -861,6 +770,9 @@ export class MinecraftEngine {
 
     this.geoMarkers = new GeoPlaceMarkerSystem(this.scene);
     this.beaconSystem = new BeaconSystem(this.scene);
+    this.tntSystem = new TntSystem(this.scene);
+    this.projectileSystem = new ProjectileSystem(this.scene);
+    this.vehicleSystem = new VehicleSystem(this.scene);
 
     // Procedural Faithful-32+ 512x512 pixel-art texture atlas + LabPBR / Vibrant Visuals terrain materials
     const atlas = createBlockAtlasTextures(this.renderer);
@@ -3675,30 +3587,17 @@ export class MinecraftEngine {
       this.dismountBoat();
       return;
     }
-    for (const cart of this.minecarts) {
-      const dist = Math.hypot(cart.x - this.player.x, cart.y - this.player.y, cart.z - this.player.z);
-      if (dist < 2.8) {
-        this.ridingMinecartId = cart.id;
-        this.player.x = cart.x;
-        this.player.y = cart.y + 0.25;
-        this.player.z = cart.z;
-        this.sound.playMinecartClick();
-        this.showToast('Вы сели в вагонетку · W/S — ехать, C или Shift — выйти');
-        this.emitHud(true);
-        return;
-      }
+    const mountedVehicle = this.vehicleSystem.tryMountNearby(this.player);
+    if (mountedVehicle === 'minecart') {
+      this.sound.playMinecartClick();
+      this.showToast('Вы сели в вагонетку · W/S — ехать, C или Shift — выйти');
+      this.emitHud(true);
+      return;
     }
-    for (const boat of this.boats) {
-      const dist = Math.hypot(boat.x - this.player.x, boat.y - this.player.y, boat.z - this.player.z);
-      if (dist < 2.8) {
-        this.ridingBoatId = boat.id;
-        this.player.x = boat.x;
-        this.player.y = boat.y + 0.35;
-        this.player.z = boat.z;
-        this.showToast('Вы сели в лодку · WASD — грести, Shift/Пробел — выйти');
-        this.emitHud(true);
-        return;
-      }
+    if (mountedVehicle === 'boat') {
+      this.showToast('Вы сели в лодку · WASD — грести, Shift/Пробел — выйти');
+      this.emitHud(true);
+      return;
     }
 
     // 1. Interact with mobs: Mount Horse, Trade with Villager, Tame Wolf with Bone, heal Wolf, or Breed farm animals
@@ -4589,23 +4488,7 @@ export class MinecraftEngine {
     if (this.world.getBlock(bx, by, bz) === BlockId.TNT) {
       this.world.setBlock(bx, by, bz, BlockId.Air);
     }
-    const mat = new THREE.MeshStandardMaterial({
-      color: 0xd93829,
-      roughness: 0.7,
-      emissive: 0x330800,
-    });
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.96, 0.96), mat);
-    mesh.position.set(bx + 0.5, by + 0.5, bz + 0.5);
-    this.scene.add(mesh);
-
-    this.primedTnts.push({
-      x: bx + 0.5,
-      y: by + 0.5,
-      z: bz + 0.5,
-      vy: 3.4,
-      fuse: fuseSeconds,
-      mesh,
-    });
+    this.tntSystem.ignite(bx, by, bz, fuseSeconds);
     this.sound.playCreeperHiss();
     this.unlockAdvancement('demolitionist');
     this.spawnParticles(bx + 0.5, by + 1.05, bz + 0.5, '#ffcf5c', 8);
@@ -4614,47 +4497,16 @@ export class MinecraftEngine {
   }
 
   private updatePrimedTnts(dt: number): void {
-    for (let i = this.primedTnts.length - 1; i >= 0; i--) {
-      const t = this.primedTnts[i];
-      t.fuse -= dt;
-      t.vy -= 22 * dt;
-      const ny = t.y + t.vy * dt;
-      if (t.vy < 0 && isBlockSolid(this.world.getBlock(Math.floor(t.x), Math.floor(ny - 0.48), Math.floor(t.z)))) {
-        t.y = Math.floor(ny - 0.48) + 1.48;
-        t.vy = 0;
-      } else {
-        t.y = Math.max(1.5, ny);
-      }
-
-      const pulse = 1 + Math.sin(t.fuse * 26) * 0.08 + Math.max(0, 0.45 - t.fuse) * 0.3;
-      t.mesh.position.set(t.x, t.y, t.z);
-      t.mesh.scale.set(pulse, pulse, pulse);
-      const mat = t.mesh.material as THREE.MeshStandardMaterial;
-      const flash = Math.sin(t.fuse * 22) > 0;
-      mat.color.setHex(flash ? 0xffffff : 0xd93829);
-      mat.emissive.setHex(flash ? 0xffbb66 : 0x330800);
-
-      if (Math.random() < dt * 14) {
-        this.spawnParticles(t.x, t.y + 0.55, t.z, flash ? '#ffe082' : '#666666', 1);
-      }
-
-      if (t.fuse <= 0) {
-        this.scene.remove(t.mesh);
-        t.mesh.geometry.dispose();
-        (t.mesh.material as THREE.Material).dispose();
-        this.primedTnts.splice(i, 1);
-        this.detonateExplosion(t.x, t.y, t.z, 3.6);
-      }
-    }
+    this.tntSystem.update({
+      dt,
+      getBlock: this.boundGetBlock,
+      onSpawnParticle: (x, y, z, hex, count) => this.spawnParticles(x, y, z, hex, count),
+      onDetonate: (x, y, z, radius) => this.detonateExplosion(x, y, z, radius),
+    });
   }
 
   private clearPrimedTnts(): void {
-    for (const t of this.primedTnts) {
-      this.scene.remove(t.mesh);
-      t.mesh.geometry.dispose();
-      (t.mesh.material as THREE.Material).dispose();
-    }
-    this.primedTnts.length = 0;
+    this.tntSystem.clear();
   }
 
   private spawnArrow(
@@ -4668,48 +4520,7 @@ export class MinecraftEngine {
     kind: 'arrow' | 'fireball' | 'pearl' = 'arrow',
     damage = owner === 'mob' ? 3 : 8,
   ): void {
-    const group = new THREE.Group();
-    const res = getSharedProjectileResources();
-    if (kind === 'fireball') {
-      const core = new THREE.Mesh(res.fireballCoreGeo, res.fireballCoreMat);
-      const aura = new THREE.Mesh(res.fireballAuraGeo, res.fireballAuraMat);
-      group.add(core, aura);
-    } else if (kind === 'pearl') {
-      const orb = new THREE.Mesh(res.pearlGeo, res.pearlMat);
-      group.add(orb);
-    } else {
-      // 3D blocky arrow group using shared cached geometries & materials (zero per-shot GPU allocs!)
-      const shaft = new THREE.Mesh(
-        res.arrowShaftGeo,
-        owner === 'mob' ? res.arrowShaftMobMat : res.arrowShaftPlayerMat,
-      );
-      const tip = new THREE.Mesh(
-        res.arrowTipGeo,
-        owner === 'mob' ? res.arrowTipMobMat : res.arrowTipPlayerMat,
-      );
-      tip.position.z = 0.34;
-      const fletch = new THREE.Mesh(res.arrowFletchGeo, res.arrowFletchMat);
-      fletch.position.z = -0.28;
-      group.add(shaft, tip, fletch);
-    }
-    group.position.set(sx, sy, sz);
-    group.lookAt(sx + vx, sy + vy, sz + vz);
-    this.scene.add(group);
-
-    this.flyingArrows.push({
-      x: sx,
-      y: sy,
-      z: sz,
-      vx,
-      vy,
-      vz,
-      life: kind === 'arrow' ? 10 : 6,
-      stuck: false,
-      owner,
-      kind,
-      damage,
-      mesh: group,
-    });
+    this.projectileSystem.spawn(sx, sy, sz, vx, vy, vz, owner, kind, damage);
   }
 
   private shootArrow(charge = 0.85): void {
@@ -4755,116 +4566,35 @@ export class MinecraftEngine {
   }
 
   private spawnBoat(x: number, y: number, z: number, yaw: number): void {
-    const group = new THREE.Group();
-    const hullMat = new THREE.MeshStandardMaterial({ color: 0x9c7240, roughness: 0.78 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x6f4e29, roughness: 0.85 });
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.16, 1.56), hullMat);
-    base.position.y = 0.08;
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 1.56), hullMat);
-    leftWall.position.set(-0.52, 0.28, 0);
-    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 1.56), hullMat);
-    rightWall.position.set(0.52, 0.28, 0);
-    const frontWall = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.36, 0.14), trimMat);
-    frontWall.position.set(0, 0.28, -0.71);
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.36, 0.14), trimMat);
-    backWall.position.set(0, 0.28, 0.71);
-    const oarL = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.08, 0.14), trimMat);
-    oarL.position.set(-0.78, 0.38, 0.1);
-    const oarR = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.08, 0.14), trimMat);
-    oarR.position.set(0.78, 0.38, 0.1);
-    group.add(base, leftWall, rightWall, frontWall, backWall, oarL, oarR);
-    group.position.set(x, y, z);
-    group.rotation.y = yaw;
-    this.scene.add(group);
-    this.boats.push({ id: this.nextBoatId++, x, y, z, yaw, vx: 0, vz: 0, mesh: group });
+    this.vehicleSystem.spawnBoat(x, y, z, yaw);
   }
 
   private dismountBoat(): void {
-    const boat = this.boats.find((b) => b.id === this.ridingBoatId);
-    this.ridingBoatId = null;
-    if (boat) {
-      this.player.y = boat.y + 0.9;
-      this.player.vy = 3.2;
-    }
+    this.vehicleSystem.dismountBoat(this.player);
     this.emitHud(true);
   }
 
   private clearBoats(): void {
-    this.ridingBoatId = null;
-    for (const b of this.boats) {
-      this.scene.remove(b.mesh);
-      b.mesh.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          (obj.material as THREE.Material).dispose();
-        }
-      });
-    }
-    this.boats.length = 0;
+    this.vehicleSystem.clearBoats();
   }
 
   private updateBoats(dt: number, forward: number, strafe: number, activePlay: boolean): void {
-    for (const b of this.boats) {
-      const inWater = this.world.getBlock(Math.floor(b.x), Math.floor(b.y - 0.1), Math.floor(b.z)) === BlockId.Water;
-      const isRidden = this.ridingBoatId === b.id;
-      if (isRidden && activePlay) {
-        if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('Space') || this.virtualJumpHeld) {
-          this.dismountBoat();
-          continue;
-        }
-        b.yaw -= strafe * 2.15 * dt;
-        const speed = inWater ? 9.8 : 2.6;
-        const fwdX = -Math.sin(b.yaw);
-        const fwdZ = -Math.cos(b.yaw);
-        b.vx = THREE.MathUtils.damp(b.vx, fwdX * forward * speed, 5.5, dt);
-        b.vz = THREE.MathUtils.damp(b.vz, fwdZ * forward * speed, 5.5, dt);
-        if (inWater && Math.abs(forward) > 0.2 && Math.random() < dt * 10) {
-          this.spawnParticles(b.x - fwdX * 0.7, b.y + 0.15, b.z - fwdZ * 0.7, '#bae6fd', 2);
-        }
-      } else {
-        b.vx *= Math.exp(-4 * dt);
-        b.vz *= Math.exp(-4 * dt);
-      }
-
-      const nx = b.x + b.vx * dt;
-      const nz = b.z + b.vz * dt;
-      if (!isBlockSolid(this.world.getBlock(Math.floor(nx), Math.floor(b.y + 0.35), Math.floor(b.z)))) {
-        b.x = nx;
-      } else {
-        b.vx = 0;
-      }
-      if (!isBlockSolid(this.world.getBlock(Math.floor(b.x), Math.floor(b.y + 0.35), Math.floor(nz)))) {
-        b.z = nz;
-      } else {
-        b.vz = 0;
-      }
-
-      const bx = Math.floor(b.x);
-      const bz = Math.floor(b.z);
-      const curBlock = this.world.getBlock(bx, Math.floor(b.y), bz);
-      const belowBlock = this.world.getBlock(bx, Math.floor(b.y - 0.2), bz);
-      if (curBlock === BlockId.Water) {
-        b.y = THREE.MathUtils.damp(b.y, Math.floor(b.y) + 0.82, 8, dt);
-      } else if (belowBlock === BlockId.Water) {
-        b.y = THREE.MathUtils.damp(b.y, Math.floor(b.y - 0.2) + 0.82, 8, dt);
-      } else if (!isBlockSolid(belowBlock)) {
-        b.y = Math.max(2, b.y - 8 * dt);
-      }
-
-      const bob = inWater ? Math.sin(this.waterTimeUniform.value * 3.1 + b.id) * 0.045 : 0;
-      b.mesh.position.set(b.x, b.y + bob, b.z);
-      b.mesh.rotation.y = b.yaw;
-
-      if (isRidden) {
-        this.player.x = b.x;
-        this.player.y = b.y + 0.35 + bob;
-        this.player.z = b.z;
-        this.player.vx = b.vx;
-        this.player.vy = 0;
-        this.player.vz = b.vz;
-        this.player.onGround = true;
-      }
-    }
+    this.vehicleSystem.updateBoats({
+      dt,
+      forward,
+      strafe,
+      activePlay,
+      wantsDismount:
+        this.keys.has('ShiftLeft') ||
+        this.keys.has('ShiftRight') ||
+        this.keys.has('Space') ||
+        this.virtualJumpHeld,
+      waterTime: this.waterTimeUniform.value,
+      player: this.player,
+      getBlock: this.boundGetBlock,
+      onSpawnParticles: (x, y, z, hex, count) => this.spawnParticles(x, y, z, hex, count),
+      onDismounted: () => this.emitHud(true),
+    });
   }
 
   // --- Minecarts, Rideable Horses, Beacons, Campfires & Jukebox ---
@@ -4876,157 +4606,52 @@ export class MinecraftEngine {
   }
 
   private spawnMinecart(x: number, y: number, z: number, yaw: number): void {
-    const group = new THREE.Group();
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x5c6470, roughness: 0.42, metalness: 0.72 });
-    const innerMat = new THREE.MeshStandardMaterial({ color: 0x2f343c, roughness: 0.65, metalness: 0.55 });
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x24282e, roughness: 0.4, metalness: 0.8 });
-
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.1, 1.06), innerMat);
-    floor.position.y = 0.14;
-    const leftW = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.52, 1.08), steelMat);
-    leftW.position.set(-0.4, 0.42, 0);
-    const rightW = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.52, 1.08), steelMat);
-    rightW.position.set(0.4, 0.42, 0);
-    const frontW = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.52, 0.1), steelMat);
-    frontW.position.set(0, 0.42, -0.5);
-    const backW = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.52, 0.1), steelMat);
-    backW.position.set(0, 0.42, 0.5);
-    group.add(floor, leftW, rightW, frontW, backW);
-
-    const wheelCoords: [number, number][] = [
-      [-0.36, -0.32],
-      [0.36, -0.32],
-      [-0.36, 0.32],
-      [0.36, 0.32],
-    ];
-    for (const [wx, wz] of wheelCoords) {
-      const w = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.18, 0.18), wheelMat);
-      w.position.set(wx, 0.09, wz);
-      group.add(w);
-    }
-
-    group.position.set(x, y, z);
-    group.rotation.y = yaw;
-    this.scene.add(group);
-    this.minecarts.push({
-      id: this.nextMinecartId++,
-      x,
-      y,
-      z,
-      vx: 0,
-      vz: 0,
-      yaw,
-      clickAccum: 0,
-      mesh: group,
-    });
+    this.vehicleSystem.spawnMinecart(x, y, z, yaw);
   }
 
   private tryBreakMinecart(): boolean {
-    if (this.minecarts.length === 0) return false;
     this.camera.getWorldDirection(_camDir);
     const eyeY = this.player.y + (this.player.sneaking ? PLAYER_EYE_HEIGHT - 0.22 : PLAYER_EYE_HEIGHT);
-    for (let i = this.minecarts.length - 1; i >= 0; i--) {
-      const cart = this.minecarts[i];
-      const dx = cart.x - this.player.x;
-      const dy = cart.y + 0.35 - eyeY;
-      const dz = cart.z - this.player.z;
-      const dist = Math.hypot(dx, dy, dz);
-      if (dist > 4.2 || dist < 0.2) continue;
-      const dot = (dx * _camDir.x + dy * _camDir.y + dz * _camDir.z) / dist;
-      if (dot > 0.92) {
-        if (this.ridingMinecartId === cart.id) {
-          this.dismountMinecart();
-        }
-        this.scene.remove(cart.mesh);
-        cart.mesh.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.geometry.dispose();
-            (obj.material as THREE.Material).dispose();
-          }
-        });
-        this.minecarts.splice(i, 1);
+    return this.vehicleSystem.tryBreakMinecart({
+      player: this.player,
+      eyeY,
+      camDir: _camDir,
+      onDismounted: () => this.emitHud(true),
+      onBreakEffects: (x, y, z) => {
         this.sound.playBlockBreak('stone');
-        this.spawnParticles(cart.x, cart.y + 0.4, cart.z, '#94a3b8', 10);
+        this.spawnParticles(x, y, z, '#94a3b8', 10);
         if (this.mode === 'survival') {
-          this.spawnDrop(BlockId.Minecart, 1, cart.x, cart.y + 0.4, cart.z);
+          this.spawnDrop(BlockId.Minecart, 1, x, y, z);
         }
-        return true;
-      }
-    }
-    return false;
+      },
+    });
   }
 
   private dismountMinecart(): void {
-    const cart = this.minecarts.find((c) => c.id === this.ridingMinecartId);
-    this.ridingMinecartId = null;
-    if (cart) {
-      this.player.y = cart.y + 0.9;
-      this.player.vy = 2.8;
-    }
+    this.vehicleSystem.dismountMinecart(this.player);
     this.emitHud(true);
   }
 
   private clearMinecarts(): void {
-    this.ridingMinecartId = null;
-    for (const c of this.minecarts) {
-      this.scene.remove(c.mesh);
-      c.mesh.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          (obj.material as THREE.Material).dispose();
-        }
-      });
-    }
-    this.minecarts.length = 0;
+    this.vehicleSystem.clearMinecarts();
   }
 
   private updateMinecarts(dt: number, forward: number, activePlay: boolean): void {
-    for (const cart of this.minecarts) {
-      const isRidden = this.ridingMinecartId === cart.id;
-      if (isRidden && activePlay) {
-        if (
-          this.keys.has('KeyC') ||
-          this.keys.has('ControlLeft') ||
-          this.keys.has('ShiftLeft') ||
-          this.keys.has('ShiftRight')
-        ) {
-          this.dismountMinecart();
-          continue;
-        }
-      }
-
-      const res = stepMinecartOnRails(
-        cart,
-        (bx, by, bz) => this.world.getBlock(bx, by, bz),
-        isRidden && activePlay ? forward : 0,
-        this.player.yaw,
-        dt,
-      );
-
-      if (res.onRail && res.speed > 1.0) {
-        cart.clickAccum += res.speed * dt;
-        if (cart.clickAccum >= 2.2) {
-          cart.clickAccum = 0;
-          if (isRidden) this.sound.playMinecartClick();
-        }
-        if (res.onPoweredRail && Math.random() < dt * 14) {
-          this.spawnParticles(cart.x, cart.y + 0.12, cart.z, '#ef4444', 1);
-        }
-      }
-
-      cart.mesh.position.set(cart.x, cart.y, cart.z);
-      cart.mesh.rotation.y = cart.yaw;
-
-      if (isRidden) {
-        this.player.x = cart.x;
-        this.player.y = cart.y + 0.28;
-        this.player.z = cart.z;
-        this.player.vx = cart.vx;
-        this.player.vy = 0;
-        this.player.vz = cart.vz;
-        this.player.onGround = true;
-      }
-    }
+    this.vehicleSystem.updateMinecarts({
+      dt,
+      forward,
+      activePlay,
+      wantsDismount:
+        this.keys.has('KeyC') ||
+        this.keys.has('ControlLeft') ||
+        this.keys.has('ShiftLeft') ||
+        this.keys.has('ShiftRight'),
+      player: this.player,
+      getBlock: this.boundGetBlock,
+      onPlayClick: () => this.sound.playMinecartClick(),
+      onSpawnParticles: (x, y, z, hex, count) => this.spawnParticles(x, y, z, hex, count),
+      onDismounted: () => this.emitHud(true),
+    });
   }
 
   private dismountHorse(): void {
@@ -5267,140 +4892,31 @@ export class MinecraftEngine {
     }
   }
 
-  private removeArrowAt(idx: number): void {
-    const [a] = this.flyingArrows.splice(idx, 1);
-    this.scene.remove(a.mesh);
-    // Projectile geometries & materials are shared via sharedProjResources — never dispose per shot!
-  }
-
   private clearArrows(): void {
-    while (this.flyingArrows.length > 0) {
-      this.removeArrowAt(this.flyingArrows.length - 1);
-    }
+    this.projectileSystem.clear();
   }
 
   private updateArrows(dt: number): void {
-    for (let i = this.flyingArrows.length - 1; i >= 0; i--) {
-      const a = this.flyingArrows[i];
-      a.life -= dt;
-      if (a.life <= 0) {
-        this.removeArrowAt(i);
-        continue;
-      }
-      if (a.stuck) continue;
-
-      const grav = a.kind === 'fireball' ? 1.5 : a.kind === 'pearl' ? 19 : 18;
-      a.vy -= grav * dt;
-      const prevX = a.x;
-      const prevY = a.y;
-      const prevZ = a.z;
-      a.x += a.vx * dt;
-      a.y += a.vy * dt;
-      a.z += a.vz * dt;
-      a.mesh.position.set(a.x, a.y, a.z);
-      if (a.kind === 'arrow') {
-        a.mesh.lookAt(a.x + a.vx, a.y + a.vy, a.z + a.vz);
-      } else {
-        a.mesh.rotation.x += dt * 7;
-        a.mesh.rotation.y += dt * 9;
-        if (Math.random() < dt * 18) {
-          this.spawnParticles(a.x, a.y, a.z, a.kind === 'fireball' ? '#ff7b00' : '#a855f7', 1);
-        }
-      }
-
-      if (a.owner === 'mob') {
-        // Skeleton arrow or Blaze/Boss fireball hitting the player
-        const pHoriz = Math.hypot(this.player.x - a.x, this.player.z - a.z);
-        if (pHoriz < 0.68 && a.y >= this.player.y && a.y <= this.player.y + 1.9) {
-          if (a.kind === 'fireball') {
-            if (!hasStatusEffect(this.statusEffects, 'fire_resistance')) {
-              this.damagePlayer(a.damage);
-            }
-            this.spawnParticles(a.x, a.y, a.z, '#ff6b00', 14);
-          } else {
-            this.damagePlayer(a.damage);
-          }
-          this.removeArrowAt(i);
-          continue;
-        }
-      } else if (a.kind === 'arrow') {
-        // Player arrow hitting End Crystals or Ender Dragon in The End!
-        if (this.dimension === 'end') {
-          let hitEndTarget = false;
-          for (const c of this.endDragon.crystals) {
-            if (!c.alive) continue;
-            if (Math.hypot(c.x - a.x, c.y - a.y, c.z - a.z) < 1.75) {
-              this.handleEndCrystalDestroyed(c.id);
-              hitEndTarget = true;
-              break;
-            }
-          }
-          if (!hitEndTarget && this.endDragon.phase !== 'dying' && this.endDragon.phase !== 'dead') {
-            if (Math.hypot(this.endDragon.x - a.x, this.endDragon.y - a.y, this.endDragon.z - a.z) < 3.9) {
-              damageEnderDragon(this.endDragon, a.damage);
-              this.sound.playHurt();
-              this.spawnParticles(a.x, a.y, a.z, '#f0abfc', 16);
-              this.emitHud(true);
-              hitEndTarget = true;
-            }
-          }
-          if (hitEndTarget) {
-            this.removeArrowAt(i);
-            continue;
-          }
-        }
-
-        // Player arrow hitting mobs
-        let hitEntity = false;
-        for (const m of this.mobs.mobs) {
-          if (m.dead || m.dyingTimer > 0) continue;
-          const horiz = Math.hypot(m.x - a.x, m.z - a.z);
-          if (horiz < 0.9 && a.y >= m.y - 0.1 && a.y <= m.y + 2.2) {
-            const killed = this.mobs.damageMob(m, a.damage, a.x - a.vx, a.z - a.vz);
-            this.sound.playHurt();
-            this.spawnParticles(m.x, m.y + 0.9, m.z, '#ffe066', killed ? 16 : 9);
-            if (killed) this.handleMobKilled(m);
-            hitEntity = true;
-            break;
-          }
-        }
-        if (hitEntity) {
-          this.removeArrowAt(i);
-          continue;
-        }
-      }
-
-      // Check solid block impact
-      const hitBlock = this.world.getBlock(Math.floor(a.x), Math.floor(a.y), Math.floor(a.z));
-      if (isBlockSolid(hitBlock)) {
-        if (a.kind === 'pearl') {
-          // Teleport player safely to last open spot before impact
-          this.player.x = prevX;
-          this.player.y = Math.max(2, prevY + 0.15);
-          this.player.z = prevZ;
-          this.player.vx = 0;
-          this.player.vy = 0;
-          this.player.vz = 0;
-          this.sound.playAdvancement();
-          this.spawnParticles(this.player.x, this.player.y + 0.9, this.player.z, '#c084fc', 22);
-          if (this.mode === 'survival') {
-            this.damagePlayer(2, true);
-          }
-          this.showToast('Телепортация Жемчугом Края!');
-          this.removeArrowAt(i);
-          continue;
-        }
-        if (a.kind === 'fireball') {
-          this.spawnParticles(a.x, a.y, a.z, '#ff8c00', 12);
-          this.removeArrowAt(i);
-          continue;
-        }
-        a.stuck = true;
-        a.life = Math.min(a.life, 6.5);
-        this.sound.playMineTick(getItemDef(hitBlock).sound);
-        this.spawnParticles(a.x, a.y, a.z, getItemDef(hitBlock).particleColor, 4);
-      }
-    }
+    this.projectileSystem.update({
+      dt,
+      dimension: this.dimension,
+      mode: this.mode,
+      player: this.player,
+      statusEffects: this.statusEffects,
+      endDragon: this.endDragon,
+      mobs: this.mobs.mobs,
+      getBlock: this.boundGetBlock,
+      damageMob: (mob, amount, fromX, fromZ) => this.mobs.damageMob(mob, amount, fromX, fromZ),
+      onMobKilled: (mob) => this.handleMobKilled(mob),
+      onEndCrystalDestroyed: (id) => this.handleEndCrystalDestroyed(id),
+      onDamagePlayer: (amount, bypassArmor) => this.damagePlayer(amount, bypassArmor),
+      onPlayHurt: () => this.sound.playHurt(),
+      onPlayAdvancement: () => this.sound.playAdvancement(),
+      onPlayMineTick: (sound) => this.sound.playMineTick(sound),
+      onSpawnParticles: (x, y, z, hex, count) => this.spawnParticles(x, y, z, hex, count),
+      onToast: (msg) => this.showToast(msg),
+      onHudDirty: () => this.emitHud(true),
+    });
   }
 
   private handleEndCrystalDestroyed(crystalId: number): void {
@@ -7360,9 +6876,8 @@ export class MinecraftEngine {
     this.distantHorizons.dispose();
     this.clearDrops();
     this.clearPrimedTnts();
-    this.clearArrows();
-    this.clearBoats();
-    this.clearMinecarts();
+    this.projectileSystem.dispose();
+    this.vehicleSystem.clearAll();
     this.clearBeaconBeams();
     this.clearGeoPlaceMarkers();
     this.stopActiveJukebox(false);

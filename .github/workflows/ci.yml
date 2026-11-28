@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Typecheck, Rules Lint, Tests & Build
+    name: Typecheck, Rules Lint, Tests, Build & Budgets
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -48,9 +48,27 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
-      - name: Verify public directory hygiene
+      - name: Verify lazy-loading & public directory hygiene
         run: |
           if find public -type f \( -iname 'screenshot*' -o -iname '*.env*' -o -iname '*.pem' -o -iname '*.key' \) | grep -q .; then
             echo "::error::Sensitive or unintended files detected in public/"
             exit 1
           fi
+          if grep -qE "vendor-firebase|vendor-maps" dist/index.html; then
+            echo "::error::Lazy-only bundles (vendor-firebase or vendor-maps) regressed into dist/index.html preloads!"
+            exit 1
+          fi
+
+      - name: Publish build metrics summary
+        run: |
+          {
+            echo "## Build & Bundle Summary"
+            echo ""
+            echo "| Artifact | Size |"
+            echo "| --- | ---: |"
+            for f in dist/assets/index-*.js dist/assets/chunkWorker-*.js dist/assets/vendor-three-*.js dist/assets/vendor-react-*.js dist/assets/game-textures-*.js dist/assets/vendor-firebase-*.js; do
+              if [ -f "$f" ]; then
+                echo "| \`$(basename "$f")\` | $(du -h "$f" | cut -f1) |"
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
