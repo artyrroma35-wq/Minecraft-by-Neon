@@ -44,6 +44,8 @@ const __dirname = path.dirname(__filename);
 const WS_MAX_PAYLOAD_BYTES = 16 * 1024;
 const WS_MAX_CONNECTIONS_PER_IP = 12;
 const WS_MAX_MSGS_PER_SECOND = 40;
+const WS_HEARTBEAT_INTERVAL_MS = 30_000;
+const SERVER_START_MS = Date.now();
 
 interface ClientSession {
   ws: WebSocket;
@@ -53,6 +55,7 @@ interface ClientSession {
   name: string;
   msgWindowStart: number;
   msgWindowCount: number;
+  isAlive: boolean;
 }
 
 const roomState = new MultiplayerRoomState({ maxRooms: 200, maxPlayersPerRoom: 32 });
@@ -112,7 +115,12 @@ function cleanupSocketConnection(ws: WebSocket, session: ClientSession): void {
   }
 }
 
-async function startServer(): Promise<void> {
+export interface CreateServerOptions {
+  mountFrontend?: boolean;
+}
+
+export async function createMinecraftServer(options: CreateServerOptions = {}) {
+  const mountFrontend = options.mountFrontend ?? true;
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
@@ -147,7 +155,12 @@ async function startServer(): Promise<void> {
   app.get('/api/health', generalApiLimiter.middleware, (_req, res) => {
     const summary = roomState.getSummary();
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, rooms: summary.activeRooms });
+    res.json({
+      ok: true,
+      rooms: summary.activeRooms,
+      activePlayers: summary.totalPlayers,
+      uptimeSec: Math.floor((Date.now() - SERVER_START_MS) / 1000),
+    });
   });
 
   // Expose only aggregate room/player counts without revealing private room codes
@@ -482,38 +495,40 @@ async function startServer(): Promise<void> {
   });
 
   const isProd = process.env.NODE_ENV === 'production';
-  if (!isProd) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(
-      '/assets',
-      express.static(path.join(distDir, 'assets'), {
-        maxAge: '1y',
-        immutable: true,
-        etag: true,
-      }),
-    );
-    app.use(
-      express.static(distDir, {
-        maxAge: '1h',
-        etag: true,
-        setHeaders: (res, filePath) => {
-          if (filePath.endsWith('.html')) {
-            res.setHeader('Cache-Control', 'no-cache');
-          }
-        },
-      }),
-    );
-    app.get('*', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+  if (mountFrontend) {
+    if (!isProd) {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } else {
+      const distDir = path.resolve(__dirname, 'dist');
+      app.use(
+        '/assets',
+        express.static(path.join(distDir, 'assets'), {
+          maxAge: '1y',
+          immutable: true,
+          etag: true,
+        }),
+      );
+      app.use(
+        express.static(distDir, {
+          maxAge: '1h',
+          etag: true,
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith('.html')) {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+          },
+        }),
+      );
+      app.get('*', (_req, res) => {
+        res.setHeader('Cache-Control', 'no-cache');
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
   }
 
   const server = http.createServer(app);
@@ -554,8 +569,13 @@ async function startServer(): Promise<void> {
       name: 'Игрок',
       msgWindowStart: Date.now(),
       msgWindowCount: 0,
+      isAlive: true,
     };
     sessions.set(ws, session);
+
+    ws.on('pong', () => {
+      session.isAlive = true;
+    });
 
     ws.on('message', (rawBuf) => {
       const now = Date.now();
@@ -698,13 +718,70 @@ async function startServer(): Promise<void> {
     });
   });
 
+  const heartbeatTimer = setInterval(() => {
+    for (const [ws, session] of sessions.entries()) {
+      if (!session.isAlive) {
+        cleanupSocketConnection(ws, session);
+        ws.terminate();
+        continue;
+      }
+      session.isAlive = false;
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.ping();
+      }
+    }
+  }, WS_HEARTBEAT_INTERVAL_MS);
+  heartbeatTimer.unref();
+
+  const close = async (): Promise<void> => {
+    clearInterval(heartbeatTimer);
+    for (const ws of wss.clients) {
+      try {
+        ws.close(1001, 'Server shutting down');
+      } catch {
+        ws.terminate();
+      }
+    }
+    await new Promise<void>((resolve) => {
+      wss.close(() => {
+        if (server.listening) {
+          server.close(() => resolve());
+        } else {
+          resolve();
+        }
+      });
+    });
+  };
+
+  return { app, server, wss, close };
+}
+
+async function startServer(): Promise<void> {
+  const { server, close } = await createMinecraftServer({ mountFrontend: true });
+
+  let shuttingDown = false;
+  const gracefulShutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Received ${signal}, shutting down Minecraft server gracefully...`);
+    const forceExit = setTimeout(() => process.exit(1), 5000);
+    forceExit.unref();
+    close().then(() => process.exit(0)).catch(() => process.exit(1));
+  };
+
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
   const PORT = Number(process.env.PORT) || 3000;
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Minecraft server running on http://0.0.0.0:${PORT} (WebSocket /ws)`);
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start Minecraft server:', err);
-  process.exit(1);
-});
+const isMainEntry = Boolean(process.argv[1] && path.resolve(process.argv[1]) === __filename);
+if (isMainEntry) {
+  startServer().catch((err) => {
+    console.error('Failed to start Minecraft server:', err);
+    process.exit(1);
+  });
+}

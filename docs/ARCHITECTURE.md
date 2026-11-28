@@ -11,20 +11,20 @@ flowchart TB
   subgraph Browser["Браузер (React 19 + Three.js WebGL2)"]
     UI["src/App.tsx + ленивые модалки<br/>(HUD, Инвентарь, Карта, Чат, Google UI)"]
     Engine["src/engine/MinecraftEngine.ts<br/>Координатор сцены, ввода, физики и кадра"]
-    Subsystems["src/engine/systems/*<br/>terrainMaterials · dropSystem · mapSampler<br/>tntSystem · projectileSystem · vehicleSystem<br/>beaconSystem · geoMarkers · savePersistence"]
+    Subsystems["src/engine/systems/* (14 подсистем)<br/>terrainMaterials · dropSystem · mapSampler · tntSystem<br/>projectileSystem · vehicleSystem · horseSystem · beaconSystem<br/>campfireJukeboxSystem · endDimensionSystem · worldSimulationSystem<br/>explosionLightSystem · geoMarkers · savePersistence"]
     DH["src/engine/distantHorizons.ts<br/>Многоуровневые LOD-кольца до 32 чанков"]
     Post["src/engine/postProcessing.ts<br/>God Rays, Bloom, подводные эффекты"]
-    Workers["Пул Web Workers (ChunkWorkerManager)<br/>chunkWorker.ts → chunkMesherCore.ts + lighting.ts<br/>(0 КБ Three.js внутри воркера)"]
+    Workers["Пул Web Workers (ChunkWorkerManager)<br/>chunkWorker.ts → chunkMesherCore.ts + lighting.ts<br/>(0 КБ Three.js внутри воркера, приоритет по дистанции)"]
   end
 
   subgraph Backend["Сервер (server.ts — Express + ws)"]
     API["REST API (/api/health, /api/rooms, /api/cloud/*)"]
-    WS["WebSocket Мультиплеер (/ws)<br/>синхронизация поз, блоков и чата"]
+    WS["WebSocket Мультиплеер (/ws)<br/>позы, блоки, чат, 30s heartbeat & graceful shutdown"]
     Sec["Security Middleware<br/>Rate Limits · Headers · Compression · Firebase Auth"]
   end
 
   subgraph Cloud["Облачные сервисы (опционально)"]
-    PG["PostgreSQL + Drizzle ORM<br/>Облачные миры, метки и статистика"]
+    PG["PostgreSQL 16 + Drizzle ORM<br/>Облачные миры, метки и статистика"]
     FB["Firebase Auth + Firestore<br/>(ленивая загрузка по запросу)"]
     GM["Google Maps / Drive / Sheets / Workspace"]
   end
@@ -34,7 +34,7 @@ flowchart TB
   Engine --> DH
   Engine --> Post
   Engine <-->|"Transferable ArrayBuffers (zero-copy)"| Workers
-  Engine <-->|"WebSocket JSON"| WS
+  Engine <-->|"WebSocket JSON + Ping/Pong"| WS
   UI <-->|"Lazy import()"| FB
   UI <-->|"OAuth / Maps SDK (lazy)"| GM
   UI --> Sec --> API --> PG
@@ -52,8 +52,8 @@ sequenceDiagram
   participant Mgr as ChunkWorkerManager
   participant Worker as Web Worker (chunkWorker.ts)
 
-  Main->>Mgr: enqueue(cx, cz, ChunkMeshSnapshot)
-  Note over Main,Mgr: Редактирование блоков игроком строится синхронно (0 кадров задержки),<br/>потоковый ландшафт уходит в пул воркеров
+  Main->>Mgr: enqueue(cx, cz, ChunkMeshSnapshot) + prioritizeNear(pcx, pcz)
+  Note over Main,Mgr: Редактирование блоков игроком строится синхронно (0 кадров задержки),<br/>потоковый ландшафт сортируется по дистанции и уходит в пул воркеров
   Mgr->>Worker: postMessage(snapshot, [Transferable ArrayBuffers])
   Worker->>Worker: computeChunkBlockLightFromNeighbors (3D BFS)
   Worker->>Worker: buildChunkMeshBuffersFromSnapshot (Greedy Meshing + aTileRect)
@@ -64,7 +64,8 @@ sequenceDiagram
 
 Ключевые гарантии:
 - **Zero-Copy передача**: `Float32Array` и `Uint32Array` передаются через `Transferable` без копирования памяти.
-- **Zero Three.js в воркере**: размер `chunkWorker.js` составляет ~89 КБ (вместо ~670 КБ с `three`).
+- **Zero Three.js в воркере**: размер `chunkWorker.js` составляет ~87 КБ (защищено жёстким бюджетом `<= 130 КБ` в CI).
+- **Приоритезация и восстановление**: при пересечении границ чанков очередь пересортировывается от ближайших к игроку (`prioritizeNear`), а при ошибке воркера `activeKey` слота гарантированно освобождается без утечки ключей.
 - **Generation Fencing**: при смене измерения (`overworld` / `nether` / `end`) или сида мира инкрементируется счётчик поколения, отбрасывающий устаревшие ответы воркеров.
 - **Адаптивный бюджет кадра**: `AdaptivePerformanceController` динамически балансирует число обрабатываемых чанков и разрешение рендера под целевые 60 FPS.
 
@@ -75,7 +76,7 @@ sequenceDiagram
 | Слой | Каталог | Зависимость от Three.js / DOM | Назначение |
 | --- | --- | --- | --- |
 | **Чистая игровая логика** | `src/game/` | Нет | Генерация мира, биомы, структуры, физика, крафт, редстоун, рельсы, освещение, ядро Greedy Mesher (`chunkMesherCore.ts`), протокол мультиплеера. Покрыта модульными тестами (`node:test`). |
-| **Подсистемы 3D-движка** | `src/engine/systems/` | Three.js (кроме `mapSampler.ts` и `savePersistence.ts`) | Изолированные подсистемы: LabPBR-материалы (`terrainMaterials.ts`), дропы (`dropSystem.ts`), TNT (`tntSystem.ts`), снаряды (`projectileSystem.ts`), лодки/вагонетки (`vehicleSystem.ts`), маяки (`beaconSystem.ts`), гео-маркеры (`geoMarkers.ts`), миникарта (`mapSampler.ts`), сохранения (`savePersistence.ts`). |
+| **Подсистемы 3D-движка** | `src/engine/systems/` | Three.js (кроме чистых подсистем) | 14 изолированных подсистем: LabPBR-материалы (`terrainMaterials.ts`), дропы (`dropSystem.ts`), TNT (`tntSystem.ts`), взрывы и динамический свет (`explosionLightSystem.ts`), снаряды (`projectileSystem.ts`), лодки/вагонетки (`vehicleSystem.ts`), верховая езда (`horseSystem.ts`), костры и проигрыватель (`campfireJukeboxSystem.ts`), битва в Краю (`endDimensionSystem.ts`), симуляция культур/жидкостей/редстоуна (`worldSimulationSystem.ts`), маяки (`beaconSystem.ts`), гео-маркеры (`geoMarkers.ts`), миникарта (`mapSampler.ts`), сохранения (`savePersistence.ts`). |
 | **Рендер и воркеры** | `src/engine/` | Three.js / WebGL2 | Координатор `MinecraftEngine.ts`, пул воркеров (`ChunkWorkerManager.ts`, `chunkWorker.ts`), `distantHorizons.ts`, `postProcessing.ts`, `textures.ts`, `sky.ts`, `mobs.ts`, `audio.ts`. |
 | **Интерфейс** | `src/components/` | React 19 | Лёгкий HUD + 15+ модалок, подключаемых через `React.lazy()`. |
-| **Сервер и БД** | `server.ts`, `src/db/`, `src/middleware/` | Node.js | Express API, WebSocket комнаты, сжатие, лимиты, заголовки безопасности, Drizzle ORM + PostgreSQL. |
+| **Сервер, тесты и бенчмарк** | `server.ts`, `server.test.ts`, `scripts/bench.ts`, `src/db/`, `src/middleware/` | Node.js | Экспортируемая фабрика `createMinecraftServer()` (Express API + WebSocket комнаты с 30s ping/pong heartbeat и graceful shutdown), живые E2E HTTP+WS тесты, детерминированный CLI-бенчмарк воксельного движка, Drizzle ORM + PostgreSQL 16. |

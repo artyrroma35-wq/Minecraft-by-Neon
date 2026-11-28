@@ -82,8 +82,6 @@ import {
 } from '../game/enchanting';
 import {
   canTillBlock,
-  getNextWheatStage,
-  isFarmlandHydrated,
   isHoeItem,
   isWheatCropBlock,
   resolveLiquidReaction,
@@ -112,12 +110,9 @@ import {
   isBeaconEffectUnlocked,
 } from '../game/beacon';
 import {
-  computeHorseJumpVelocity,
   getCampfireCookResult,
-  getDynamicHeldLightStrength,
   getMusicDiscInfo,
   isMusicDisc,
-  MusicDiscId,
 } from '../game/jukebox';
 import { isRailBlock } from '../game/rails';
 import { executeTrade, TradeOffer } from '../game/trading';
@@ -132,8 +127,12 @@ import {
 } from './mesher';
 import { ChunkWorkerManager } from './ChunkWorkerManager';
 import { BeaconSystem } from './systems/beaconSystem';
+import { CampfireJukeboxSystem } from './systems/campfireJukeboxSystem';
 import { DropSystem } from './systems/dropSystem';
+import { EndDimensionSystem } from './systems/endDimensionSystem';
+import { ExplosionLightSystem } from './systems/explosionLightSystem';
 import { GeoPlaceMarkerSystem } from './systems/geoMarkers';
+import { HorseRidingSystem } from './systems/horseSystem';
 import { type MinimapData, MinimapSampler, sampleWorldMapGrid } from './systems/mapSampler';
 import { ProjectileSystem } from './systems/projectileSystem';
 import {
@@ -145,25 +144,23 @@ import {
 import { createTerrainMaterials } from './systems/terrainMaterials';
 import { TntSystem } from './systems/tntSystem';
 import { VehicleSystem } from './systems/vehicleSystem';
-import { FluidSimulation, FluidTickResult } from '../game/fluids';
+import { WorldSimulationSystem } from './systems/worldSimulationSystem';
+import type { FluidSimulation, FluidTickResult } from '../game/fluids';
 import {
   facingFromLook,
   isPistonBlock,
-  RedstoneEngine,
-  RedstoneEvalResult,
+  type RedstoneEngine,
+  type RedstoneEvalResult,
 } from '../game/redstone';
 import {
-  activateEndReturnPortal,
   applyFireworkBoost,
   computeFireworkBurstColors,
   createInitialEndDragonState,
   damageEnderDragon,
-  destroyEndCrystal,
   END_ARRIVAL_Z,
   END_ISLAND_BASE_Y,
   EnderDragonState,
   placeEyeInPortalFrame,
-  stepEnderDragonState,
   STRONGHOLD_PORTAL_X,
   STRONGHOLD_PORTAL_Z,
 } from '../game/endDimension';
@@ -559,41 +556,30 @@ export class MinecraftEngine {
   private get ridingMinecartId(): number | null {
     return this.vehicleSystem.ridingMinecartId;
   }
-  private ridingHorseId: number | null = null;
-  private horseJumpCharge = 0;
-  private horseJumpCharging = false;
+  private readonly horseSystem = new HorseRidingSystem();
+  private readonly campfireJukebox = new CampfireJukeboxSystem();
+  private readonly endDimensionSystem = new EndDimensionSystem();
+  private readonly worldSim = new WorldSimulationSystem();
+  private get ridingHorseId(): number | null {
+    return this.horseSystem.ridingHorseId;
+  }
+  private get fluids(): FluidSimulation {
+    return this.worldSim.fluids;
+  }
+  private get redstone(): RedstoneEngine {
+    return this.worldSim.redstone;
+  }
   private spyglassZooming = false;
   private activeBeaconPos: { x: number; y: number; z: number } | null = null;
   private get activeBeaconAura(): BeaconEffectId | null {
     return this.beaconSystem.activeAura;
   }
-  private readonly campfireCooks: Array<{
-    x: number;
-    y: number;
-    z: number;
-    resultId: BlockId;
-    timer: number;
-  }> = [];
-  private campfireSmokeAccum = 0;
-  private activeJukebox: {
-    x: number;
-    y: number;
-    z: number;
-    discId: MusicDiscId;
-    noteAccum: number;
-  } | null = null;
   private pressurePlateCooldown = 0;
-  private readonly fluids = new FluidSimulation();
-  private readonly redstone = new RedstoneEngine();
-  private waterTickAccum = 0;
-  private lavaTickAccum = 0;
-  private plateCheckAccum = 0;
 
   // Third-person player avatar & dynamic warm torch/glowstone light
   private readonly avatar: PlayerAvatarRig;
   private readonly torchLight: THREE.PointLight;
-  private torchScanTimer = 0;
-  private nearbyLightPos: THREE.Vector3 | null = null;
+  private readonly explosionLightSystem = new ExplosionLightSystem();
   private cameraView: CameraView = 'first';
 
   // Tri-dimension worlds (Overworld, The Nether & The End) + chunks (32-bit packed numeric keys)
@@ -605,9 +591,6 @@ export class MinecraftEngine {
   private netherArrivalBuilt = false;
   private endDragon: EnderDragonState;
   private readonly endBoss: EndBossRenderer;
-  private endReturnPortalOpened = false;
-  private dragonAcidAccum = 0;
-  private voidDamageAccum = 0;
   private portalTimer = 0;
   private portalCooldown = 0;
   private portalOverlay = 0;
@@ -638,7 +621,6 @@ export class MinecraftEngine {
   private activeChestKey: string | null = null;
   private activeEnchantBookshelves = 0;
   private statusEffects: ActiveStatusEffect[] = [];
-  private cropGrowthAccum = 0;
   private lavaDamageAccum = 0;
   private regenEffectAccum = 0;
   private blockingWithShield = false;
@@ -979,6 +961,7 @@ export class MinecraftEngine {
         const budgets = this.perfController.getBudgets();
         const lod = this.distantHorizons.getStats();
         const renderStats = this.postPipeline.getLastRenderStats();
+        const workerStats = this.chunkWorkers.getStats();
         return {
           avgFrameMs: Math.round(budgets.avgFrameMs * 100) / 100,
           fps: Math.round((1000 / Math.max(1, budgets.avgFrameMs)) * 10) / 10,
@@ -989,6 +972,9 @@ export class MinecraftEngine {
           lodDrawCalls: lod.drawCalls,
           lodTriangles: lod.triangles,
           lodPending: lod.pendingRings,
+          workerPoolSize: workerStats.poolSize,
+          workerPending: workerStats.pending,
+          workerQueued: workerStats.queued,
           renderDistance: this.renderDistance,
           nearDetailRadius: this.getNearDetailRadius(),
           graphicsQuality: this.graphicsQuality,
@@ -1109,6 +1095,7 @@ export class MinecraftEngine {
       this.lastStreamChunkX = pcx;
       this.lastStreamChunkZ = pcz;
       this.chunkWorkers.pruneOutOfRange(pcx, pcz, nearR + 1);
+      this.chunkWorkers.prioritizeNear(pcx, pcz);
       const cfg = getGraphicsPresetConfig(this.graphicsQuality);
       const allowShadows = cfg.shadows && !this.isSoftwareGl;
       for (const [key, rec] of this.chunkMeshes.entries()) {
@@ -1216,8 +1203,7 @@ export class MinecraftEngine {
     this.rightMouseHeld = false;
     this.blockingWithShield = false;
     this.spyglassZooming = false;
-    this.horseJumpCharging = false;
-    this.horseJumpCharge = 0;
+    this.horseSystem.resetJumpCharge();
     this.virtualForward = 0;
     this.virtualStrafe = 0;
     this.virtualJumpHeld = false;
@@ -2383,9 +2369,10 @@ export class MinecraftEngine {
     this.clearBeaconBeams();
     this.dismountHorse();
     this.stopActiveJukebox(false);
-    this.campfireCooks.length = 0;
+    this.campfireJukebox.clearCampfires();
     this.fluids.clear();
     this.redstone.clear();
+    this.worldSim.resetTimers();
     this.mobs.clearAll();
     this.endBoss.clearDimensionProjectiles();
     this.activeBoss = null;
@@ -2567,7 +2554,7 @@ export class MinecraftEngine {
     this.clearGeoPlaceMarkers();
     this.dismountHorse();
     this.stopActiveJukebox(false);
-    this.campfireCooks.length = 0;
+    this.campfireJukebox.clearCampfires();
     this.particleSystem.clear();
     this.openedChests.clear();
     this.chestStorages.clear();
@@ -2587,7 +2574,8 @@ export class MinecraftEngine {
     this.portalCooldown = 0;
     this.portalOverlay = 0;
     this.netherArrivalBuilt = false;
-    this.endReturnPortalOpened = false;
+    this.endDimensionSystem.resetForNewWorld();
+    this.worldSim.resetTimers();
 
     this.mode = mode;
     this.geoProfile = geoProfile ?? null;
@@ -3007,9 +2995,8 @@ export class MinecraftEngine {
 
     // Space: charge Horse high-jump when riding, or normal jump / Creative flight toggle
     if (e.code === 'Space' && !e.repeat) {
-      if (this.ridingHorseId !== null) {
-        this.horseJumpCharging = true;
-        this.horseJumpCharge = 0.08;
+      if (this.horseSystem.isRiding) {
+        this.horseSystem.beginJumpCharge();
       } else {
         const now = performance.now();
         if (this.mode === 'creative' && now - this.lastSpaceTapTime < 280) {
@@ -3036,7 +3023,7 @@ export class MinecraftEngine {
     if (e.code === 'KeyW') {
       this.doubleTapSprint = releaseForwardKey(this.doubleTapSprint);
     }
-    if (e.code === 'Space' && this.horseJumpCharging && this.ridingHorseId !== null) {
+    if (e.code === 'Space' && this.horseSystem.jumpCharging && this.horseSystem.isRiding) {
       this.releaseHorseJump();
     }
     this.keys.delete(e.code);
@@ -3623,13 +3610,7 @@ export class MinecraftEngine {
             }
           }
           if (hitMob.saddleMesh) hitMob.saddleMesh.visible = true;
-          hitMob.riderControlled = true;
-          this.ridingHorseId = hitMob.id;
-          this.horseJumpCharging = false;
-          this.horseJumpCharge = 0;
-          this.player.x = hitMob.x;
-          this.player.y = hitMob.y + 1.02;
-          this.player.z = hitMob.z;
+          this.horseSystem.mount(hitMob, this.player);
           this.sound.playHorseNeigh();
           this.spawnParticles(hitMob.x, hitMob.y + 1.3, hitMob.z, '#facc15', 10);
           this.unlockAdvancement('saddle_up');
@@ -4082,7 +4063,7 @@ export class MinecraftEngine {
             consumeSlotItem(this.inventory, this.selectedSlot, 1);
             this.updateHeldViewmodel();
           }
-          this.campfireCooks.push({ x: tx, y: ty, z: tz, resultId: cookedId, timer: 3.0 });
+          this.campfireJukebox.enqueueCook(tx, ty, tz, cookedId, 3.0);
           this.sound.playCampfireSizzle();
           this.swingTimer = 0.2;
           this.spawnParticles(tx + 0.5, ty + 0.55, tz + 0.5, '#fb923c', 10);
@@ -4094,8 +4075,8 @@ export class MinecraftEngine {
         return;
       }
       if (targetId === BlockId.Jukebox) {
-        if (this.activeJukebox && this.activeJukebox.x === tx && this.activeJukebox.y === ty && this.activeJukebox.z === tz) {
-          const info = getMusicDiscInfo(this.activeJukebox.discId);
+        if (this.campfireJukebox.isJukeboxAt(tx, ty, tz)) {
+          const info = getMusicDiscInfo(this.campfireJukebox.activeJukebox!.discId);
           this.stopActiveJukebox(true);
           this.sound.playPickup();
           this.showToast(`Извлечена пластинка: ${info ? info.title : 'Пластинка'}`);
@@ -4103,14 +4084,14 @@ export class MinecraftEngine {
           return;
         }
         if (isMusicDisc(heldId)) {
-          if (this.activeJukebox) {
+          if (this.campfireJukebox.activeJukebox) {
             this.stopActiveJukebox(true);
           }
           if (this.mode === 'survival') {
             consumeSlotItem(this.inventory, this.selectedSlot, 1);
             this.updateHeldViewmodel();
           }
-          this.activeJukebox = { x: tx, y: ty, z: tz, discId: heldId, noteAccum: 0 };
+          this.campfireJukebox.startJukebox(tx, ty, tz, heldId);
           this.sound.startJukeboxTrack(heldId);
           const info = getMusicDiscInfo(heldId);
           this.swingTimer = 0.22;
@@ -4655,124 +4636,35 @@ export class MinecraftEngine {
   }
 
   private dismountHorse(): void {
-    if (this.ridingHorseId === null) return;
-    const horse = this.mobs.mobs.find((m) => m.id === this.ridingHorseId);
-    if (horse) {
-      horse.riderControlled = false;
-      this.player.x = horse.x + 0.9;
-      this.player.y = horse.y + 0.4;
-      this.player.z = horse.z;
+    if (this.horseSystem.dismount(this.mobs.mobs, this.player)) {
+      this.emitHud(true);
     }
-    this.ridingHorseId = null;
-    this.horseJumpCharging = false;
-    this.horseJumpCharge = 0;
-    this.emitHud(true);
   }
 
   private releaseHorseJump(): void {
-    this.horseJumpCharging = false;
-    const charge = this.horseJumpCharge;
-    this.horseJumpCharge = 0;
-    if (this.ridingHorseId === null) return;
-    const horse = this.mobs.mobs.find((m) => m.id === this.ridingHorseId);
-    if (!horse || horse.dead) return;
-    const onGround = isBlockSolid(
-      this.world.getBlock(Math.floor(horse.x), Math.floor(horse.y - 0.12), Math.floor(horse.z)),
-    );
-    if (onGround) {
-      horse.vy = computeHorseJumpVelocity(charge);
-      this.sound.playHorseNeigh();
-      this.spawnParticles(horse.x, horse.y + 0.15, horse.z, '#fde68a', 8);
-    }
-    this.emitHud(true);
+    this.horseSystem.releaseJump({
+      mobs: this.mobs.mobs,
+      getBlock: this.boundGetBlock,
+      onJumpLaunched: (x, y, z) => {
+        this.sound.playHorseNeigh();
+        this.spawnParticles(x, y, z, '#fde68a', 8);
+      },
+      onHudDirty: () => this.emitHud(true),
+    });
   }
 
   private updateRidingHorse(dt: number, forward: number, strafe: number, activePlay: boolean): void {
-    if (this.ridingHorseId === null) return;
-    const horse = this.mobs.mobs.find((m) => m.id === this.ridingHorseId);
-    if (!horse || horse.dead) {
-      this.ridingHorseId = null;
-      this.horseJumpCharging = false;
-      this.horseJumpCharge = 0;
-      return;
-    }
-
-    if (activePlay && (this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.keys.has('ShiftLeft'))) {
-      this.dismountHorse();
-      return;
-    }
-
-    if (this.horseJumpCharging) {
-      this.horseJumpCharge = Math.min(1, this.horseJumpCharge + dt / 0.72);
-    }
-
-    const gallopSpeed = 9.4;
-    const sinY = Math.sin(this.player.yaw);
-    const cosY = Math.cos(this.player.yaw);
-    const dirX = -sinY * forward + cosY * strafe;
-    const dirZ = -cosY * forward - sinY * strafe;
-    const len = Math.hypot(dirX, dirZ);
-    const targetVx = len > 0.01 ? (dirX / len) * gallopSpeed : 0;
-    const targetVz = len > 0.01 ? (dirZ / len) * gallopSpeed : 0;
-
-    horse.vx = THREE.MathUtils.damp(horse.vx, targetVx, 9, dt);
-    horse.vz = THREE.MathUtils.damp(horse.vz, targetVz, 9, dt);
-
-    const nx = horse.x + horse.vx * dt;
-    const nz = horse.z + horse.vz * dt;
-    const curFootY = Math.floor(horse.y + 0.15);
-
-    const blockedX = isBlockSolid(this.world.getBlock(Math.floor(nx), curFootY, Math.floor(horse.z)));
-    const headClearX = !isBlockSolid(this.world.getBlock(Math.floor(nx), curFootY + 1, Math.floor(horse.z)));
-    if (!blockedX) {
-      horse.x = nx;
-    } else if (headClearX && !isBlockSolid(this.world.getBlock(Math.floor(nx), curFootY + 2, Math.floor(horse.z)))) {
-      // Automatic 1-block horse step-up!
-      horse.x = nx;
-      horse.y = curFootY + 1.02;
-      horse.vy = Math.max(0, horse.vy);
-    } else {
-      horse.vx = 0;
-    }
-
-    const blockedZ = isBlockSolid(this.world.getBlock(Math.floor(horse.x), curFootY, Math.floor(nz)));
-    const headClearZ = !isBlockSolid(this.world.getBlock(Math.floor(horse.x), curFootY + 1, Math.floor(nz)));
-    if (!blockedZ) {
-      horse.z = nz;
-    } else if (headClearZ && !isBlockSolid(this.world.getBlock(Math.floor(horse.x), curFootY + 2, Math.floor(nz)))) {
-      horse.z = nz;
-      horse.y = curFootY + 1.02;
-      horse.vy = Math.max(0, horse.vy);
-    } else {
-      horse.vz = 0;
-    }
-
-    // Gravity & floor collision
-    horse.vy -= 26 * dt;
-    const ny = horse.y + horse.vy * dt;
-    const groundBelow = this.world.getBlock(Math.floor(horse.x), Math.floor(ny - 0.05), Math.floor(horse.z));
-    if (horse.vy <= 0 && isBlockSolid(groundBelow)) {
-      horse.y = Math.floor(ny - 0.05) + 1.0;
-      horse.vy = 0;
-    } else {
-      horse.y = Math.max(2, ny);
-    }
-
-    // Smoothly align horse heading toward travel direction or rider view
-    const desiredYaw = Math.hypot(horse.vx, horse.vz) > 0.4 ? Math.atan2(-horse.vx, -horse.vz) : this.player.yaw;
-    let diff = desiredYaw - horse.yaw;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    horse.yaw += diff * Math.min(1, dt * 10);
-
-    // Sync player seated on saddle
-    this.player.x = horse.x;
-    this.player.y = horse.y + 1.02;
-    this.player.z = horse.z;
-    this.player.vx = horse.vx;
-    this.player.vy = horse.vy;
-    this.player.vz = horse.vz;
-    this.player.onGround = horse.vy === 0;
+    this.horseSystem.update({
+      dt,
+      forward,
+      strafe,
+      activePlay,
+      wantsDismount: this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.keys.has('ShiftLeft'),
+      mobs: this.mobs.mobs,
+      player: this.player,
+      getBlock: this.boundGetBlock,
+      onDismounted: () => this.emitHud(true),
+    });
   }
 
   private syncBeaconAt(x: number, y: number, z: number, overrideEffect?: BeaconEffectId | null): void {
@@ -4803,63 +4695,24 @@ export class MinecraftEngine {
   }
 
   private updateCampfires(dt: number): void {
-    for (let i = this.campfireCooks.length - 1; i >= 0; i--) {
-      const job = this.campfireCooks[i];
-      job.timer -= dt;
-      if (Math.random() < dt * 8) {
-        this.spawnParticles(job.x + 0.5, job.y + 0.58, job.z + 0.5, '#fb923c', 1);
-      }
-      if (job.timer <= 0) {
-        this.campfireCooks.splice(i, 1);
-        if (this.world.getBlock(job.x, job.y, job.z) === BlockId.Campfire) {
-          this.spawnDrop(
-            job.resultId,
-            1,
-            job.x + 0.5,
-            job.y + 0.62,
-            job.z + 0.5,
-            (Math.random() - 0.5) * 1.2,
-            3.6,
-            (Math.random() - 0.5) * 1.2,
-            0.2,
-          );
-          this.sound.playCampfireSizzle();
-          this.spawnParticles(job.x + 0.5, job.y + 0.65, job.z + 0.5, '#fde047', 8);
-        }
-      }
-    }
-
-    this.campfireSmokeAccum += dt;
-    if (this.campfireSmokeAccum >= 0.42) {
-      this.campfireSmokeAccum = 0;
-      const px = Math.floor(this.player.x);
-      const py = Math.floor(this.player.y);
-      const pz = Math.floor(this.player.z);
-      let emitted = 0;
-      for (let dy = -3; dy <= 3 && emitted < 2; dy++) {
-        for (let dz = -10; dz <= 10 && emitted < 2; dz++) {
-          for (let dx = -10; dx <= 10 && emitted < 2; dx++) {
-            if (this.world.getBlock(px + dx, py + dy, pz + dz) === BlockId.Campfire) {
-              this.particleSystem.emitBurst(px + dx + 0.5, py + dy + 0.68, pz + dz + 0.5, '#94a3b8', 2, true);
-              if (Math.random() < 0.6) {
-                this.spawnParticles(px + dx + 0.5, py + dy + 0.45, pz + dz + 0.5, '#ff8c2e', 1);
-              }
-              emitted++;
-            }
-          }
-        }
-      }
-    }
+    this.campfireJukebox.updateCampfires({
+      dt,
+      playerX: this.player.x,
+      playerY: this.player.y,
+      playerZ: this.player.z,
+      getBlock: this.boundGetBlock,
+      onSpawnParticles: (x, y, z, hex, count) => this.spawnParticles(x, y, z, hex, count),
+      onEmitSmoke: (x, y, z, hex, count) => this.particleSystem.emitBurst(x, y, z, hex, count, true),
+      onSpawnDrop: (id, count, x, y, z, vx, vy, vz, delay) =>
+        this.spawnDrop(id, count, x, y, z, vx, vy, vz, delay),
+      onPlaySizzle: () => this.sound.playCampfireSizzle(),
+    });
   }
 
   private stopActiveJukebox(returnDisc: boolean): void {
-    if (!this.activeJukebox) {
-      this.sound.stopJukebox();
-      return;
-    }
-    const jb = this.activeJukebox;
-    this.activeJukebox = null;
+    const jb = this.campfireJukebox.takeActiveJukebox();
     this.sound.stopJukebox();
+    if (!jb) return;
     if (returnDisc && this.mode === 'survival') {
       const added = addItemToInventory(this.inventory, jb.discId, 1);
       if (added <= 0) {
@@ -4870,26 +4723,16 @@ export class MinecraftEngine {
   }
 
   private updateJukebox(dt: number): void {
-    if (!this.activeJukebox) return;
-    if (this.world.getBlock(this.activeJukebox.x, this.activeJukebox.y, this.activeJukebox.z) !== BlockId.Jukebox) {
-      this.stopActiveJukebox(true);
-      this.emitHud(true);
-      return;
-    }
-    this.sound.stepJukebox(dt);
-    this.activeJukebox.noteAccum += dt;
-    if (this.activeJukebox.noteAccum >= 0.48) {
-      this.activeJukebox.noteAccum = 0;
-      const palette = ['#4ade80', '#38bdf8', '#facc15', '#f472b6', '#c084fc'];
-      const color = palette[Math.floor(Math.random() * palette.length)];
-      this.spawnParticles(
-        this.activeJukebox.x + 0.5 + (Math.random() - 0.5) * 0.35,
-        this.activeJukebox.y + 1.15,
-        this.activeJukebox.z + 0.5 + (Math.random() - 0.5) * 0.35,
-        color,
-        2,
-      );
-    }
+    this.campfireJukebox.updateJukebox({
+      dt,
+      getBlock: this.boundGetBlock,
+      onStepAudio: (stepDt) => this.sound.stepJukebox(stepDt),
+      onSpawnParticles: (x, y, z, hex, count) => this.spawnParticles(x, y, z, hex, count),
+      onStopMissing: () => {
+        this.stopActiveJukebox(true);
+        this.emitHud(true);
+      },
+    });
   }
 
   private clearArrows(): void {
@@ -4920,200 +4763,49 @@ export class MinecraftEngine {
   }
 
   private handleEndCrystalDestroyed(crystalId: number): void {
-    const res = destroyEndCrystal(this.endDragon, crystalId);
-    if (!res.destroyed || !res.pos) return;
-    const { x, y, z } = res.pos;
-    this.sound.playExplosion();
-    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.45);
-    this.spawnParticles(x, y, z, '#f0abfc', 30);
-    this.spawnParticles(x, y + 0.4, z, '#f97316', 18);
-    const remaining = this.endDragon.crystals.filter((c) => c.alive).length;
-    if (res.feedbackDamage > 0) {
-      this.showToast(`Кристалл Края разрушен! Дракон получил урон (-${res.feedbackDamage} HP) · Осталось: ${remaining}`);
-    } else {
-      this.showToast(`Кристалл Края уничтожен! (Осталось: ${remaining})`);
-    }
-    this.emitHud(true);
+    this.endDimensionSystem.handleCrystalDestroyed({
+      endDragon: this.endDragon,
+      crystalId,
+      onPlayExplosion: () => this.sound.playExplosion(),
+      onAddCameraTrauma: (amount) => {
+        this.cameraTrauma = Math.min(1, this.cameraTrauma + amount);
+      },
+      onSpawnParticles: (x, y, z, hex, count) => this.spawnParticles(x, y, z, hex, count),
+      onToast: (msg) => this.showToast(msg),
+      onHudDirty: () => this.emitHud(true),
+    });
   }
 
   private updateEndDimensionAndProjectiles(dt: number, activePlay: boolean): void {
-    // 1. Step colorful Firework Rockets in all dimensions
-    for (let i = this.endBoss.fireworks.length - 1; i >= 0; i--) {
-      const f = this.endBoss.fireworks[i];
-      f.fuse -= dt;
-      f.x += f.vx * dt;
-      f.y += f.vy * dt;
-      f.z += f.vz * dt;
-      f.mesh.position.set(f.x, f.y, f.z);
-      if (Math.random() < dt * 28) {
-        this.spawnParticles(f.x, f.y - 0.25, f.z, '#fef08a', 2);
-      }
-      if (f.fuse <= 0) {
-        this.sound.playFireworkBurst();
-        for (const col of f.colors) {
-          this.spawnParticles(f.x, f.y, f.z, col, 14);
-        }
-        this.scene.remove(f.mesh);
-        this.endBoss.fireworks.splice(i, 1);
-      }
-    }
-
-    // 2. Step floating Thrown Eyes of Ender guiding toward the Stronghold
-    for (let i = this.endBoss.thrownEyes.length - 1; i >= 0; i--) {
-      const e = this.endBoss.thrownEyes[i];
-      e.ttl -= dt;
-      const dx = e.targetX - e.x;
-      const dz = e.targetZ - e.z;
-      const horiz = Math.hypot(dx, dz) || 1;
-      e.x += (dx / horiz) * 7.5 * dt;
-      e.z += (dz / horiz) * 7.5 * dt;
-      e.y += (e.ttl > 1.2 ? 1.8 : -0.6) * dt;
-      e.mesh.position.set(e.x, e.y, e.z);
-      e.mesh.rotation.y += dt * 5;
-      if (Math.random() < dt * 20) {
-        this.spawnParticles(e.x, e.y, e.z, Math.random() > 0.4 ? '#34d399' : '#c084fc', 1);
-      }
-      if (e.ttl <= 0) {
-        this.spawnParticles(e.x, e.y, e.z, '#34d399', 12);
-        this.scene.remove(e.mesh);
-        this.endBoss.thrownEyes.splice(i, 1);
-      }
-    }
-
-    if (this.dimension !== 'end') return;
-
-    // 3. Step Ender Dragon Boss AI, Crystal Healing Beam & Fireball Breath Attacks
-    const dragonTick = stepEnderDragonState(
-      this.endDragon,
+    this.endDimensionSystem.update({
       dt,
-      this.player.x,
-      this.player.y,
-      this.player.z,
-      END_ISLAND_BASE_Y,
-    );
-    this.endBoss.syncDragon(this.endDragon, true);
-
-    if (this.endDragon.phase !== 'dead') {
-      this.activeBoss = {
-        name: 'Ender Dragon',
-        hp: Math.max(0, Math.ceil(this.endDragon.hp)),
-        maxHp: this.endDragon.maxHp,
-      };
-    }
-
-    if (dragonTick.roared && activePlay) {
-      this.sound.playDragonRoar();
-    }
-
-    if (dragonTick.fireBreathOrb && activePlay) {
-      const b = dragonTick.fireBreathOrb;
-      this.endBoss.spawnBreathOrb(b.x, b.y, b.z, b.vx, b.vy, b.vz);
-      this.sound.playDragonRoar();
-    }
-
-    // Update Dragon Breath Orbs -> spawn lingering Dragon's Breath acid clouds on impact
-    for (let i = this.endBoss.breathOrbs.length - 1; i >= 0; i--) {
-      const o = this.endBoss.breathOrbs[i];
-      o.ttl -= dt;
-      o.x += o.vx * dt;
-      o.y += o.vy * dt;
-      o.z += o.vz * dt;
-      o.mesh.position.set(o.x, o.y, o.z);
-      o.mesh.rotation.x += dt * 6;
-      o.mesh.rotation.y += dt * 8;
-      if (Math.random() < dt * 22) {
-        this.spawnParticles(o.x, o.y, o.z, '#d946ef', 1);
-      }
-      const hitSolid = isBlockSolid(this.world.getBlock(Math.floor(o.x), Math.floor(o.y), Math.floor(o.z)));
-      if (hitSolid || o.y <= END_ISLAND_BASE_Y + 0.5 || o.ttl <= 0) {
-        this.endBoss.spawnAcidCloud(o.x, Math.max(END_ISLAND_BASE_Y + 1, Math.floor(o.y) + 1), o.z);
-        this.spawnParticles(o.x, o.y, o.z, '#e879f9', 16);
-        this.scene.remove(o.mesh);
-        this.endBoss.breathOrbs.splice(i, 1);
-      }
-    }
-
-    // Update lingering Acid Clouds
-    let inAcid = false;
-    for (let i = this.endBoss.acidClouds.length - 1; i >= 0; i--) {
-      const c = this.endBoss.acidClouds[i];
-      c.ttl -= dt;
-      const mat = c.mesh.material as THREE.MeshBasicMaterial;
-      mat.opacity = Math.min(0.45, c.ttl * 0.12);
-      if (Math.random() < dt * 10) {
-        const ang = Math.random() * Math.PI * 2;
-        const r = Math.random() * c.radius;
-        this.spawnParticles(c.x + Math.cos(ang) * r, c.y + 0.25, c.z + Math.sin(ang) * r, '#d946ef', 1);
-      }
-      if (
-        activePlay &&
-        this.mode === 'survival' &&
-        Math.hypot(this.player.x - c.x, this.player.z - c.z) < c.radius &&
-        Math.abs(this.player.y - c.y) < 2.2
-      ) {
-        inAcid = true;
-      }
-      if (c.ttl <= 0) {
-        this.scene.remove(c.mesh);
-        mat.dispose();
-        this.endBoss.acidClouds.splice(i, 1);
-      }
-    }
-    if (inAcid) {
-      this.dragonAcidAccum += dt;
-      if (this.dragonAcidAccum >= 0.7) {
-        this.dragonAcidAccum = 0;
-        this.damagePlayer(2, true);
-      }
-    } else {
-      this.dragonAcidAccum = 0;
-    }
-
-    // Victory Finale: Activate Return Portal + Dragon Egg + Reward Elytra & Firework Rockets!
-    if (dragonTick.defeatedJustNow && !this.endReturnPortalOpened) {
-      this.endReturnPortalOpened = true;
-      activateEndReturnPortal(this.endWorld, END_ISLAND_BASE_Y);
-      for (const [cx, cz] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) {
-        this.buildAndAttachChunk(cx, cz);
-      }
-      addItemToInventory(this.inventory, BlockId.Elytra, 1);
-      addItemToInventory(this.inventory, BlockId.FireworkRocket, 16);
-      this.addXp(5.0);
-      this.unlockAdvancement('free_the_end');
-      this.sound.playEndPortalActivate();
-      this.sound.playFireworkBurst();
-      const celebColors = computeFireworkBurstColors(777);
-      for (let k = -1; k <= 1; k++) {
-        this.endBoss.spawnFireworkRocket(
-          k * 3.5,
-          END_ISLAND_BASE_Y + 4,
-          0,
-          k * 1.2,
-          13,
-          0,
-          0.85 + Math.abs(k) * 0.2,
-          celebColors,
-        );
-      }
-      this.showToast('Дракон Края повержен! Награда: Элитры и 16 фейерверков · Портал возврата открыт!');
-      this.emitHud(true);
-    }
-
-    // Cosmic Void safety below the floating End island
-    if (activePlay && this.player.y < -4) {
-      if (this.mode === 'creative') {
-        this.player.y = END_ISLAND_BASE_Y + 4;
-        this.player.vy = 0;
-      } else {
-        this.voidDamageAccum += dt;
-        if (this.voidDamageAccum >= 0.45) {
-          this.voidDamageAccum = 0;
-          this.damagePlayer(4, true);
-        }
-      }
-    } else {
-      this.voidDamageAccum = 0;
-    }
+      activePlay,
+      dimension: this.dimension,
+      mode: this.mode,
+      scene: this.scene,
+      endBoss: this.endBoss,
+      endDragon: this.endDragon,
+      endWorld: this.endWorld,
+      player: this.player,
+      getBlock: this.boundGetBlock,
+      onSetActiveBoss: (boss) => {
+        this.activeBoss = boss;
+      },
+      onPlayFireworkBurst: () => this.sound.playFireworkBurst(),
+      onPlayDragonRoar: () => this.sound.playDragonRoar(),
+      onPlayEndPortalActivate: () => this.sound.playEndPortalActivate(),
+      onSpawnParticles: (x, y, z, hex, count) => this.spawnParticles(x, y, z, hex, count),
+      onDamagePlayer: (amount, bypassArmor) => this.damagePlayer(amount, bypassArmor),
+      onRebuildChunk: (cx, cz) => this.buildAndAttachChunk(cx, cz),
+      onGrantDragonVictoryRewards: () => {
+        addItemToInventory(this.inventory, BlockId.Elytra, 1);
+        addItemToInventory(this.inventory, BlockId.FireworkRocket, 16);
+        this.addXp(5.0);
+        this.unlockAdvancement('free_the_end');
+      },
+      onToast: (msg) => this.showToast(msg),
+      onHudDirty: () => this.emitHud(true),
+    });
   }
 
   getMinimapData(): MinimapData {
@@ -5129,104 +4821,39 @@ export class MinecraftEngine {
   }
 
   private detonateExplosion(cx: number, cy: number, cz: number, radius = 3.2): void {
-    this.sound.playExplosion();
-    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.72);
-    this.spawnParticles(cx, cy, cz, '#ff9d2e', 28);
-    this.particleSystem.emitBurst(cx, cy, cz, '#555555', 22, true);
-
-    const r = Math.ceil(radius);
-    const affectedColumns = new Set<string>();
-    for (let dy = -r; dy <= r; dy++) {
-      for (let dz = -r; dz <= r; dz++) {
-        for (let dx = -r; dx <= r; dx++) {
-          if (Math.hypot(dx, dy, dz) <= radius) {
-            const bx = Math.floor(cx) + dx;
-            const by = Math.floor(cy) + dy;
-            const bz = Math.floor(cz) + dz;
-            const id = this.world.getBlock(bx, by, bz);
-            if (id === BlockId.TNT) {
-              // Chain-ignite nearby TNT with a short fuse!
-              this.igniteTnt(bx, by, bz, 0.55 + Math.random() * 0.35);
-            } else if (id !== BlockId.Air && id !== BlockId.Bedrock && id !== BlockId.Obsidian && id !== BlockId.Water) {
-              this.world.setBlock(bx, by, bz, BlockId.Air);
-              affectedColumns.add(`${bx},${bz}`);
-            }
-          }
-        }
-      }
-    }
-
-    // Settle overhanging sand/gravel around blast crater
-    for (const col of affectedColumns) {
-      const [bxStr, bzStr] = col.split(',');
-      this.settleGravityAt(Number(bxStr), Math.max(2, Math.floor(cy) - r), Number(bzStr));
-    }
-
-    // Blast damage + knockback to nearby mobs & player
-    for (const m of [...this.mobs.mobs]) {
-      const d = Math.hypot(m.x - cx, m.y - cy, m.z - cz);
-      if (d < radius + 1.8) {
-        const dmg = Math.max(4, Math.round((1 - d / (radius + 2.2)) * 18));
-        this.mobs.damageMob(m, dmg, cx, cz);
-      }
-    }
-    const pDist = Math.hypot(this.player.x - cx, this.player.y - cy, this.player.z - cz);
-    if (pDist < radius + 1.4) {
-      this.damagePlayer(Math.max(2, Math.round((1 - pDist / (radius + 1.8)) * 10)));
-    }
+    this.explosionLightSystem.detonate({
+      cx,
+      cy,
+      cz,
+      radius,
+      world: this.world,
+      mobs: this.mobs.mobs,
+      player: this.player,
+      onPlayExplosion: () => this.sound.playExplosion(),
+      onAddCameraTrauma: (amount) => {
+        this.cameraTrauma = Math.min(1, this.cameraTrauma + amount);
+      },
+      onSpawnParticles: (x, y, z, hex, count) => this.spawnParticles(x, y, z, hex, count),
+      onEmitSmokeBurst: (x, y, z, hex, count) => this.particleSystem.emitBurst(x, y, z, hex, count, true),
+      onChainIgniteTnt: (bx, by, bz, fuse) => this.igniteTnt(bx, by, bz, fuse),
+      onSettleGravityColumn: (bx, startY, bz) => this.settleGravityAt(bx, startY, bz),
+      onDamageMob: (mob, dmg, fromX, fromZ) => this.mobs.damageMob(mob, dmg, fromX, fromZ),
+      onDamagePlayer: (dmg) => this.damagePlayer(dmg),
+    });
   }
 
   private updateDynamicLight(dt: number): void {
-    const mainLight = getDynamicHeldLightStrength(this.getHeldItem());
-    const offLight = getDynamicHeldLightStrength(this.offhandSlot?.id ?? null);
-    const heldStrength = Math.max(mainLight, offLight);
-
-    // Periodically scan for the nearest placed Torch / Glowstone / Campfire within 7 blocks
-    this.torchScanTimer -= dt;
-    if (this.torchScanTimer <= 0) {
-      this.torchScanTimer = 0.32;
-      const px = Math.floor(this.player.x);
-      const py = Math.floor(this.player.y + 1);
-      const pz = Math.floor(this.player.z);
-      let bestDistSq = 64;
-      let found: THREE.Vector3 | null = null;
-      for (let dy = -3; dy <= 3; dy++) {
-        for (let dz = -6; dz <= 6; dz++) {
-          for (let dx = -6; dx <= 6; dx++) {
-            const id = this.world.getBlock(px + dx, py + dy, pz + dz);
-            if (getBlockEmission(id) >= 12) {
-              const d2 = dx * dx + dy * dy + dz * dz;
-              if (d2 < bestDistSq) {
-                bestDistSq = d2;
-                found = new THREE.Vector3(px + dx + 0.5, py + dy + 0.72, pz + dz + 0.5);
-              }
-            }
-          }
-        }
-      }
-      this.nearbyLightPos = found;
-    }
-
-    const flicker = 1 + Math.sin(performance.now() * 0.014) * 0.08;
-    if (heldStrength > 0 && this.appState === 'playing') {
-      this.torchLight.position.set(this.player.x, this.player.y + 1.55, this.player.z);
-      this.torchLight.intensity = (1.6 + heldStrength * 2.0) * flicker;
-    } else if (this.nearbyLightPos) {
-      this.torchLight.position.copy(this.nearbyLightPos);
-      this.torchLight.intensity = 2.8 * flicker;
-      // Gentle rising torch ember particles
-      if (Math.random() < dt * 4.5) {
-        this.spawnParticles(
-          this.nearbyLightPos.x,
-          this.nearbyLightPos.y + 0.08,
-          this.nearbyLightPos.z,
-          Math.random() > 0.35 ? '#ffb838' : '#777777',
-          1,
-        );
-      }
-    } else {
-      this.torchLight.intensity = THREE.MathUtils.damp(this.torchLight.intensity, 0, 8, dt);
-    }
+    this.explosionLightSystem.updateDynamicLight({
+      dt,
+      nowMs: performance.now(),
+      activePlay: this.appState === 'playing',
+      heldMainId: this.getHeldItem(),
+      heldOffhandId: this.offhandSlot?.id ?? null,
+      player: this.player,
+      world: this.world,
+      torchLight: this.torchLight,
+      onSpawnParticles: (x, y, z, hex, count) => this.spawnParticles(x, y, z, hex, count),
+    });
   }
 
   private resetMining(): void {
@@ -5330,13 +4957,7 @@ export class MinecraftEngine {
         } else {
           this.refreshBeaconsNear(hit.x, hit.y, hit.z);
         }
-        if (
-          hit.blockId === BlockId.Jukebox &&
-          this.activeJukebox &&
-          this.activeJukebox.x === hit.x &&
-          this.activeJukebox.y === hit.y &&
-          this.activeJukebox.z === hit.z
-        ) {
+        if (hit.blockId === BlockId.Jukebox && this.campfireJukebox.isJukeboxAt(hit.x, hit.y, hit.z)) {
           this.stopActiveJukebox(true);
         }
 
@@ -5400,166 +5021,72 @@ export class MinecraftEngine {
   }
 
   private tickNearbyCrops(dt: number): void {
-    this.cropGrowthAccum += dt;
-    if (this.cropGrowthAccum < 1.5) return;
-    this.cropGrowthAccum = 0;
+    this.worldSim.tickNearbyCrops(dt, this.world, this.player.x, this.player.y, this.player.z);
+  }
 
-    const px = Math.floor(this.player.x);
-    const py = Math.floor(this.player.y);
-    const pz = Math.floor(this.player.z);
+  private createFluidCallbacks() {
+    return {
+      onMarkLightDirty: (x: number, z: number) => this.markLightAreaDirty(x, z),
+      onSpawnDrop: (id: BlockId, count: number, x: number, y: number, z: number) =>
+        this.spawnDrop(id, count, x, y, z),
+      onPlaySteamHiss: () => this.sound.playSteamHiss(),
+      onUnlockHydrodynamics: () => this.unlockAdvancement('hydrodynamics'),
+      onSpawnParticles: (x: number, y: number, z: number, hex: string, count: number) =>
+        this.spawnParticles(x, y, z, hex, count),
+    };
+  }
 
-    // Random-tick 28 nearby surface/farm coordinates around player
-    for (let i = 0; i < 28; i++) {
-      const wx = px + Math.floor((Math.random() - 0.5) * 24);
-      const wz = pz + Math.floor((Math.random() - 0.5) * 24);
-      for (let dy = -4; dy <= 5; dy++) {
-        const wy = py + dy;
-        if (wy < 2 || wy > 60) continue;
-        const id = this.world.getBlock(wx, wy, wz);
-        const nextStage = getNextWheatStage(id);
-        if (nextStage !== null) {
-          const hydrated = isFarmlandHydrated(this.world, wx, wy - 1, wz);
-          if (Math.random() < (hydrated ? 0.55 : 0.18)) {
-            this.world.setBlock(wx, wy, wz, nextStage);
-          }
-          break;
-        }
-      }
-    }
+  private createRedstoneCallbacks() {
+    return {
+      world: this.world,
+      playerX: this.player.x,
+      playerZ: this.player.z,
+      onMarkLightDirty: (x: number, z: number) => this.markLightAreaDirty(x, z),
+      onIgniteTnt: (x: number, y: number, z: number, fuseSeconds: number) =>
+        this.igniteTnt(x, y, z, fuseSeconds),
+      onPlayNoteBlock: (pitch: number, instrument: 'harp' | 'bass' | 'snare' | 'bell') =>
+        this.sound.playNoteBlock(pitch, instrument),
+      onFireDispenserArrow: (x: number, y: number, z: number, vx: number, vy: number, vz: number) =>
+        this.spawnArrow(x, y, z, vx, vy, vz, 'player', 'arrow', 6),
+      onPlayBowShoot: () => this.sound.playBowShoot(),
+      onPlayDoorToggle: (open: boolean) => this.sound.playDoorToggle(open),
+      onPlayPiston: (extended: boolean) => this.sound.playPiston(extended),
+      onUnlockRedstoneEngineer: () => this.unlockAdvancement('redstone_engineer'),
+      onUnlockRedstoneMaster: () => this.unlockAdvancement('redstone_master'),
+      onSpawnParticles: (x: number, y: number, z: number, hex: string, count: number) =>
+        this.spawnParticles(x, y, z, hex, count),
+    };
   }
 
   private stepFluidsAndRedstone(dt: number): void {
-    // 1. Timed Redstone Buttons (1.2s pulse release)
-    const timerRes = this.redstone.stepTimers(this.world, dt);
-    if (timerRes.changedBlocks.length > 0) {
-      this.applyRedstoneResult(timerRes);
-      this.sound.playRedstoneClick(false);
+    const pressurePlateEntities: Array<{ x: number; y: number; z: number }> = [
+      { x: this.player.x, y: this.player.y, z: this.player.z },
+    ];
+    for (const m of this.mobs.mobs) {
+      if (m.hp > 0) pressurePlateEntities.push({ x: m.x, y: m.y, z: m.z });
     }
-
-    // 2. Entity-triggered Stone Pressure Plates (Player, Mobs, Dropped Items)
-    this.plateCheckAccum += dt;
-    if (this.plateCheckAccum >= 0.08) {
-      this.plateCheckAccum = 0;
-      const entities: Array<{ x: number; y: number; z: number }> = [
-        { x: this.player.x, y: this.player.y, z: this.player.z },
-      ];
-      for (const m of this.mobs.mobs) {
-        if (m.hp > 0) entities.push({ x: m.x, y: m.y, z: m.z });
-      }
-      for (const d of this.dropSystem.items) {
-        if (!d.pickingUp) entities.push({ x: d.x, y: d.y, z: d.z });
-      }
-      const plateRes = this.redstone.updatePressurePlates(this.world, entities);
-      if (plateRes.changedBlocks.length > 0) {
-        this.applyRedstoneResult(plateRes);
-        const pressed = plateRes.changedBlocks.some((b) => b.id === BlockId.PressurePlatePressed);
-        this.sound.playRedstoneClick(pressed);
-      }
+    for (const d of this.dropSystem.items) {
+      if (!d.pickingUp) pressurePlateEntities.push({ x: d.x, y: d.y, z: d.z });
     }
-
-    // 3. Cellular-automata Water spreading, waterfalls, infinite sources & Cobblestone/Obsidian reactions
-    this.waterTickAccum += dt;
-    if (this.waterTickAccum >= 0.16) {
-      this.waterTickAccum = 0;
-      const waterRes = this.fluids.stepWater(this.world, 48);
-      this.applyFluidResult(waterRes);
-    }
-
-    // 4. Cellular-automata Lava spreading, lavafalls & automatic Cobblestone generators
-    this.lavaTickAccum += dt;
-    if (this.lavaTickAccum >= 0.42) {
-      this.lavaTickAccum = 0;
-      const lavaRes = this.fluids.stepLava(this.world, 24);
-      this.applyFluidResult(lavaRes);
-    }
+    this.worldSim.stepFluidsAndRedstone({
+      dt,
+      world: this.world,
+      playerX: this.player.x,
+      playerY: this.player.y,
+      playerZ: this.player.z,
+      pressurePlateEntities,
+      onPlayRedstoneClick: (pressed) => this.sound.playRedstoneClick(pressed),
+      fluidCallbacks: this.createFluidCallbacks(),
+      redstoneCallbacks: this.createRedstoneCallbacks(),
+    });
   }
 
   private applyFluidResult(res: FluidTickResult): void {
-    if (res.changed.length === 0 && res.reactions.length === 0 && res.washedDrops.length === 0) return;
-    for (const c of res.changed) {
-      this.markLightAreaDirty(c.x, c.z);
-    }
-    for (const drop of res.washedDrops) {
-      this.spawnDrop(drop.id, 1, drop.x + 0.5, drop.y + 0.35, drop.z + 0.5);
-    }
-    if (res.reactions.length > 0) {
-      this.sound.playSteamHiss();
-      this.unlockAdvancement('hydrodynamics');
-      for (const r of res.reactions) {
-        this.spawnParticles(r.x + 0.5, r.y + 0.85, r.z + 0.5, '#e2e8f0', 10);
-      }
-    }
+    this.worldSim.applyFluidResult(res, this.createFluidCallbacks());
   }
 
   private applyRedstoneResult(res: RedstoneEvalResult): void {
-    const noteEvents = res.noteEvents ?? [];
-    const dispensedEvents = res.dispensedEvents ?? [];
-    if (
-      res.changedBlocks.length === 0 &&
-      res.ignitedTnt.length === 0 &&
-      res.pistonEvents.length === 0 &&
-      noteEvents.length === 0 &&
-      dispensedEvents.length === 0
-    ) {
-      return;
-    }
-
-    for (const b of res.changedBlocks) {
-      this.markLightAreaDirty(b.x, b.z);
-      this.fluids.onBlockChanged(this.world, b.x, b.y, b.z);
-    }
-
-    for (const tnt of res.ignitedTnt) {
-      if (this.world.getBlock(tnt.x, tnt.y, tnt.z) === BlockId.TNT) {
-        this.igniteTnt(tnt.x, tnt.y, tnt.z, 2.2);
-      }
-    }
-
-    for (const note of noteEvents) {
-      this.sound.playNoteBlock(note.pitch, note.instrument);
-      this.spawnParticles(note.x + 0.5, note.y + 1.1, note.z + 0.5, '#f472b6', 6);
-    }
-
-    for (const disp of dispensedEvents) {
-      // Dispenser fires an arrow upward/outward on rising redstone pulse!
-      const dx = this.player.x - (disp.x + 0.5);
-      const dz = this.player.z - (disp.z + 0.5);
-      const len = Math.hypot(dx, dz) || 1;
-      this.spawnArrow(
-        disp.x + 0.5 + (dx / len) * 0.7,
-        disp.y + 0.7,
-        disp.z + 0.5 + (dz / len) * 0.7,
-        (dx / len) * 18,
-        3.2,
-        (dz / len) * 18,
-        'player',
-        'arrow',
-        6,
-      );
-      this.sound.playBowShoot();
-      this.spawnParticles(disp.x + 0.5, disp.y + 0.7, disp.z + 0.5, '#e2e8f0', 6);
-      this.unlockAdvancement('redstone_master');
-    }
-
-    if (res.doorToggled) {
-      this.sound.playDoorToggle(true);
-    }
-
-    if (res.pistonEvents.length > 0) {
-      this.unlockAdvancement('redstone_engineer');
-      for (const ev of res.pistonEvents) {
-        this.sound.playPiston(ev.extended);
-        this.spawnParticles(
-          ev.x + 0.5,
-          ev.y + 0.65,
-          ev.z + 0.5,
-          ev.sticky ? '#76c442' : '#d6b37c',
-          8,
-        );
-      }
-    } else if (res.lampToggled) {
-      this.unlockAdvancement('redstone_engineer');
-    }
+    this.worldSim.applyRedstoneResult(res, this.createRedstoneCallbacks());
   }
 
   private addXp(amount: number): void {
@@ -6651,7 +6178,7 @@ export class MinecraftEngine {
     const oxyR = Math.round(this.oxygen);
     const bowCharge = this.bowCharging ? this.bowCharge : 0;
     const attackCharge = Math.max(0, 1 - this.attackCooldown / 0.55);
-    const horseJump = this.horseJumpCharging ? this.horseJumpCharge : 0;
+    const horseJump = this.horseSystem.activeJumpCharge;
     const targetBlockId = this.currentTarget ? this.currentTarget.blockId : 0;
     const bossSig = this.activeBoss ? `${this.activeBoss.name}:${this.activeBoss.hp}` : '';
     const targetMobSig = this.targetMobInfo ? `${this.targetMobInfo.id}:${this.targetMobInfo.hp}` : '';
@@ -6704,7 +6231,9 @@ export class MinecraftEngine {
           ),
         }
       : null;
-    const nowPlayingInfo = this.activeJukebox ? getMusicDiscInfo(this.activeJukebox.discId) : null;
+    const nowPlayingInfo = this.campfireJukebox.activeJukebox
+      ? getMusicDiscInfo(this.campfireJukebox.activeJukebox.discId)
+      : null;
 
     this.onHudUpdate({
       appState: this.appState,
@@ -6753,9 +6282,9 @@ export class MinecraftEngine {
       inLava: this.player.inLava,
       blockingWithShield: this.blockingWithShield,
       ridingBoat: this.ridingBoatId !== null,
-      ridingHorse: this.ridingHorseId !== null,
+      ridingHorse: this.horseSystem.isRiding,
       ridingMinecart: this.ridingMinecartId !== null,
-      horseJumpCharge: this.horseJumpCharging ? this.horseJumpCharge : 0,
+      horseJumpCharge: this.horseSystem.activeJumpCharge,
       spyglassZooming: this.spyglassZooming,
       quickZooming: this.quickZooming,
       nowPlayingDisc: nowPlayingInfo ? `${nowPlayingInfo.title} — ${nowPlayingInfo.subtitle}` : null,

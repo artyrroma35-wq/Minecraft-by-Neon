@@ -1,0 +1,114 @@
+<div align="center">
+
+# Minecraft by Neon
+
+**Full-featured 3D voxel sandbox in the browser built with Three.js, React 19, TypeScript & Web Workers**
+
+[🇷🇺 Русский](README.md) · **🇬🇧 English**
+
+[![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6.svg)](https://www.typescriptlang.org/)
+[![Three.js](https://img.shields.io/badge/Three.js-WebGL2-111827.svg)](https://threejs.org/)
+[![React](https://img.shields.io/badge/React-19-0ea5e9.svg)](https://react.dev/)
+
+**[Play Live Demo](https://minecraft-by-neon.ai.studio)** · **[Architecture & Diagrams](docs/ARCHITECTURE.md)** · **[Developer Guide](docs/DEVELOPMENT.md)** · **[Changelog](CHANGELOG.md)** · **[Contributing](CONTRIBUTING.md)**
+
+</div>
+
+---
+
+Three playable dimensions (**Overworld**, **The Nether**, and **The End** with the Ender Dragon boss fight), procedural Faithful-32+ LabPBR texture atlas, **Vibrant Visuals (Shaders+)** rendering, up to **32-chunk Distant Horizons LOD** draw distance, multi-threaded **Web Worker** Greedy Meshing, cooperative **WebSocket multiplayer**, PostgreSQL cloud saves, and real-world coordinate terrain generation via Google Maps.
+
+---
+
+## Screenshots
+
+### Title Screen & Live 3D Panorama
+![Minecraft by Neon Title Screen](docs/screenshots/title-screen.png)
+
+### Overworld — Ultra Graphics, Shaders+ (Vibrant Visuals) & 32-Chunk Horizon
+![Overworld Vibrant Visuals & Distant Horizons](docs/screenshots/overworld-vibrant.png)
+
+### Interactive World Map, Landmarks & Waypoints
+![Interactive World Map](docs/screenshots/world-map.png)
+
+---
+
+## Key Features
+
+### Rendering & Performance
+- **Multi-Threaded Chunk Mesher (`Web Workers`)**: Seam-free Greedy Meshing (`aTileRect` + mip-aware inset) and 3D BFS skylight/blocklight propagation run in a dedicated worker pool with **zero Three.js** (~87 KB worker bundle), zero-copy `Transferable ArrayBuffers`, player-distance prioritization, worker error recovery, and generation fencing.
+- **Shaders+ (Vibrant Visuals)**: Procedural LabPBR maps (`normal`, `roughness`, `metalness`, `emissive`), planar water reflections, underwater caustics, volumetric god rays, bloom, and dynamic biome atmosphere.
+- **Distant Horizons (Up to 32 Chunks)**: Multi-ring distant LOD terrain (`distantHorizons.ts`) paired with an `AdaptivePerformanceController` that dynamically balances frame budgets for smooth 60 FPS gameplay.
+- **Strict Bundle & Lazy-Loading Discipline**: Vite 8 / Rolldown code splitting keeps `vendor-firebase`, `vendor-maps`, multiplayer, and all Google integration modals strictly lazy-loaded on demand (enforced by automated CI bundle budgets).
+
+### Gameplay & Full-Stack
+- **3 Dimensions**: Overworld with biomes, caves, oceans, and villages; **The Nether** via obsidian portals; **The End** with obsidian pillars, End Crystals, Ender Dragon boss AI, and return portal + Elytra rewards.
+- **Deep Sandbox Mechanics**: Crafting table, furnace, anvil, enchanting table, smithing table (Netherite), beacon pyramids & auras, redstone circuits & sculk sensors, rails, minecarts, boats, rideable horses, campfires, jukebox music discs, farming, fishing, villager trading, pillager raids, and mobs.
+- **Real-World Geo Terrain**: Generate voxel landscapes and 3D landmarks from real coordinates using Google Maps (`geoWorld.ts`).
+- **Multiplayer & Cloud Persistence**: Express + WebSocket (`/ws`) cooperative rooms with 30s ping/pong heartbeat & graceful shutdown, PostgreSQL + Drizzle ORM cloud saves, strict default-deny `firestore.rules`, rate limiting, and hardened security headers.
+
+---
+
+## Controls
+
+| Action | Keys |
+| --- | --- |
+| Move | `W` `A` `S` `D` |
+| Sprint | `2×W` or `Ctrl` |
+| Jump / Swim Up / Fly (Creative) | `Space` (`2×Space` toggles flight) |
+| Sneak / Descend | `Shift` |
+| Mine Block / Attack | `Left Click` |
+| Place Block / Interact / Mount | `Right Click` |
+| Hotbar Slot | `1`–`9` or Mouse Wheel |
+| Swap Offhand | `F` |
+| Drop Item | `Q` |
+| Inventory & Crafting | `E` |
+| World Map & Waypoints | `M` |
+| Chat & Commands (`/help`, `/time`, `/gamemode`, `/tp`, `/locate`) | `T` or `/` |
+| Camera (1st / 3rd Person) | `F5` |
+| Zoom | `Z` or `C` |
+| Mute Audio | `N` |
+| Pause & Graphics Settings | `Esc` |
+
+Full mobile touch controls are also built in.
+
+---
+
+## Quick Start & Self-Hosting
+
+### Local Development (Node.js >= 20)
+```bash
+npm install
+npm run dev
+```
+Open `http://localhost:3000`. No external API keys or database are required for local single-player gameplay.
+
+### Full Stack via Docker Compose (App + PostgreSQL 16)
+```bash
+docker compose up --build
+```
+
+### Verification & Benchmarks
+```bash
+npm run check       # Full CI gate: TypeScript, Firestore rules, all unit & HTTP/WS tests, production build
+npm test            # Run all unit & live HTTP/WebSocket integration tests (node:test via tsx)
+npm run bench       # Run deterministic Voxel World, Greedy Mesher & Minimap throughput benchmarks
+npm run typecheck   # TypeScript type checking (tsc --noEmit)
+npm run lint:rules  # Firestore security rules audit (ESLint)
+npm run build       # Production Vite bundle build
+```
+
+---
+
+## Documentation, Security & License
+
+- **Architecture & Mermaid Diagrams:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Developer Guide:** [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+- **Changelog:** [CHANGELOG.md](CHANGELOG.md)
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Code of Conduct:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **Security Policy:** [SECURITY.md](SECURITY.md)
+- **License:** [MIT](LICENSE)

@@ -12,9 +12,27 @@ export interface CompletedChunkMeshJob {
   meshes: SerializableChunkMeshes;
 }
 
+export interface ChunkWorkerLike {
+  onmessage: ((event: MessageEvent<ChunkWorkerResponse>) => void) | null;
+  onerror: ((event: ErrorEvent) => void) | null;
+  postMessage: (message: ChunkWorkerRequest, transfer: Transferable[]) => void;
+  terminate: () => void;
+}
+
+export interface ChunkWorkerPoolStats {
+  enabled: boolean;
+  poolSize: number;
+  busyWorkers: number;
+  queued: number;
+  pending: number;
+  completed: number;
+  generation: number;
+}
+
 interface WorkerSlot {
-  worker: Worker;
+  worker: ChunkWorkerLike;
   busy: boolean;
+  activeKey: number | null;
 }
 
 interface QueuedJob {
@@ -25,10 +43,16 @@ interface QueuedJob {
   snapshot: ChunkMeshSnapshot;
 }
 
+export interface ChunkWorkerManagerOptions {
+  poolSize?: number;
+  workerFactory?: () => ChunkWorkerLike;
+}
+
 /**
  * Coordinates a lightweight pool of Web Workers for off-thread chunk meshing and 3D BFS lighting.
  * Features zero-copy Transferable ArrayBuffers, generation fencing across dimension/seed resets,
- * in-flight deduplication, out-of-range job pruning, and safe main-thread fallback when Worker is unavailable.
+ * in-flight deduplication, player-distance prioritization, worker error recovery without key leaks,
+ * out-of-range job pruning, and safe main-thread fallback when Worker is unavailable.
  */
 export class ChunkWorkerManager {
   private readonly slots: WorkerSlot[] = [];
@@ -40,30 +64,43 @@ export class ChunkWorkerManager {
   private disposed = false;
   private readonly workerEnabled: boolean;
 
-  constructor(poolSize?: number) {
-    const canUseWorker =
+  constructor(optionsOrPoolSize?: number | ChunkWorkerManagerOptions) {
+    const opts: ChunkWorkerManagerOptions =
+      typeof optionsOrPoolSize === 'number'
+        ? { poolSize: optionsOrPoolSize }
+        : (optionsOrPoolSize ?? {});
+
+    const customFactory = opts.workerFactory;
+    const canUseNativeWorker =
       typeof Worker !== 'undefined' &&
       typeof window !== 'undefined' &&
       typeof import.meta !== 'undefined' &&
       typeof import.meta.url === 'string';
 
-    if (!canUseWorker) {
+    if (!customFactory && !canUseNativeWorker) {
       this.workerEnabled = false;
       return;
     }
 
     const hw = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 4;
-    const targetCount = poolSize ?? Math.min(2, Math.max(1, Math.floor(hw / 2)));
+    const targetCount = opts.poolSize ?? Math.min(3, Math.max(1, Math.floor(hw / 2)));
 
     let created = 0;
     for (let i = 0; i < targetCount; i++) {
       try {
-        const worker = new Worker(new URL('./chunkWorker.ts', import.meta.url), { type: 'module' });
-        const slot: WorkerSlot = { worker, busy: false };
+        const worker: ChunkWorkerLike = customFactory
+          ? customFactory()
+          : new Worker(new URL('./chunkWorker.ts', import.meta.url), { type: 'module' });
+        const slot: WorkerSlot = { worker, busy: false, activeKey: null };
         worker.onmessage = (event: MessageEvent<ChunkWorkerResponse>) => {
           this.handleWorkerMessage(slot, event.data);
         };
         worker.onerror = () => {
+          // Release activeKey so failed chunks can be safely re-queued instead of stalling forever
+          if (slot.activeKey !== null) {
+            this.inFlightKeys.delete(slot.activeKey);
+            slot.activeKey = null;
+          }
           slot.busy = false;
           this.drainQueue();
         };
@@ -88,6 +125,22 @@ export class ChunkWorkerManager {
     return this.inFlightKeys.has(fastChunkKey(cx, cz));
   }
 
+  getStats(): ChunkWorkerPoolStats {
+    let busyWorkers = 0;
+    for (let i = 0; i < this.slots.length; i++) {
+      if (this.slots[i].busy) busyWorkers++;
+    }
+    return {
+      enabled: this.isAvailable,
+      poolSize: this.slots.length,
+      busyWorkers,
+      queued: this.queue.length,
+      pending: this.inFlightKeys.size,
+      completed: this.completed.length,
+      generation: this.generation,
+    };
+  }
+
   /**
    * Invalidates all queued and in-flight jobs (called on world reset, seed change, or dimension switch).
    */
@@ -96,6 +149,21 @@ export class ChunkWorkerManager {
     this.queue.length = 0;
     this.inFlightKeys.clear();
     this.completed.length = 0;
+    for (let i = 0; i < this.slots.length; i++) {
+      this.slots[i].activeKey = null;
+    }
+  }
+
+  /**
+   * Re-orders queued jobs so chunks nearest the player are meshed first during rapid movement or flight.
+   */
+  prioritizeNear(pcx: number, pcz: number): void {
+    if (this.queue.length <= 1) return;
+    this.queue.sort((a, b) => {
+      const da = (a.cx - pcx) * (a.cx - pcx) + (a.cz - pcz) * (a.cz - pcz);
+      const db = (b.cx - pcx) * (b.cx - pcx) + (b.cz - pcz) * (b.cz - pcz);
+      return da - db;
+    });
   }
 
   /**
@@ -160,6 +228,7 @@ export class ChunkWorkerManager {
         continue;
       }
       slot.busy = true;
+      slot.activeKey = job.key;
       const transferables: Transferable[] = [];
       for (let n = 0; n < job.snapshot.neighbors.length; n++) {
         const arr = job.snapshot.neighbors[n];
@@ -176,6 +245,7 @@ export class ChunkWorkerManager {
 
   private handleWorkerMessage(slot: WorkerSlot, data: ChunkWorkerResponse): void {
     slot.busy = false;
+    slot.activeKey = null;
     if (this.disposed) return;
 
     const key = fastChunkKey(data.cx, data.cz);
@@ -198,6 +268,7 @@ export class ChunkWorkerManager {
     this.inFlightKeys.clear();
     this.completed.length = 0;
     for (const slot of this.slots) {
+      slot.activeKey = null;
       slot.worker.terminate();
     }
     this.slots.length = 0;

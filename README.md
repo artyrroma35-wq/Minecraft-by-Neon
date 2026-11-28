@@ -4,14 +4,16 @@
 
 **Полноценная 3D-песочница Minecraft в браузере на Three.js, React 19, TypeScript и Web Workers**
 
-[![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
+**🇷🇺 Русский** · [🇬🇧 English](README.en.md)
+
+[![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6.svg)](https://www.typescriptlang.org/)
 [![Three.js](https://img.shields.io/badge/Three.js-WebGL2-111827.svg)](https://threejs.org/)
 [![React](https://img.shields.io/badge/React-19-0ea5e9.svg)](https://react.dev/)
 
-**[Играть онлайн (Демо)](https://minecraft-by-neon.ai.studio)** · **[Архитектура и диаграммы](docs/ARCHITECTURE.md)** · **[История изменений](CHANGELOG.md)** · **[Контрибьюторам](CONTRIBUTING.md)**
+**[Играть онлайн (Демо)](https://minecraft-by-neon.ai.studio)** · **[Архитектура и диаграммы](docs/ARCHITECTURE.md)** · **[Разработчикам](docs/DEVELOPMENT.md)** · **[История изменений](CHANGELOG.md)** · **[Контрибьюторам](CONTRIBUTING.md)**
 
 </div>
 
@@ -87,9 +89,9 @@
 Подробные Mermaid-диаграммы и описание пайплайна воркеров вынесены в **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ```text
-├── .github/workflows/               # CI (типы, правила Firestore, тесты, бандл-бюджет) + CodeQL
-├── Dockerfile                       # Multi-stage продакшен-образ (Node 22, non-root, healthcheck)
-├── server.ts                        # Express + WebSocket сервер, API комнат и облачных сейвов
+├── .github/workflows/               # CI (типы, правила Firestore, тесты, жёсткие бандл-бюджеты) + CodeQL
+├── Dockerfile & docker-compose.yml  # Продакшен-образ (Node 22, non-root) + стек с PostgreSQL 16
+├── server.ts                        # Express + WebSocket сервер (heartbeat, graceful shutdown, облачные сейвы)
 ├── firestore.rules                  # Строгие правила безопасности Firestore (default-deny)
 ├── src/
 │   ├── App.tsx                      # React UI, ленивая загрузка модалок и Firebase Auth
@@ -100,23 +102,29 @@
 │   │   └── world.ts / blocks.ts     # Генератор мира, биомы, структуры, каталог блоков
 │   ├── engine/                      # 3D-движок на Three.js
 │   │   ├── MinecraftEngine.ts       # Координатор сцены, ввода, физики и цикла кадра
-│   │   ├── chunkWorker.ts           # Выделенный Web Worker (~89 КБ, без Three.js)
-│   │   ├── ChunkWorkerManager.ts    # Пул воркеров, Transferables и generation-fencing
+│   │   ├── chunkWorker.ts           # Выделенный Web Worker (~87 КБ, без Three.js)
+│   │   ├── ChunkWorkerManager.ts    # Пул воркеров, приоритет по дистанции, Transferables и generation-fencing
 │   │   ├── distantHorizons.ts       # Дальние LOD-кольца до 32 чанков
 │   │   ├── postProcessing.ts        # God rays, bloom, подводные эффекты
-│   │   └── systems/                 # Изолированные подсистемы движка
+│   │   └── systems/                 # 14 изолированных подсистем движка
 │   │       ├── terrainMaterials.ts  # LabPBR + Шейдеры+ материалы рельефа и воды
 │   │       ├── dropSystem.ts        # 3D-дропы, слияние стаков, физика и магнит подбора
 │   │       ├── mapSampler.ts        # Кэшируемый сэмплер миникарты и карты мира
 │   │       ├── tntSystem.ts         # Физика, анимация фитиля и подрыв динамита
+│   │       ├── explosionLightSystem.ts # Кратеры взрывов, цепной TNT и динамический свет факелов
 │   │       ├── projectileSystem.ts  # Стрелы, огненные шары и Жемчуг Края (пул GPU)
 │   │       ├── vehicleSystem.ts     # Лодки на воде и вагонетки на рельсах
+│   │       ├── horseSystem.ts       # Верховая езда, заряд прыжка и автоподъём на 1 блок
+│   │       ├── campfireJukeboxSystem.ts # Жарка еды на кострах, дым и проигрыватель пластинок
+│   │       ├── endDimensionSystem.ts # Эндер-дракон, кристаллы, кислотные облака, фейерверки и портал возврата
+│   │       ├── worldSimulationSystem.ts # Рост культур, клеточные жидкости и тики редстоуна
 │   │       ├── beaconSystem.ts      # 3D-лучи маяков и расчёт аур
 │   │       ├── geoMarkers.ts        # 3D-указатели и маяки Google Maps мест
 │   │       └── savePersistence.ts   # Сериализация и локальное хранение миров
 │   ├── services/                    # Облачные сохранения, санитайзеры, Google-интеграции
 │   └── db/                          # Схема PostgreSQL + Drizzle ORM
-└── docs/                            # Архитектурная документация и скриншоты игры
+├── scripts/bench.ts                 # Воспроизводимый бенчмарк генератора мира и Greedy Mesher
+└── docs/                            # Архитектура, руководство разработчика и скриншоты игры
 ```
 
 ---
@@ -130,7 +138,12 @@ npm run dev
 ```
 Откройте `http://localhost:3000`.
 
-### Через Docker (продакшен)
+### Через Docker Compose (полный стек с PostgreSQL 16)
+```bash
+docker compose up --build
+```
+
+### Через Docker (standalone)
 ```bash
 docker build -t minecraft-by-neon .
 docker run -p 3000:3000 minecraft-by-neon
@@ -138,9 +151,10 @@ docker run -p 3000:3000 minecraft-by-neon
 
 ### Основные команды
 ```bash
-npm run check       # Полная проверка: TypeScript, правила Firestore, все тесты и сборка
-npm test            # Запуск всех модульных тестов (node:test через tsx)
-npm run lint        # Проверка типов TypeScript (tsc --noEmit)
+npm run check       # Полная проверка: TypeScript, правила Firestore, все unit/HTTP/WS тесты и сборка
+npm test            # Запуск всех модульных и интеграционных тестов (node:test через tsx)
+npm run bench       # Бенчмарк генерации миров, Greedy Mesher + 3D BFS-освещения и миникарты
+npm run typecheck   # Проверка типов TypeScript (tsc --noEmit)
 npm run lint:rules  # Аудит правил безопасности firestore.rules (ESLint)
 npm run build       # Продакшен-сборка клиентского бандла (Vite)
 npm start           # Запуск продакшен-сервера (Express + WebSocket)
@@ -153,7 +167,9 @@ npm start           # Запуск продакшен-сервера (Express + 
 ## Участие в разработке, безопасность и лицензия
 
 - **Архитектура:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Руководство разработчика:** [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 - **История версий:** [CHANGELOG.md](CHANGELOG.md)
 - **Вклад в проект:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Кодекс поведения:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - **Политика безопасности:** [SECURITY.md](SECURITY.md)
 - **Лицензия:** [MIT](LICENSE)

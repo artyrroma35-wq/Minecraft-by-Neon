@@ -48,7 +48,7 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
-      - name: Verify lazy-loading & public directory hygiene
+      - name: Verify lazy-loading, bundle budgets & public directory hygiene
         run: |
           if find public -type f \( -iname 'screenshot*' -o -iname '*.env*' -o -iname '*.pem' -o -iname '*.key' \) | grep -q .; then
             echo "::error::Sensitive or unintended files detected in public/"
@@ -58,8 +58,24 @@ jobs:
             echo "::error::Lazy-only bundles (vendor-firebase or vendor-maps) regressed into dist/index.html preloads!"
             exit 1
           fi
+          worker_file=$(ls dist/assets/chunkWorker-*.js 2>/dev/null | head -n 1)
+          if [ -z "$worker_file" ]; then
+            echo "::error::Expected Web Worker bundle (chunkWorker-*.js) not found in dist/assets/"
+            exit 1
+          fi
+          worker_bytes=$(wc -c < "$worker_file")
+          if [ "$worker_bytes" -gt 133120 ]; then
+            echo "::error::Web Worker bundle exceeded 130 KB budget (${worker_bytes} bytes) — check for accidental Three.js imports!"
+            exit 1
+          fi
+          index_file=$(ls dist/assets/index-*.js 2>/dev/null | head -n 1)
+          index_bytes=$(wc -c < "$index_file")
+          if [ "$index_bytes" -gt 696320 ]; then
+            echo "::error::Main entry bundle exceeded 680 KB budget (${index_bytes} bytes)!"
+            exit 1
+          fi
 
-      - name: Publish build metrics summary
+      - name: Publish build & voxel benchmark summary
         run: |
           {
             echo "## Build & Bundle Summary"
@@ -71,4 +87,5 @@ jobs:
                 echo "| \`$(basename "$f")\` | $(du -h "$f" | cut -f1) |"
               fi
             done
+            npm run bench
           } >> "$GITHUB_STEP_SUMMARY"
