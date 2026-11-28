@@ -91,6 +91,12 @@ export function getBlockEmission(id: BlockId): number {
 // Track highest dirty index written to POOLED_BLOCK_LEVELS so consecutive dark chunks skip clearing altogether
 let lastBlockLightDirtyEnd = GRID_TOTAL;
 
+export interface ChunkLightNeighborMeta {
+  maxNonAirY: number;
+  minEmissiveY: number;
+  maxEmissiveY: number;
+}
+
 /**
  * Computes BOTH a chunk's 3D BFS block-light field (0..15) AND 3D skylight field (0..15)
  * using 3x3 chunk prefetch LUTs, emissive Y-band skipping, dirty-range clearing,
@@ -98,9 +104,6 @@ let lastBlockLightDirtyEnd = GRID_TOTAL;
  */
 export function computeChunkBlockLight(world: VoxelWorld, cx: number, cz: number): ChunkLightGrid {
   const isNether = world.dimension === 'nether';
-  activeIsNether = isNether;
-
-  // Prefetch 3x3 neighbor chunk Uint8Arrays ONCE (eliminates ~50,000 Map.get() calls per chunk!)
   let maxY = 1;
   let haloMinEmY = CHUNK_HEIGHT;
   let haloMaxEmY = -1;
@@ -121,6 +124,43 @@ export function computeChunkBlockLight(world: VoxelWorld, cx: number, cz: number
       nSlot++;
     }
   }
+  return computeChunkBlockLightInternal(isNether, maxY, haloMinEmY, haloMaxEmY);
+}
+
+/**
+ * Worker-safe entry point that computes the exact same 3D BFS block light + skylight
+ * directly from a detached 3x3 chunk neighborhood snapshot (zero VoxelWorld dependency).
+ */
+export function computeChunkBlockLightFromNeighbors(
+  neighbors: ReadonlyArray<Uint8Array | null | undefined>,
+  meta: ReadonlyArray<ChunkLightNeighborMeta | null | undefined>,
+  isNether: boolean,
+): ChunkLightGrid {
+  let maxY = 1;
+  let haloMinEmY = CHUNK_HEIGHT;
+  let haloMaxEmY = -1;
+  for (let i = 0; i < 9; i++) {
+    const blocks = neighbors[i] ?? null;
+    LIGHT_NEIGHBORS[i] = blocks;
+    const m = meta[i];
+    if (blocks && m) {
+      if (m.maxNonAirY > maxY) maxY = m.maxNonAirY;
+      if (m.maxEmissiveY >= m.minEmissiveY) {
+        if (m.minEmissiveY < haloMinEmY) haloMinEmY = m.minEmissiveY;
+        if (m.maxEmissiveY > haloMaxEmY) haloMaxEmY = m.maxEmissiveY;
+      }
+    }
+  }
+  return computeChunkBlockLightInternal(isNether, maxY, haloMinEmY, haloMaxEmY);
+}
+
+function computeChunkBlockLightInternal(
+  isNether: boolean,
+  maxY: number,
+  haloMinEmY: number,
+  haloMaxEmY: number,
+): ChunkLightGrid {
+  activeIsNether = isNether;
 
   const scanTop = Math.min(CHUNK_HEIGHT - 1, maxY + 2);
   const topY = Math.min(CHUNK_HEIGHT - 1, scanTop + 1);

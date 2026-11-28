@@ -134,7 +134,23 @@ import { isRailBlock, stepMinecartOnRails } from '../game/rails';
 import { executeTrade, TradeOffer } from '../game/trading';
 import { BiomeType, CHUNK_SIZE, SEA_LEVEL, VoxelWorld, WorldModification, worldToChunk } from '../game/world';
 import { AudioManager } from './audio';
-import { buildChunkGeometry, ChunkMeshExtraContext } from './mesher';
+import {
+  buildChunkGeometry,
+  type ChunkMeshes,
+  type ChunkMeshExtraContext,
+  extractChunkMeshSnapshot,
+  hydrateChunkMeshes,
+} from './mesher';
+import { ChunkWorkerManager } from './ChunkWorkerManager';
+import { BeaconSystem } from './systems/beaconSystem';
+import { GeoPlaceMarkerSystem } from './systems/geoMarkers';
+import {
+  hasSavedWorld,
+  readSavedWorldFromStorage,
+  type SavedWorldData,
+  writeSavedWorldToStorage,
+} from './systems/savePersistence';
+import { createTerrainMaterials } from './systems/terrainMaterials';
 import { FluidSimulation, FluidTickResult } from '../game/fluids';
 import {
   facingFromLook,
@@ -179,7 +195,7 @@ import { BiomeAtmosphereSystem } from './atmosphereParticles';
 import { DistantHorizonsSystem } from './distantHorizons';
 import { EndBossRenderer } from './endBoss';
 import { ActiveBossHud, MobKind, MobManager } from './mobs';
-import { MultiplayerClient } from './multiplayerClient';
+import type { MultiplayerClient } from './multiplayerClient';
 import { VoxelParticleSystem } from './particles';
 import { createPlayerAvatarRig, PlayerAvatarRig } from './playerAvatar';
 import { ShaderPostPipeline } from './postProcessing';
@@ -365,33 +381,7 @@ export interface MinimapData {
   yaw: number;
 }
 
-export interface SavedWorldData {
-  seed: string;
-  mode: GameMode;
-  player: { x: number; y: number; z: number; yaw: number; pitch: number };
-  spawnPoint?: { x: number; y: number; z: number };
-  weather?: WeatherType;
-  openedChests?: string[];
-  chests?: ChestStorageRecord;
-  advancements?: AdvancementId[];
-  hp: number;
-  hunger: number;
-  xpLevel: number;
-  xpProgress: number;
-  timeOfDay: number;
-  dayCount: number;
-  inventory: InventorySlot[];
-  offhandSlot?: InventorySlot;
-  beacons?: Array<{ x: number; y: number; z: number; effect: BeaconEffectId | null }>;
-  armor?: ArmorLoadout;
-  selectedSlot: number;
-  blocksMined: number;
-  blocksPlaced: number;
-  mobsDefeated: number;
-  modifications: WorldModification[];
-}
-
-const SAVE_STORAGE_KEY = 'blockcraft_world_save_v1';
+export { hasSavedWorld, type SavedWorldData };
 
 interface RenderedChunk {
   cx: number;
@@ -505,13 +495,7 @@ function detectSoftwareGl(): boolean {
   }
 }
 
-export function hasSavedWorld(): boolean {
-  try {
-    return Boolean(localStorage.getItem(SAVE_STORAGE_KEY));
-  } catch {
-    return false;
-  }
-}
+
 
 export class MinecraftEngine {
   private readonly container: HTMLElement;
@@ -620,7 +604,10 @@ export class MinecraftEngine {
   };
 
   // 7-Expansion State: Deep Caves/Warden, Aquatic Conduit, Raids/Totem, Chat/Commands, Waypoints, Multiplayer
-  private multiplayer!: MultiplayerClient;
+  private readonly chunkWorkers = new ChunkWorkerManager();
+  private readonly geoMarkers: GeoPlaceMarkerSystem;
+  private readonly beaconSystem: BeaconSystem;
+  private multiplayer: MultiplayerClient | null = null;
   private remoteBlockApplying = false;
   private raid: RaidState = createRaidState();
   private wardenAcoustic: WardenAcousticState = createWardenAcousticState();
@@ -649,7 +636,6 @@ export class MinecraftEngine {
   ];
   private waypoints: WorldWaypoint[] = [];
   private geoProfile: GeoWorldProfile | null = null;
-  private geoMarkerGroup: THREE.Group | null = null;
   private mpConnected = false;
   private mpRoomId = 'SURVIVAL-1';
   private mpRoomSeed = 'MINECRAFT-42';
@@ -729,22 +715,10 @@ export class MinecraftEngine {
   private horseJumpCharge = 0;
   private horseJumpCharging = false;
   private spyglassZooming = false;
-  private readonly beaconBeams = new Map<
-    string,
-    {
-      x: number;
-      y: number;
-      z: number;
-      effect: BeaconEffectId | null;
-      group: THREE.Group;
-      innerBeam: THREE.Mesh;
-      outerBeam: THREE.Mesh;
-    }
-  >();
   private activeBeaconPos: { x: number; y: number; z: number } | null = null;
-  private activeBeaconAura: BeaconEffectId | null = null;
-  private beaconScanAccum = 0;
-  private beaconRegenAccum = 0;
+  private get activeBeaconAura(): BeaconEffectId | null {
+    return this.beaconSystem.activeAura;
+  }
   private readonly campfireCooks: Array<{
     x: number;
     y: number;
@@ -954,7 +928,10 @@ export class MinecraftEngine {
       uSunGlowColor: this.sunGlowColorUniform,
     });
 
-    // Procedural Faithful-32+ 512x512 pixel-art texture atlas + Sobel normal, PBR roughness, metalness & emissive maps
+    this.geoMarkers = new GeoPlaceMarkerSystem(this.scene);
+    this.beaconSystem = new BeaconSystem(this.scene);
+
+    // Procedural Faithful-32+ 512x512 pixel-art texture atlas + LabPBR / Vibrant Visuals terrain materials
     const atlas = createBlockAtlasTextures(this.renderer);
     this.atlasColorTexture = atlas.colorTexture;
     this.atlasBumpTexture = atlas.bumpTexture;
@@ -962,625 +939,32 @@ export class MinecraftEngine {
     this.atlasRoughnessTexture = atlas.roughnessTexture;
     this.atlasMetalnessTexture = atlas.metalnessTexture;
     this.atlasEmissiveTexture = atlas.emissiveTexture;
-    this.opaqueMaterial = new THREE.MeshStandardMaterial({
-      map: atlas.colorTexture,
-      normalMap: atlas.normalTexture,
-      normalScale: new THREE.Vector2(0.84, 0.84),
-      roughnessMap: atlas.roughnessTexture,
-      metalnessMap: atlas.metalnessTexture,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: atlas.emissiveTexture,
-      emissiveIntensity: 1.15,
-      vertexColors: true,
-      roughness: 1.0,
-      metalness: 1.0,
+
+    const terrainMats = createTerrainMaterials(atlas, {
+      uWaterTime: this.waterTimeUniform,
+      uSwayEnabled: this.swayEnabledUniform,
+      uCausticsIntensity: this.causticsIntensityUniform,
+      uWaterLevel: this.waterLevelUniform,
+      uUnderwater: this.underwaterUniform,
+      uShaderPack: this.shaderPackUniform,
+      uVibrantStrength: this.vibrantStrengthUniform,
+      uSkyBounce: this.skyBounceUniform,
+      uAerialScatter: this.aerialScatterUniform,
+      uPixelSpecular: this.pixelSpecularUniform,
+      uWaterReflection: this.waterReflectionUniform,
+      uSkyZenithColor: this.skyZenithColorUniform,
+      uSkyHorizonColor: this.skyHorizonColorUniform,
+      uSunGlowColor: this.sunGlowColorUniform,
+      uWetness: this.wetnessUniform,
+      uSunDir: this.sunDirUniform,
     });
-    // Ultra-Texture Greedy PBR + Шейдеры+ (Vibrant Visuals) Shader:
-    // WebGL2 zero-bleed textureGrad, 2-step close parallax, world-space anti-tiling, sub-texel micro-detail,
-    // packed ORM, dynamic rain puddles + ripples, sky-bounce GI, pixel-locked Bedrock specular & aerial Mie scatter
-    this.opaqueMaterial.customProgramCacheKey = () => 'voxel-opaque-vibrant-v5';
-    this.opaqueMaterial.onBeforeCompile = (shader) => {
-      shader.uniforms.uWaterTime = this.waterTimeUniform;
-      shader.uniforms.uCausticsIntensity = this.causticsIntensityUniform;
-      shader.uniforms.uWaterLevel = this.waterLevelUniform;
-      shader.uniforms.uUnderwater = this.underwaterUniform;
-      shader.uniforms.uShaderPack = this.shaderPackUniform;
-      shader.uniforms.uVibrantStrength = this.vibrantStrengthUniform;
-      shader.uniforms.uSkyBounce = this.skyBounceUniform;
-      shader.uniforms.uAerialScatter = this.aerialScatterUniform;
-      shader.uniforms.uPixelSpecular = this.pixelSpecularUniform;
-      shader.uniforms.uSkyZenithColor = this.skyZenithColorUniform;
-      shader.uniforms.uSkyHorizonColor = this.skyHorizonColorUniform;
-      shader.uniforms.uSunGlowColor = this.sunGlowColorUniform;
-      shader.uniforms.uWetness = this.wetnessUniform;
-      shader.uniforms.uSunDir = this.sunDirUniform;
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          attribute vec4 aTileRect;
-          varying vec4 vTileRect;
-          varying vec2 vTileLocalUv;
-          varying vec3 vVoxelWorldPos;
-          varying vec3 vVoxelWorldNormal;
-          varying float vVoxelWorldUp;`,
-        )
-        .replace(
-          '#include <uv_vertex>',
-          `#include <uv_vertex>
-          vTileRect = aTileRect;
-          vTileLocalUv = uv;
-          vVoxelWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
-          vVoxelWorldNormal = normalize(mat3(modelMatrix) * normal);
-          vVoxelWorldUp = vVoxelWorldNormal.y;`,
-        );
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          uniform float uWaterTime;
-          uniform float uCausticsIntensity;
-          uniform float uWaterLevel;
-          uniform float uUnderwater;
-          uniform float uShaderPack;
-          uniform float uVibrantStrength;
-          uniform float uSkyBounce;
-          uniform float uAerialScatter;
-          uniform float uPixelSpecular;
-          uniform vec3 uSkyZenithColor;
-          uniform vec3 uSkyHorizonColor;
-          uniform vec3 uSunGlowColor;
-          uniform float uWetness;
-          uniform vec3 uSunDir;
-          varying vec4 vTileRect;
-          varying vec2 vTileLocalUv;
-          varying vec3 vVoxelWorldPos;
-          varying vec3 vVoxelWorldNormal;
-          varying float vVoxelWorldUp;
-          #if __VERSION__ >= 300
-            #define SAMPLE_ATLAS(tex, uvCoord) textureGrad(tex, uvCoord, atlasDdx, atlasDdy)
-          #else
-            #define SAMPLE_ATLAS(tex, uvCoord) texture2D(tex, uvCoord)
-          #endif`,
-        )
-        .replace(
-          '#include <map_fragment>',
-          `// Continuous unwrapped atlas gradients + mip-aware half-texel inset eliminate ALL seams across greedy-meshed fract() edges!
-          vec2 rawAtlasGradUv = vTileLocalUv * vTileRect.zw;
-          vec2 atlasDdx = dFdx(rawAtlasGradUv);
-          vec2 atlasDdy = dFdy(rawAtlasGradUv);
-          vec2 tileGradFootprint = max(abs(atlasDdx), abs(atlasDdy)) / max(vTileRect.zw, vec2(0.0001));
-          vec2 mipHalfInset = clamp(max(vec2(0.016), tileGradFootprint * 0.58), vec2(0.016), vec2(0.48));
-          vec2 baseTileUv = clamp(fract(vTileLocalUv), mipHalfInset, vec2(1.0) - mipHalfInset);
-          vec2 atlasTileUv = vTileRect.xy + baseTileUv * vTileRect.zw;
-          vec3 voxelViewVec = cameraPosition - vVoxelWorldPos;
-          float camDist = length(voxelViewVec);
-          vec3 voxelViewDir = voxelViewVec / max(camDist, 0.001);
-
-          // Pre-sample packed ORM (R=Cavity AO, G=Roughness, B=Porosity) & Material (R=Subsurface, G=AnimMode, B=Metalness)
-          #ifdef USE_ROUGHNESSMAP
-            vec4 ormSample = SAMPLE_ATLAS( roughnessMap, atlasTileUv );
-          #else
-            vec4 ormSample = vec4(1.0, 0.85, 0.65, 1.0);
-          #endif
-
-          // Subtle 2-step close-range parallax relief strictly clamped within mip-safe tile boundary (zero bleed)
-          if (camDist < 12.0 && uShaderPack > 0.5) {
-            float pFade = (1.0 - smoothstep(6.5, 12.0, camDist)) * 0.010;
-            float h0 = ormSample.r - 0.82;
-            vec2 pDir = vec2(voxelViewDir.x - voxelViewDir.z * 0.45, voxelViewDir.y - voxelViewDir.z * 0.35);
-            vec2 pUv1 = clamp(baseTileUv + pDir * (h0 * pFade), mipHalfInset, vec2(1.0) - mipHalfInset);
-            vec2 aUv1 = vTileRect.xy + pUv1 * vTileRect.zw;
-            #ifdef USE_ROUGHNESSMAP
-              float h1 = SAMPLE_ATLAS( roughnessMap, aUv1 ).r - 0.82;
-              vec2 pUv2 = clamp(baseTileUv + pDir * ((h0 + h1) * 0.5 * pFade), mipHalfInset, vec2(1.0) - mipHalfInset);
-              atlasTileUv = vTileRect.xy + pUv2 * vTileRect.zw;
-              ormSample = SAMPLE_ATLAS( roughnessMap, atlasTileUv );
-            #else
-              atlasTileUv = aUv1;
-            #endif
-          }
-
-          #ifdef USE_METALNESSMAP
-            vec4 matSample = SAMPLE_ATLAS( metalnessMap, atlasTileUv );
-          #else
-            vec4 matSample = vec4(0.0, 0.0, 0.0, 1.0);
-          #endif
-
-          #ifdef USE_MAP
-            vec4 sampledDiffuseColor = SAMPLE_ATLAS( map, atlasTileUv );
-            diffuseColor *= sampledDiffuseColor;
-          #endif
-
-          // World-space macro anti-tiling variation breaks up grid repetition across large terrains
-          float macroWave = sin(vVoxelWorldPos.x * 0.21 + cos(vVoxelWorldPos.z * 0.19)) * cos(vVoxelWorldPos.z * 0.24 - sin(vVoxelWorldPos.y * 0.17));
-          float macroShade = 1.0 + macroWave * 0.042;
-          diffuseColor.rgb *= macroShade;
-
-          // Close-range sub-texel micro-grain adds crisp tactile grit within 8.5m
-          if (camDist < 8.5) {
-            float microFade = (1.0 - smoothstep(4.5, 8.5, camDist)) * 0.028;
-            float microGrain = fract(sin(dot(floor(vVoxelWorldPos * 32.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453) - 0.5;
-            diffuseColor.rgb *= (1.0 + microGrain * microFade);
-          }
-
-          // Baked Micro-Cavity Ambient Occlusion (ORM.r) deepens mortar joints & bark fissures
-          diffuseColor.rgb *= mix(0.76, 1.04, ormSample.r);
-
-          // Dynamic Rain Wetness & Glossy Puddle Pools on upward-facing porous surfaces
-          float wetMask = 0.0;
-          float puddleMask = 0.0;
-          if (uWetness > 0.01) {
-            float porosity = ormSample.b;
-            float upExposure = smoothstep(0.25, 0.85, vVoxelWorldUp);
-            wetMask = uWetness * porosity * (0.42 + upExposure * 0.58);
-            // Darken porous wet stone, wood, dirt & sand like real wet masonry
-            diffuseColor.rgb *= mix(1.0, 0.67, wetMask * 0.85);
-            float pNoise = sin(vVoxelWorldPos.x * 0.55 + cos(vVoxelWorldPos.z * 0.48)) * 0.5 + 0.5;
-            float pNoise2 = cos(vVoxelWorldPos.x * 1.12 - vVoxelWorldPos.z * 0.96) * 0.5 + 0.5;
-            puddleMask = smoothstep(0.46, 0.72, pNoise * 0.65 + pNoise2 * 0.35) * upExposure * uWetness * smoothstep(0.15, 0.5, porosity);
-          }`,
-        )
-        .replace(
-          '#include <roughnessmap_fragment>',
-          `float roughnessFactor = roughness;
-          #ifdef USE_ROUGHNESSMAP
-            roughnessFactor *= ormSample.g;
-          #endif
-          // Rain wetness lowers surface roughness; standing puddles become mirror-slick!
-          if (wetMask > 0.005) {
-            roughnessFactor = mix(roughnessFactor, max(0.24, roughnessFactor * 0.52), wetMask);
-          }
-          if (puddleMask > 0.01) {
-            roughnessFactor = mix(roughnessFactor, 0.09, puddleMask);
-          }`,
-        )
-        .replace(
-          '#include <metalnessmap_fragment>',
-          `float metalnessFactor = metalness;
-          #ifdef USE_METALNESSMAP
-            metalnessFactor *= matSample.b;
-          #endif
-          // Subtle wet dielectric specular boost on puddles
-          if (puddleMask > 0.01) {
-            metalnessFactor = max(metalnessFactor, puddleMask * 0.16);
-          }`,
-        )
-        .replace(
-          '#include <emissivemap_fragment>',
-          `#ifdef USE_EMISSIVEMAP
-            vec4 emissiveColor = SAMPLE_ATLAS( emissiveMap, atlasTileUv );
-            totalEmissiveRadiance *= emissiveColor.rgb;
-          #endif
-
-          // Packed Material Shader Animation Modes (metalnessMap.g: 0.33=Lava, 0.67=Emissive Flicker, 1.0=End Portal)
-          float animFlag = matSample.g;
-          if (animFlag > 0.2 && animFlag < 0.48) {
-            // Animated flowing molten magma crust & pulsing glowing fissures
-            vec2 lp = vVoxelWorldPos.xz * 1.15 + vec2(uWaterTime * 0.32, -uWaterTime * 0.24);
-            float magma1 = sin(lp.x * 2.4 + cos(lp.y * 2.1 + uWaterTime * 0.9));
-            float magma2 = cos(lp.x * 1.8 - lp.y * 2.7 - uWaterTime * 1.15);
-            float lavaPulse = 0.78 + 0.42 * (0.5 + 0.5 * sin(magma1 + magma2));
-            totalEmissiveRadiance = totalEmissiveRadiance * lavaPulse + vec3(0.45, 0.14, 0.01) * max(0.0, magma1 * magma2);
-          } else if (animFlag >= 0.55 && animFlag < 0.84) {
-            // Organic per-block thermal breathing shimmer for lanterns, torches, glowstone, campfires, active furnaces
-            vec3 blkSeed = floor(vVoxelWorldPos);
-            float bPhase = fract(sin(dot(blkSeed, vec3(19.19, 47.31, 83.17))) * 43758.5453) * 6.2831;
-            float flicker = 0.88 + 0.16 * sin(uWaterTime * 5.2 + bPhase) + 0.08 * sin(uWaterTime * 11.7 + bPhase * 2.1);
-            totalEmissiveRadiance *= flicker;
-          } else if (animFlag >= 0.88) {
-            // Deep multi-layer parallax cosmic End Portal starfield void
-            vec2 ep1 = vVoxelWorldPos.xz * 1.4 + voxelViewDir.xz * 0.65 + vec2(uWaterTime * 0.08, -uWaterTime * 0.06);
-            vec2 ep2 = vVoxelWorldPos.xz * 2.7 + voxelViewDir.xz * 1.25 - vec2(uWaterTime * 0.12, uWaterTime * 0.09);
-            float star1 = pow(fract(sin(dot(floor(ep1 * 7.0), vec2(127.1, 311.7))) * 43758.5453), 18.0);
-            float star2 = pow(fract(sin(dot(floor(ep2 * 9.0), vec2(269.5, 183.3))) * 43758.5453), 20.0);
-            float nebula = 0.5 + 0.5 * sin(ep1.x * 2.3 + cos(ep1.y * 2.1 + uWaterTime * 0.5));
-            vec3 voidCol = vec3(0.03, 0.08, 0.14) * nebula + vec3(0.32, 0.88, 0.96) * star1 * 2.2 + vec3(0.84, 0.45, 1.0) * star2 * 2.0;
-            diffuseColor.rgb = vec3(0.015, 0.025, 0.045);
-            totalEmissiveRadiance = voidCol * (1.1 + uShaderPack * 0.55);
-          }
-
-          // Crystalline Fresnel Mineral & Gem Specular Glint (diamonds, emeralds, gold, iron, obsidian — gentle & distance-faded)
-          if (metalnessFactor > 0.42 && uShaderPack > 0.5) {
-            float nDotV = max(dot(vVoxelWorldNormal, voxelViewDir), 0.0);
-            float fresnelGem = pow(1.0 - nDotV, 3.6);
-            float gemDistFade = 1.0 - smoothstep(14.0, 36.0, camDist);
-            float facetGlint = pow(max(0.0, sin(vVoxelWorldPos.x * 6.3 + vVoxelWorldPos.y * 5.7 + vVoxelWorldPos.z * 7.1 + dot(voxelViewDir, uSunDir) * 6.0)), 14.0);
-            totalEmissiveRadiance += diffuseColor.rgb * (fresnelGem * 0.09 + facetGlint * 0.14 * gemDistFade) * metalnessFactor;
-          }
-
-          // Animated Raindrop Puddle Ripples on sunlit/moonlit standing puddles
-          if (puddleMask > 0.12 && camDist < 22.0) {
-            vec2 rCell = floor(vVoxelWorldPos.xz * 2.4);
-            vec2 rLoc = fract(vVoxelWorldPos.xz * 2.4) - 0.5;
-            float rSeed = fract(sin(dot(rCell, vec2(41.1, 289.7))) * 43758.5453);
-            float rPhase = fract(uWaterTime * 1.35 + rSeed);
-            float rDist = length(rLoc);
-            float rRing = smoothstep(0.055, 0.0, abs(rDist - rPhase * 0.44)) * (1.0 - rPhase);
-            totalEmissiveRadiance += vec3(0.14, 0.19, 0.25) * rRing * puddleMask * (1.0 - smoothstep(14.0, 22.0, camDist));
-          }
-
-          // Vibrant Visuals Sky-Bounce GI: cool azure sky bounce in shadows + subtle warm ground bounce on overhangs
-          float sunFaceDot = dot(vVoxelWorldNormal, uSunDir);
-          if (uSkyBounce > 0.01 && uUnderwater < 0.5) {
-            float shadowZone = clamp(1.0 - max(sunFaceDot, 0.0), 0.0, 1.0);
-            float skyUpMask = smoothstep(-0.35, 0.85, vVoxelWorldUp);
-            float groundBounceMask = smoothstep(0.15, -0.85, vVoxelWorldUp);
-            vec3 skyBounceCol = uSkyZenithColor * skyUpMask * shadowZone * 0.095 * uSkyBounce;
-            vec3 earthBounceCol = mix(uSunGlowColor, vec3(0.46, 0.39, 0.28), 0.55) * groundBounceMask * max(0.18, uSunDir.y + 0.14) * 0.065 * uSkyBounce;
-            totalEmissiveRadiance += diffuseColor.rgb * (skyBounceCol + earthBounceCol) * (0.45 + 0.55 * ormSample.r);
-          }
-
-          // Bedrock Vibrant Visuals Pixel-Locked Specular Highlights (quantized to 16-texel voxel grid)
-          if (uPixelSpecular > 0.01 && sunFaceDot > 0.0 && uSunDir.y > -0.02) {
-            float pxGloss = clamp(1.0 - roughnessFactor, 0.0, 1.0);
-            float pxSpecMask = max(metalnessFactor * 0.92, max(puddleMask * 0.96, smoothstep(0.32, 0.88, pxGloss) * 0.48));
-            if (pxSpecMask > 0.02) {
-              vec3 pxWorldPos = (floor(vVoxelWorldPos * 16.0) + 0.5) / 16.0;
-              vec3 pxViewDir = normalize(cameraPosition - pxWorldPos);
-              vec3 pxHalf = normalize(uSunDir + pxViewDir);
-              float pxSpecPow = mix(22.0, 72.0, pxGloss);
-              float pxSpec = pow(max(dot(vVoxelWorldNormal, pxHalf), 0.0), pxSpecPow);
-              float pxSunElev = smoothstep(-0.02, 0.24, uSunDir.y);
-              float pxDistFade = 1.0 - smoothstep(22.0, 56.0, camDist);
-              vec3 pxSpecTint = mix(uSunGlowColor, diffuseColor.rgb * 1.12, metalnessFactor * 0.6);
-              totalEmissiveRadiance += pxSpecTint * pxSpec * pxSpecMask * uPixelSpecular * pxSunElev * pxDistFade * 0.42;
-            }
-          }
-
-          // Animated shimmering underwater sunlight caustics with subtle RGB prism dispersion
-          if (uCausticsIntensity > 0.01 && vVoxelWorldPos.y < uWaterLevel) {
-            float wDepth = max(0.0, uWaterLevel - vVoxelWorldPos.y);
-            float upMask = smoothstep(-0.15, 0.55, vVoxelWorldUp);
-            float depthFade = exp(-wDepth * 0.13) * smoothstep(0.0, 0.12, wDepth);
-            vec2 cp = vVoxelWorldPos.xz * 0.72 + vec2(wDepth * 0.11, -wDepth * 0.09);
-            float ct = uWaterTime * 1.45;
-            float w1 = sin(cp.x * 2.15 + ct + cos(cp.y * 1.95 - ct * 0.82));
-            float w2 = cos(cp.x * 1.75 - ct * 0.92 + sin(cp.y * 2.35 + ct * 1.12));
-            float w3 = sin((cp.x - cp.y) * 1.55 + ct * 0.76);
-            float netR = pow(clamp(1.0 - abs(w1 + w2 * 0.96) * 0.54, 0.0, 1.0), 3.0);
-            float netG = pow(clamp(1.0 - abs(w1 + w2) * 0.54, 0.0, 1.0), 3.0);
-            float netB = pow(clamp(1.0 - abs(w1 * 0.96 + w2) * 0.54, 0.0, 1.0), 3.0);
-            float net2 = pow(clamp(1.0 - abs(w2 - w3) * 0.58, 0.0, 1.0), 4.0) * 0.65;
-            vec3 causticRgb = (vec3(netR, netG, netB) + vec3(net2)) * upMask * depthFade * uCausticsIntensity;
-            vec3 causticTint = mix(vec3(0.32, 0.78, 0.96), vec3(0.50, 0.96, 1.10), uUnderwater);
-            totalEmissiveRadiance += causticTint * causticRgb * (0.42 + uUnderwater * 0.34);
-            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.76, 0.98, 1.08), uUnderwater * depthFade * 0.45);
-          }`,
-        )
-        .replace(
-          '#include <normal_fragment_maps>',
-          `// Distance-aware normal attenuation eliminates high-frequency aliasing near the horizon
-          float distNormalFade = 1.0 - smoothstep(28.0, 62.0, camDist) * 0.62;
-          // Wet puddles flatten micro-bump into glass-smooth water film
-          float puddleFlat = 1.0 - puddleMask * 0.72;
-          #ifdef USE_NORMALMAP_OBJECTSPACE
-            normal = SAMPLE_ATLAS( normalMap, atlasTileUv ).xyz * 2.0 - 1.0;
-            #ifdef FLIP_SIDED
-              normal = - normal;
-            #endif
-            #ifdef DOUBLE_SIDED
-              normal = normal * faceDirection;
-            #endif
-            normal = normalize( normalMatrix * normal );
-          #elif defined( USE_NORMALMAP_TANGENTSPACE )
-            vec3 mapN = SAMPLE_ATLAS( normalMap, atlasTileUv ).xyz * 2.0 - 1.0;
-            #if defined( USE_PACKED_NORMALMAP )
-              mapN = vec3( mapN.xy, sqrt( saturate( 1.0 - dot( mapN.xy, mapN.xy ) ) ) );
-            #endif
-            mapN.xy *= normalScale * distNormalFade * puddleFlat;
-            normal = normalize( tbn * mapN );
-          #elif defined( USE_BUMPMAP )
-            normal = perturbNormalArb( - vViewPosition, normal, dHdxy_fwd(), faceDirection );
-          #endif`,
-        )
-        .replace(
-          '#include <fog_fragment>',
-          `// Volumetric Aerial Perspective & Golden Mie Forward-Scattering Horizon Mist (subtle & non-milky)
-          if (uAerialScatter > 0.01 && uUnderwater < 0.5) {
-            float aerialDist = smoothstep(24.0, 86.0, camDist);
-            float sunFwd = pow(max(dot(-voxelViewDir, uSunDir), 0.0), 4.5) * smoothstep(-0.06, 0.35, uSunDir.y);
-            float valleyMist = exp(-max(0.0, vVoxelWorldPos.y - (uWaterLevel - 1.5)) * 0.11) * smoothstep(22.0, 64.0, camDist);
-            vec3 skyTint = mix(uSkyHorizonColor, uSkyZenithColor, 0.22);
-            vec3 aerialCol = mix(skyTint, uSunGlowColor, clamp(sunFwd * 0.62, 0.0, 0.72));
-            float aerialAmt = clamp((aerialDist * 0.18 + valleyMist * 0.07 + sunFwd * aerialDist * 0.15) * uAerialScatter, 0.0, 0.24);
-            gl_FragColor.rgb = mix(gl_FragColor.rgb, aerialCol, aerialAmt);
-          }
-          #include <fog_fragment>`,
-        );
-    };
-    this.cutoutMaterial = new THREE.MeshStandardMaterial({
-      map: atlas.colorTexture,
-      normalMap: atlas.normalTexture,
-      normalScale: new THREE.Vector2(0.52, 0.52),
-      roughnessMap: atlas.roughnessTexture,
-      metalnessMap: atlas.metalnessTexture,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: atlas.emissiveTexture,
-      emissiveIntensity: 1.05,
-      vertexColors: true,
-      alphaTest: 0.45,
-      roughness: 1.0,
-      metalness: 1.0,
-      side: THREE.DoubleSide,
-    });
-    // Gentle breeze sway + Vibrant Visuals Backlit Foliage SSS + Rain Leaf Sheen + Aerial Scatter
-    this.cutoutMaterial.customProgramCacheKey = () => 'voxel-cutout-vibrant-v5';
-    this.cutoutMaterial.onBeforeCompile = (shader) => {
-      shader.uniforms.uWaterTime = this.waterTimeUniform;
-      shader.uniforms.uSwayEnabled = this.swayEnabledUniform;
-      shader.uniforms.uShaderPack = this.shaderPackUniform;
-      shader.uniforms.uVibrantStrength = this.vibrantStrengthUniform;
-      shader.uniforms.uAerialScatter = this.aerialScatterUniform;
-      shader.uniforms.uUnderwater = this.underwaterUniform;
-      shader.uniforms.uSkyHorizonColor = this.skyHorizonColorUniform;
-      shader.uniforms.uSunGlowColor = this.sunGlowColorUniform;
-      shader.uniforms.uWetness = this.wetnessUniform;
-      shader.uniforms.uSunDir = this.sunDirUniform;
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          attribute float aSway;
-          uniform float uWaterTime;
-          uniform float uSwayEnabled;
-          varying vec3 vCutoutWorldPos;`,
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-          float swayAmt = aSway * uSwayEnabled;
-          if (swayAmt > 0.01) {
-            float swayPhase = position.x * 0.72 + position.z * 0.64 + position.y * 0.35;
-            float gustX = sin(uWaterTime * 1.9 + swayPhase) * 0.046 + sin(uWaterTime * 3.1 + swayPhase * 1.7) * 0.014;
-            float gustZ = cos(uWaterTime * 1.55 + swayPhase * 0.9) * 0.03;
-            transformed.x += gustX * swayAmt;
-            transformed.z += gustZ * swayAmt;
-          }
-          vCutoutWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
-        );
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          uniform float uShaderPack;
-          uniform float uVibrantStrength;
-          uniform float uAerialScatter;
-          uniform float uUnderwater;
-          uniform vec3 uSkyHorizonColor;
-          uniform vec3 uSunGlowColor;
-          uniform float uWetness;
-          uniform vec3 uSunDir;
-          varying vec3 vCutoutWorldPos;`,
-        )
-        .replace(
-          '#include <roughnessmap_fragment>',
-          `float roughnessFactor = roughness;
-          float cutoutCavityAo = 1.0;
-          #ifdef USE_ROUGHNESSMAP
-            vec4 texelRoughness = texture2D( roughnessMap, vRoughnessMapUv );
-            cutoutCavityAo = texelRoughness.r;
-            roughnessFactor *= texelRoughness.g;
-          #endif
-          diffuseColor.rgb *= mix(0.82, 1.04, cutoutCavityAo);
-          if (uWetness > 0.01) {
-            roughnessFactor = mix(roughnessFactor, max(0.24, roughnessFactor * 0.56), uWetness * 0.72);
-            diffuseColor.rgb *= mix(1.0, 0.84, uWetness * 0.55);
-          }`,
-        )
-        .replace(
-          '#include <metalnessmap_fragment>',
-          `float metalnessFactor = metalness;
-          float cutoutSubsurface = 0.0;
-          #ifdef USE_METALNESSMAP
-            vec4 texelMetalness = texture2D( metalnessMap, vMetalnessMapUv );
-            cutoutSubsurface = texelMetalness.r;
-            metalnessFactor *= texelMetalness.b;
-          #endif`,
-        )
-        .replace(
-          '#include <emissivemap_fragment>',
-          `#include <emissivemap_fragment>
-          // Vibrant Visuals Backlit Foliage Subsurface Translucency: emerald-gold sunlight glowing through leaves & flora
-          if (cutoutSubsurface > 0.05 && uShaderPack > 0.5 && uSunDir.y > -0.05) {
-            vec3 cViewDir = normalize(vCutoutWorldPos - cameraPosition);
-            float sunBacklit = pow(clamp(dot(cViewDir, uSunDir), 0.0, 1.0), 2.5);
-            float sunElev = smoothstep(-0.05, 0.32, uSunDir.y);
-            float vibrantBoost = 1.0 + uVibrantStrength * 0.58;
-            float sssAmt = cutoutSubsurface * sunElev * (0.10 + sunBacklit * 0.46) * vibrantBoost;
-            vec3 sssTint = mix(vec3(1.12, 1.24, 0.72), vec3(1.22, 1.32, 0.66) * mix(vec3(1.0), uSunGlowColor, 0.45), uVibrantStrength);
-            totalEmissiveRadiance += diffuseColor.rgb * sssTint * sssAmt;
-          }`,
-        )
-        .replace(
-          '#include <fog_fragment>',
-          `if (uAerialScatter > 0.01 && uUnderwater < 0.5) {
-            vec3 cToFrag = vCutoutWorldPos - cameraPosition;
-            float cDist = length(cToFrag);
-            float cAerial = smoothstep(24.0, 86.0, cDist);
-            float cSunFwd = pow(max(dot(cToFrag / max(cDist, 0.001), uSunDir), 0.0), 4.5) * smoothstep(-0.06, 0.35, uSunDir.y);
-            vec3 cAerialCol = mix(uSkyHorizonColor, uSunGlowColor, clamp(cSunFwd * 0.62, 0.0, 0.72));
-            float cAmt = clamp((cAerial * 0.17 + cSunFwd * cAerial * 0.14) * uAerialScatter, 0.0, 0.22);
-            gl_FragColor.rgb = mix(gl_FragColor.rgb, cAerialCol, cAmt);
-          }
-          #include <fog_fragment>`,
-        );
-    };
-    this.waterMaterial = new THREE.MeshStandardMaterial({
-      map: atlas.colorTexture,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.8,
-      roughness: 0.08,
-      metalness: 0.24,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    // Шейдеры+ (Vibrant Visuals) Water & Portal Material:
-    // Dual-wave procedural normals, live reflected sky-dome gradient + drifting cloud wisps, Schlick Fresnel mirror,
-    // crystal turquoise refraction, animated golden sun path & HDR Nether Portal vortex
-    this.waterMaterial.customProgramCacheKey = () => 'voxel-water-vibrant-v5';
-    this.waterMaterial.onBeforeCompile = (shader) => {
-      shader.uniforms.uWaterTime = this.waterTimeUniform;
-      shader.uniforms.uShaderPack = this.shaderPackUniform;
-      shader.uniforms.uVibrantStrength = this.vibrantStrengthUniform;
-      shader.uniforms.uWaterReflection = this.waterReflectionUniform;
-      shader.uniforms.uSkyZenithColor = this.skyZenithColorUniform;
-      shader.uniforms.uSkyHorizonColor = this.skyHorizonColorUniform;
-      shader.uniforms.uSunGlowColor = this.sunGlowColorUniform;
-      shader.uniforms.uSunDir = this.sunDirUniform;
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          uniform float uWaterTime;
-          varying vec3 vWaterWorldPos;
-          varying float vWaterUp;`,
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-          float wRipple = sin(position.x * 1.45 + uWaterTime * 2.2) * 0.034 + cos(position.z * 1.65 - uWaterTime * 1.8) * 0.028;
-          if (normal.y > 0.5) {
-            transformed.y += wRipple;
-          }
-          vWaterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-          vWaterUp = normal.y;`,
-        );
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          uniform float uWaterTime;
-          uniform float uShaderPack;
-          uniform float uVibrantStrength;
-          uniform float uWaterReflection;
-          uniform vec3 uSkyZenithColor;
-          uniform vec3 uSkyHorizonColor;
-          uniform vec3 uSunGlowColor;
-          uniform vec3 uSunDir;
-          varying vec3 vWaterWorldPos;
-          varying float vWaterUp;`,
-        )
-        .replace(
-          '#include <color_fragment>',
-          `#include <color_fragment>
-          bool isPortalSurf = (diffuseColor.r > 0.32 && diffuseColor.b > 0.42 && diffuseColor.g < 0.42);
-          vec3 waveWorldN = vec3(0.0, 1.0, 0.0);
-          if (isPortalSurf) {
-            float swirl = sin(vWaterWorldPos.y * 5.2 - uWaterTime * 4.2 + sin(vWaterWorldPos.x * 4.1 + vWaterWorldPos.z * 4.1 + uWaterTime * 2.3));
-            float glow = 0.5 + 0.5 * swirl;
-            diffuseColor.rgb += vec3(0.28, 0.05, 0.42) * glow;
-          } else {
-            if (vWaterUp > 0.5) {
-              float wx1 = cos(vWaterWorldPos.x * 2.8 + uWaterTime * 2.4 + sin(vWaterWorldPos.z * 1.9 - uWaterTime * 1.5)) * 0.11;
-              float wz1 = sin(vWaterWorldPos.z * 3.1 - uWaterTime * 2.1 + cos(vWaterWorldPos.x * 2.2 + uWaterTime * 1.7)) * 0.11;
-              float wx2 = cos(vWaterWorldPos.x * 6.2 - vWaterWorldPos.z * 5.4 + uWaterTime * 3.6) * 0.045;
-              float wz2 = -sin(vWaterWorldPos.x * 5.4 + vWaterWorldPos.z * 6.0 - uWaterTime * 3.2) * 0.045;
-              waveWorldN = normalize(vec3(wx1 + wx2, 1.0, wz1 + wz2));
-            }
-            float c1 = sin(vWaterWorldPos.x * 2.6 + uWaterTime * 2.15) * cos(vWaterWorldPos.z * 2.4 - uWaterTime * 1.75);
-            float c2 = sin(vWaterWorldPos.x * 4.4 - uWaterTime * 1.65 + vWaterWorldPos.z * 3.6) * 0.55;
-            float caustic = max(0.0, c1 + c2 * 0.52);
-            float sparkle = pow(max(0.0, sin(vWaterWorldPos.x * 7.1 + uWaterTime * 3.4) * cos(vWaterWorldPos.z * 6.8 - uWaterTime * 2.9)), 5.0);
-            vec3 wViewDir = normalize(cameraPosition - vWaterWorldPos);
-            float nDotV = max(abs(dot(waveWorldN, wViewDir)), 0.0);
-            float fresnel = pow(1.0 - nDotV, 3.0);
-            float spBoost = 1.0 + uShaderPack * 0.38 + uVibrantStrength * 0.16;
-
-            // Crystal turquoise shallow water body (deep, clean & never washed out)
-            vec3 turquoiseMult = mix(vec3(0.84, 1.04, 1.12), vec3(0.42, 0.96, 1.14), uVibrantStrength);
-            vec3 waterBody = mix(diffuseColor.rgb, diffuseColor.rgb * turquoiseMult, mix(0.32, 0.68, uVibrantStrength));
-            waterBody += vec3(0.04, 0.12, 0.16) * caustic * spBoost + vec3(0.18, 0.26, 0.32) * sparkle * spBoost;
-
-            // Energy-conserving Schlick Fresnel Live Sky-Dome + Drifting Cloud Reflection (Vibrant Visuals)
-            if (uWaterReflection > 0.02 && vWaterUp > 0.5) {
-              vec3 wRefl = reflect(-wViewDir, waveWorldN);
-              float reflUp = clamp(wRefl.y, 0.0, 1.0);
-              vec3 reflSky = mix(uSkyHorizonColor, uSkyZenithColor * vec3(0.75, 0.92, 1.15), pow(reflUp, 0.55));
-              vec2 cloudUv = vWaterWorldPos.xz * 0.036 + wRefl.xz / max(wRefl.y + 0.28, 0.28) * 0.26 + vec2(uWaterTime * 0.018, 0.0);
-              float cWisp = smoothstep(0.38, 0.84, sin(cloudUv.x * 2.1 + cos(cloudUv.y * 1.8)) * 0.5 + 0.5);
-              reflSky = mix(reflSky, mix(uSunGlowColor, vec3(0.96), 0.55), cWisp * 0.22 * smoothstep(0.05, 0.45, reflUp));
-              reflSky = min(reflSky, vec3(0.92));
-              float schlick = clamp((0.06 + 0.94 * pow(1.0 - nDotV, 3.4)) * uWaterReflection, 0.0, 0.72);
-              diffuseColor.rgb = mix(waterBody, reflSky, schlick);
-            } else {
-              diffuseColor.rgb = waterBody + vec3(0.12, 0.22, 0.34) * fresnel;
-            }
-            diffuseColor.a = clamp(diffuseColor.a + fresnel * 0.14 * uVibrantStrength, 0.66, 0.94);
-          }`,
-        )
-        .replace(
-          '#include <normal_fragment_maps>',
-          `#include <normal_fragment_maps>
-          // Apply precomputed dual-wave procedural water normal for crisp sky & sun specular ripples
-          if (!isPortalSurf && vWaterUp > 0.5) {
-            normal = normalize(mix(normal, normalize((viewMatrix * vec4(waveWorldN, 0.0)).xyz), 0.80));
-          }`,
-        )
-        .replace(
-          '#include <emissivemap_fragment>',
-          `#include <emissivemap_fragment>
-          if (isPortalSurf && uShaderPack > 0.5) {
-            float pSwirl = 0.55 + 0.45 * sin(vWaterWorldPos.y * 4.8 - uWaterTime * 3.8 + vWaterWorldPos.x * 3.0);
-            totalEmissiveRadiance += vec3(0.92, 0.22, 1.48) * pSwirl;
-          } else if (!isPortalSurf && uShaderPack > 0.5) {
-            vec3 wV = normalize(cameraPosition - vWaterWorldPos);
-            float sunVis = smoothstep(-0.02, 0.18, uSunDir.y);
-            // Crisp narrow animated golden sun glitter path across water waves (no over-bright washout!)
-            if (sunVis > 0.01) {
-              vec3 wH = normalize(uSunDir + wV);
-              float wGlint = pow(max(dot(waveWorldN, wH), 0.0), mix(52.0, 118.0, uVibrantStrength));
-              float wWaveMask = 0.45 + 0.55 * sin(vWaterWorldPos.x * 5.6 + uWaterTime * 3.1) * cos(vWaterWorldPos.z * 5.3 - uWaterTime * 2.7);
-              totalEmissiveRadiance += uSunGlowColor * wGlint * wWaveMask * mix(0.32, 0.56, uVibrantStrength) * sunVis;
-            }
-          }`,
-        );
-    };
-
-    // Soft radial contact shadow shared by dropped items
-    this.dropShadowGeo = new THREE.CircleGeometry(0.22, 12);
-    this.dropShadowGeo.rotateX(-Math.PI / 2);
-    const shCanvas = document.createElement('canvas');
-    shCanvas.width = 32;
-    shCanvas.height = 32;
-    const shCtx = shCanvas.getContext('2d')!;
-    const shGrad = shCtx.createRadialGradient(16, 16, 2, 16, 16, 15);
-    shGrad.addColorStop(0, 'rgba(0,0,0,0.42)');
-    shGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    shCtx.fillStyle = shGrad;
-    shCtx.fillRect(0, 0, 32, 32);
-    this.dropShadowMat = new THREE.MeshBasicMaterial({
-      map: new THREE.CanvasTexture(shCanvas),
-      transparent: true,
-      depthWrite: false,
-    });
-    this.dropBlockOpaqueMat = new THREE.MeshStandardMaterial({
-      map: this.atlasColorTexture,
-      normalMap: this.atlasNormalTexture,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      roughnessMap: this.atlasRoughnessTexture,
-      metalnessMap: this.atlasMetalnessTexture,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: this.atlasEmissiveTexture,
-      emissiveIntensity: 1.05,
-      roughness: 1.0,
-      metalness: 1.0,
-    });
-    this.dropBlockCutoutMat = new THREE.MeshStandardMaterial({
-      map: this.atlasColorTexture,
-      normalMap: this.atlasNormalTexture,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: this.atlasRoughnessTexture,
-      metalnessMap: this.atlasMetalnessTexture,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: this.atlasEmissiveTexture,
-      emissiveIntensity: 1.0,
-      transparent: true,
-      alphaTest: 0.45,
-      roughness: 1.0,
-      metalness: 1.0,
-    });
+    this.opaqueMaterial = terrainMats.opaqueMaterial;
+    this.cutoutMaterial = terrainMats.cutoutMaterial;
+    this.waterMaterial = terrainMats.waterMaterial;
+    this.dropShadowGeo = terrainMats.dropShadowGeo;
+    this.dropShadowMat = terrainMats.dropShadowMat;
+    this.dropBlockOpaqueMat = terrainMats.dropBlockOpaqueMat;
+    this.dropBlockCutoutMat = terrainMats.dropBlockCutoutMat;
 
     // Block highlight wireframe
     const boxEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.006, 1.006, 1.006));
@@ -1712,83 +1096,7 @@ export class MinecraftEngine {
     this.mobs = new MobManager(this.scene);
     this.waypoints = loadWaypoints();
 
-    // Real Global Cloud Co-op Multiplayer client (Firebase Firestore onSnapshot)
-    this.multiplayer = new MultiplayerClient(this.scene, {
-      onWelcome: (_playerId, roomId, roomSeed, players, blockDeltas, chat) => {
-        this.mpConnected = true;
-        this.mpRoomId = roomId;
-        this.mpRoomSeed = roomSeed;
-        this.mpError = null;
-        if (roomSeed && roomSeed !== this.overworldWorld.seed) {
-          this.resetWorldWithSeed(roomSeed, this.mode);
-        }
-        this.mpPlayers = players.map((p) => ({
-          id: p.id,
-          name: p.name,
-          color: p.color,
-          dimension: p.dimension,
-          x: Math.round(p.x),
-          y: Math.round(p.y),
-          z: Math.round(p.z),
-        }));
-        if (chat.length > 0) {
-          this.chatMessages = [...this.chatMessages.slice(-12), ...chat].slice(-40);
-        }
-        this.remoteBlockApplying = true;
-        try {
-          for (const d of blockDeltas) {
-            const targetWorld =
-              d.dimension === 'nether' ? this.netherWorld : d.dimension === 'end' ? this.endWorld : this.overworldWorld;
-            targetWorld.setBlock(d.x, d.y, d.z, d.id);
-          }
-        } finally {
-          this.remoteBlockApplying = false;
-        }
-        this.showToast(`Подключено к облачной комнате «${roomId}» (сид: ${roomSeed})`);
-        this.emitHud(true);
-      },
-      onBlockDelta: (delta) => {
-        this.remoteBlockApplying = true;
-        try {
-          const targetWorld =
-            delta.dimension === 'nether'
-              ? this.netherWorld
-              : delta.dimension === 'end'
-                ? this.endWorld
-                : this.overworldWorld;
-          targetWorld.setBlock(delta.x, delta.y, delta.z, delta.id);
-          if (delta.dimension === this.dimension) {
-            this.markLightAreaDirty(delta.x, delta.z);
-          }
-        } finally {
-          this.remoteBlockApplying = false;
-        }
-      },
-      onChat: (msg) => {
-        if (this.chatMessages.some((m) => m.id === msg.id)) return;
-        this.chatMessages = [...this.chatMessages, msg].slice(-40);
-        this.emitHud(true);
-      },
-      onPlayersChanged: (players) => {
-        this.mpPlayers = players.map((p) => ({
-          id: p.id,
-          name: p.name,
-          color: p.color,
-          dimension: p.dimension,
-          x: Math.round(p.x),
-          y: Math.round(p.y),
-          z: Math.round(p.z),
-        }));
-        this.emitHud(true);
-      },
-      onStatusChanged: (connected, roomId, playerName, error) => {
-        this.mpConnected = connected;
-        this.mpRoomId = roomId;
-        this.mpPlayerName = playerName;
-        this.mpError = error ?? null;
-        this.emitHud(true);
-      },
-    });
+    // MultiplayerClient is lazily loaded on first connectMultiplayer() so Firebase SDK stays out of initial boot bundle
 
     // Apply initial graphics preset (honoring isSoftwareGl safeguard)
     this.applyGraphicsQuality(this.isSoftwareGl ? 'medium' : 'high', false);
@@ -1863,17 +1171,13 @@ export class MinecraftEngine {
     }
   }
 
-  private buildAndAttachChunk(cx: number, cz: number): void {
+  private attachBuiltChunkMeshes(cx: number, cz: number, built: ChunkMeshes): void {
     const key = fastChunkKey(cx, cz);
-    const chunk = this.world.getChunk(cx, cz);
-    chunk.dirty = false;
-
     const existing = this.chunkMeshes.get(key);
     if (existing) {
       this.disposeChunkMesh(existing);
     }
 
-    const built = buildChunkGeometry(this.world, cx, cz, this.chunkMeshExtra);
     const record: RenderedChunk = { cx, cz };
     const cfg = getGraphicsPresetConfig(this.graphicsQuality);
     const allowShadows = cfg.shadows && !this.isSoftwareGl;
@@ -1913,6 +1217,13 @@ export class MinecraftEngine {
     this.shadowDirty = true;
   }
 
+  private buildAndAttachChunk(cx: number, cz: number): void {
+    const chunk = this.world.getChunk(cx, cz);
+    chunk.dirty = false;
+    const built = buildChunkGeometry(this.world, cx, cz, this.chunkMeshExtra);
+    this.attachBuiltChunkMeshes(cx, cz, built);
+  }
+
   private disposeChunkMesh(rec: RenderedChunk): void {
     if (rec.opaqueMesh) {
       this.scene.remove(rec.opaqueMesh);
@@ -1933,6 +1244,16 @@ export class MinecraftEngine {
     const pcz = worldToChunk(Math.floor(this.player.z));
     const nearR = this.getNearDetailRadius();
 
+    // 1. Drain completed off-thread Web Worker chunk meshes (~0.05ms GPU upload per chunk!)
+    const readyJobs = this.chunkWorkers.drainCompleted(4);
+    for (let i = 0; i < readyJobs.length; i++) {
+      const job = readyJobs[i];
+      if (Math.abs(job.cx - pcx) > nearR + 1 || Math.abs(job.cz - pcz) > nearR + 1) continue;
+      const loaded = this.world.getChunkIfLoaded(job.cx, job.cz);
+      if (loaded) loaded.dirty = false;
+      this.attachBuiltChunkMeshes(job.cx, job.cz, hydrateChunkMeshes(job.meshes));
+    }
+
     // Update Distant Horizons multi-ring LOD seamlessly for rings nearR..renderDistance (up to 32 chunks!)
     this.distantHorizons.update(this.world, pcx, pcz, this.renderDistance, nearR);
 
@@ -1940,6 +1261,7 @@ export class MinecraftEngine {
     if (pcx !== this.lastStreamChunkX || pcz !== this.lastStreamChunkZ) {
       this.lastStreamChunkX = pcx;
       this.lastStreamChunkZ = pcz;
+      this.chunkWorkers.pruneOutOfRange(pcx, pcz, nearR + 1);
       const cfg = getGraphicsPresetConfig(this.graphicsQuality);
       const allowShadows = cfg.shadows && !this.isSoftwareGl;
       for (const [key, rec] of this.chunkMeshes.entries()) {
@@ -1973,7 +1295,9 @@ export class MinecraftEngine {
         const cz = pcz + dz;
         const key = fastChunkKey(cx, cz);
         const existing = this.world.getChunkIfLoaded(cx, cz);
-        if (!this.chunkMeshes.has(key) || !existing || existing.dirty) {
+        const isDirtyEdit = Boolean(existing && existing.dirty);
+        if (!this.chunkMeshes.has(key) || !existing || isDirtyEdit) {
+          if (!isDirtyEdit && this.chunkWorkers.hasInFlight(cx, cz)) continue;
           if (!gotLook) {
             this.camera.getWorldDirection(_camDir);
             lookX = _camDir.x;
@@ -1982,7 +1306,7 @@ export class MinecraftEngine {
           }
           const dist = Math.sqrt(dx * dx + dz * dz);
           const forwardDot = dist > 0.01 ? (dx * lookX + dz * lookZ) / dist : 0;
-          const score = dist - forwardDot * 1.45;
+          const score = dist - forwardDot * 1.45 - (isDirtyEdit ? 10 : 0);
           pending.push({ cx, cz, score });
         }
       }
@@ -1993,7 +1317,7 @@ export class MinecraftEngine {
       pending.sort((a, b) => a.score - b.score);
     }
 
-    // Adaptive time-budgeted streaming driven by AdaptivePerformanceController
+    // Adaptive time-budgeted streaming driven by AdaptivePerformanceController + Web Worker pool offload
     const startMs = performance.now();
     const perfBudgets = this.perfController.getBudgets();
     const maxPerFrame = this.isSoftwareGl
@@ -2002,21 +1326,38 @@ export class MinecraftEngine {
     const budgetMs = this.isSoftwareGl
       ? Math.min(5.0, perfBudgets.chunkBuildBudgetMs)
       : perfBudgets.chunkBuildBudgetMs;
+    const useWorkers = this.chunkWorkers.isAvailable;
     let builtCount = 0;
+    let dispatchedCount = 0;
+
     for (let i = 0; i < pending.length; i++) {
-      if (builtCount >= maxPerFrame) break;
-      if (builtCount > 0 && performance.now() - startMs >= budgetMs) break;
+      if (builtCount >= maxPerFrame && dispatchedCount >= 4) break;
+      if ((builtCount > 0 || dispatchedCount > 0) && performance.now() - startMs >= budgetMs) break;
       const item = pending[i];
       const cx = item.cx;
       const cz = item.cz;
+      const existing = this.world.getChunkIfLoaded(cx, cz);
+      const isUrgentDirty = Boolean(existing && existing.dirty);
+
       this.world.getChunk(cx, cz);
       // Ensure immediate neighbors exist so chunk seam AO & culling are accurate
       this.world.getChunk(cx + 1, cz);
       this.world.getChunk(cx - 1, cz);
       this.world.getChunk(cx, cz + 1);
       this.world.getChunk(cx, cz - 1);
-      this.buildAndAttachChunk(cx, cz);
-      builtCount++;
+
+      if (useWorkers && !isUrgentDirty && dispatchedCount < 4) {
+        const snapshot = extractChunkMeshSnapshot(this.world, cx, cz);
+        if (this.chunkWorkers.enqueue(snapshot)) {
+          dispatchedCount++;
+          continue;
+        }
+      }
+
+      if (builtCount < maxPerFrame) {
+        this.buildAndAttachChunk(cx, cz);
+        builtCount++;
+      }
     }
   }
 
@@ -2521,12 +1862,96 @@ export class MinecraftEngine {
     this.emitHud(true);
   }
 
+  private async ensureMultiplayerClient(): Promise<MultiplayerClient> {
+    if (this.multiplayer) return this.multiplayer;
+    const { MultiplayerClient: MpClient } = await import('./multiplayerClient');
+    if (this.multiplayer) return this.multiplayer;
+    this.multiplayer = new MpClient(this.scene, {
+      onWelcome: (_playerId, roomId, roomSeed, players, blockDeltas, chat) => {
+        this.mpConnected = true;
+        this.mpRoomId = roomId;
+        this.mpRoomSeed = roomSeed;
+        this.mpError = null;
+        if (roomSeed && roomSeed !== this.overworldWorld.seed) {
+          this.resetWorldWithSeed(roomSeed, this.mode);
+        }
+        this.mpPlayers = players.map((p) => ({
+          id: p.id,
+          name: p.name,
+          color: p.color,
+          dimension: p.dimension,
+          x: Math.round(p.x),
+          y: Math.round(p.y),
+          z: Math.round(p.z),
+        }));
+        if (chat.length > 0) {
+          this.chatMessages = [...this.chatMessages.slice(-12), ...chat].slice(-40);
+        }
+        this.remoteBlockApplying = true;
+        try {
+          for (const d of blockDeltas) {
+            const targetWorld =
+              d.dimension === 'nether' ? this.netherWorld : d.dimension === 'end' ? this.endWorld : this.overworldWorld;
+            targetWorld.setBlock(d.x, d.y, d.z, d.id);
+          }
+        } finally {
+          this.remoteBlockApplying = false;
+        }
+        this.showToast(`Подключено к облачной комнате «${roomId}» (сид: ${roomSeed})`);
+        this.emitHud(true);
+      },
+      onBlockDelta: (delta) => {
+        this.remoteBlockApplying = true;
+        try {
+          const targetWorld =
+            delta.dimension === 'nether'
+              ? this.netherWorld
+              : delta.dimension === 'end'
+                ? this.endWorld
+                : this.overworldWorld;
+          targetWorld.setBlock(delta.x, delta.y, delta.z, delta.id);
+          if (delta.dimension === this.dimension) {
+            this.markLightAreaDirty(delta.x, delta.z);
+          }
+        } finally {
+          this.remoteBlockApplying = false;
+        }
+      },
+      onChat: (msg) => {
+        if (this.chatMessages.some((m) => m.id === msg.id)) return;
+        this.chatMessages = [...this.chatMessages, msg].slice(-40);
+        this.emitHud(true);
+      },
+      onPlayersChanged: (players) => {
+        this.mpPlayers = players.map((p) => ({
+          id: p.id,
+          name: p.name,
+          color: p.color,
+          dimension: p.dimension,
+          x: Math.round(p.x),
+          y: Math.round(p.y),
+          z: Math.round(p.z),
+        }));
+        this.emitHud(true);
+      },
+      onStatusChanged: (connected, roomId, playerName, error) => {
+        this.mpConnected = connected;
+        this.mpRoomId = roomId;
+        this.mpPlayerName = playerName;
+        this.mpError = error ?? null;
+        this.emitHud(true);
+      },
+    });
+    return this.multiplayer;
+  }
+
   async connectMultiplayer(roomId: string, playerName: string, isPublic = true): Promise<void> {
     this.mpRoomId = roomId.trim().toUpperCase() || 'SURVIVAL-1';
     this.mpPlayerName = playerName.trim() || 'Стив';
     this.mpError = null;
     this.emitHud(true);
-    await this.multiplayer.connect(
+    const mp = await this.ensureMultiplayerClient();
+    await mp.connect(
       this.mpRoomId,
       this.mpPlayerName,
       this.overworldWorld.seed,
@@ -2542,7 +1967,7 @@ export class MinecraftEngine {
   }
 
   disconnectMultiplayer(): void {
-    void this.multiplayer.disconnect();
+    void this.multiplayer?.disconnect();
     this.mpError = null;
     this.showToast('Отключено от облачной комнаты');
     this.emitHud(true);
@@ -2708,7 +2133,7 @@ export class MinecraftEngine {
       const trimmed = raw.trim();
       if (!trimmed) return;
       if (this.mpConnected) {
-        this.multiplayer.sendChat(trimmed);
+        this.multiplayer?.sendChat(trimmed);
       } else {
         this.chatMessages = [
           ...this.chatMessages,
@@ -3126,6 +2551,7 @@ export class MinecraftEngine {
 
   private switchDimension(target: DimensionId): void {
     // Unload active dimension's meshes, entities, drops, boats
+    this.chunkWorkers.invalidateAll();
     for (const rec of this.chunkMeshes.values()) {
       this.disposeChunkMesh(rec);
     }
@@ -3223,9 +2649,7 @@ export class MinecraftEngine {
       this.showToast('Возвращение в Обычный мир!');
     }
 
-    if (this.geoMarkerGroup) {
-      this.geoMarkerGroup.visible = target === 'overworld';
-    }
+    this.geoMarkers.setVisible(target === 'overworld');
     this.rebuildInitialChunks();
     this.sound.playAdvancement();
     this.spawnParticles(this.player.x, this.player.y + 1.1, this.player.z, '#c084fc', 24);
@@ -3295,130 +2719,11 @@ export class MinecraftEngine {
   }
 
   private clearGeoPlaceMarkers(): void {
-    if (!this.geoMarkerGroup) return;
-    this.geoMarkerGroup.traverse((obj) => {
-      if (obj instanceof THREE.Sprite) {
-        const mat = obj.material as THREE.SpriteMaterial;
-        mat.map?.dispose();
-        mat.dispose();
-      } else if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        const mat = obj.material;
-        if (Array.isArray(mat)) {
-          mat.forEach((m) => m.dispose());
-        } else {
-          mat.dispose();
-        }
-      }
-    });
-    this.scene.remove(this.geoMarkerGroup);
-    this.geoMarkerGroup = null;
-  }
-
-  private createGeoPlaceSignSprite(
-    title: string,
-    subtitle: string,
-    accentHex: string,
-  ): THREE.Sprite {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 128;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      // Outer shadow frame
-      ctx.fillStyle = 'rgba(10, 14, 22, 0.86)';
-      ctx.fillRect(8, 10, 496, 104);
-
-      // Accent top bar + crisp voxel border
-      ctx.fillStyle = accentHex;
-      ctx.fillRect(8, 10, 496, 8);
-      ctx.strokeStyle = accentHex;
-      ctx.lineWidth = 4;
-      ctx.strokeRect(10, 12, 492, 100);
-
-      // Subtle inner highlight line
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(16, 22, 480, 84);
-
-      // Title
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = 'bold 31px "Segoe UI", system-ui, -apple-system, sans-serif';
-      const clippedTitle = title.length > 26 ? `${title.slice(0, 25)}…` : title;
-      ctx.fillStyle = '#020617';
-      ctx.fillText(clippedTitle, 258, 56);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(clippedTitle, 256, 54);
-
-      // Subtitle (category / rating / distance)
-      ctx.font = '600 21px "Segoe UI", system-ui, -apple-system, sans-serif';
-      ctx.fillStyle = '#cbd5e1';
-      ctx.fillText(subtitle, 256, 91);
-    }
-
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.minFilter = THREE.LinearFilter;
-    texture.magFilter = THREE.LinearFilter;
-    const material = new THREE.SpriteMaterial({
-      map: texture,
-      transparent: true,
-      depthTest: true,
-      depthWrite: false,
-      fog: false,
-    });
-    const sprite = new THREE.Sprite(material);
-    sprite.scale.set(8.4, 2.1, 1);
-    sprite.renderOrder = 10;
-    return sprite;
+    this.geoMarkers.clear();
   }
 
   private rebuildGeoPlaceMarkers(profile: GeoWorldProfile): void {
-    this.clearGeoPlaceMarkers();
-    const group = new THREE.Group();
-    group.name = 'GeoPlaceMarkers';
-
-    const addLandmarkBeam = (x: number, baseY: number, z: number, colorHex: string, height = 26) => {
-      const geo = new THREE.CylinderGeometry(0.14, 0.24, height, 6, 1, true);
-      const mat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(colorHex),
-        transparent: true,
-        opacity: 0.18,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        fog: false,
-      });
-      const beam = new THREE.Mesh(geo, mat);
-      beam.position.set(x + 0.5, baseY + height * 0.5, z + 0.5);
-      beam.renderOrder = 6;
-      group.add(beam);
-    };
-
-    const majorTypes = new Set<GeoWorldPlace['archetype']>(['landmark', 'skyscraper', 'worship', 'civic']);
-
-    for (const place of profile.places) {
-      const surfY = Math.max(SEA_LEVEL + 1, this.overworldWorld.getSurfaceHeightAt(place.x, place.z));
-      const structH = getGeoArchetypeHeight(place.archetype);
-      const ratingPart = typeof place.rating === 'number' ? `★ ${place.rating.toFixed(1)} · ` : '';
-      const distPart = place.distanceMeters > 0 ? `${place.distanceMeters} м` : 'рядом';
-      const subtitle = `${ratingPart}${getGeoArchetypeLabelRu(place.archetype)} · ${distPart}`;
-
-      const sprite = this.createGeoPlaceSignSprite(place.name, subtitle, place.color);
-      sprite.position.set(place.x + 0.5, surfY + structH + 2.5, place.z + 0.5);
-      group.add(sprite);
-
-      if (majorTypes.has(place.archetype)) {
-        addLandmarkBeam(place.x, surfY + Math.max(2, structH - 2), place.z, place.color, 26);
-      }
-    }
-
-    group.visible = this.dimension === 'overworld';
-    this.scene.add(group);
-    this.geoMarkerGroup = group;
+    this.geoMarkers.rebuild(profile, this.overworldWorld, this.dimension === 'overworld');
   }
 
   resetWorldFromGeoProfile(profile: GeoWorldProfile, mode: GameMode = this.mode): void {
@@ -3429,6 +2734,7 @@ export class MinecraftEngine {
   }
 
   resetWorldWithSeed(seed: string, mode: GameMode = this.mode, geoProfile?: GeoWorldProfile): void {
+    this.chunkWorkers.invalidateAll();
     for (const rec of this.chunkMeshes.values()) {
       this.disposeChunkMesh(rec);
     }
@@ -3449,7 +2755,6 @@ export class MinecraftEngine {
     this.chestStorages.clear();
     this.activeChestKey = null;
     this.activeBeaconPos = null;
-    this.activeBeaconAura = null;
     this.statusEffects = [];
     this.unlockedAdvancements.clear();
     this.advancementBanner = null;
@@ -3595,12 +2900,7 @@ export class MinecraftEngine {
       dayCount: this.sky.dayCount,
       inventory: this.inventory,
       offhandSlot: this.offhandSlot,
-      beacons: Array.from(this.beaconBeams.values()).map((b) => ({
-        x: b.x,
-        y: b.y,
-        z: b.z,
-        effect: b.effect,
-      })),
+      beacons: this.beaconSystem.exportAll(),
       armor: { ...this.armor },
       selectedSlot: this.selectedSlot,
       blocksMined: this.blocksMined,
@@ -3684,27 +2984,17 @@ export class MinecraftEngine {
   }
 
   saveWorld(): boolean {
-    try {
-      const data = this.exportWorldSnapshot();
-      localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(data));
-      this.showToast('Мир сохранён!');
-      this.emitHud(true);
-      return true;
-    } catch {
-      this.showToast('Не удалось сохранить мир');
-      return false;
-    }
+    const data = this.exportWorldSnapshot();
+    const ok = writeSavedWorldToStorage(data);
+    this.showToast(ok ? 'Мир сохранён!' : 'Не удалось сохранить мир');
+    if (ok) this.emitHud(true);
+    return ok;
   }
 
   loadSavedWorld(): boolean {
-    try {
-      const raw = localStorage.getItem(SAVE_STORAGE_KEY);
-      if (!raw) return false;
-      const data = JSON.parse(raw) as SavedWorldData;
-      return this.importWorldSnapshot(data);
-    } catch {
-      return false;
-    }
+    const data = readSavedWorldFromStorage();
+    if (!data) return false;
+    return this.importWorldSnapshot(data);
   }
 
   private showToast(msg: string): void {
@@ -5324,7 +4614,7 @@ export class MinecraftEngine {
 
     if (this.world.setBlock(px, py, pz, heldId)) {
       if (!this.remoteBlockApplying) {
-        this.multiplayer.sendBlockDelta(this.dimension, px, py, pz, heldId);
+        this.multiplayer?.sendBlockDelta(this.dimension, px, py, pz, heldId);
       }
       if (isPistonBlock(heldId)) {
         this.camera.getWorldDirection(_camDir);
@@ -5954,141 +5244,30 @@ export class MinecraftEngine {
     this.player.onGround = horse.vy === 0;
   }
 
-  private beaconKey(x: number, y: number, z: number): string {
-    return `${x},${y},${z}`;
-  }
-
-  private getBeaconColorHex(effect: BeaconEffectId | null): number {
-    switch (effect) {
-      case 'speed':
-        return 0x38bdf8;
-      case 'haste':
-        return 0xfacc15;
-      case 'jump_boost':
-        return 0x4ade80;
-      case 'regeneration':
-        return 0xf472b6;
-      default:
-        return 0x99f6e4;
-    }
-  }
-
   private syncBeaconAt(x: number, y: number, z: number, overrideEffect?: BeaconEffectId | null): void {
-    const key = this.beaconKey(x, y, z);
-    const existing = this.beaconBeams.get(key);
-    if (this.world.getBlock(x, y, z) !== BlockId.Beacon) {
-      if (existing) {
-        this.removeBeaconBeam(key);
-      }
-      return;
-    }
-
-    const effect = overrideEffect !== undefined ? overrideEffect : existing?.effect ?? null;
-    const tier = computeBeaconPyramidTier((bx, by, bz) => this.world.getBlock(bx, by, bz), x, y, z);
-    const skyClear = hasBeaconSkyAccess((bx, by, bz) => this.world.getBlock(bx, by, bz), x, y, z);
-    const beamColor = this.getBeaconColorHex(effect);
-
-    if (!existing) {
-      const group = new THREE.Group();
-      const beamHeight = 72;
-      const innerGeo = new THREE.CylinderGeometry(0.15, 0.15, beamHeight, 8, 1, true);
-      const innerMat = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-      });
-      const innerBeam = new THREE.Mesh(innerGeo, innerMat);
-      innerBeam.position.y = beamHeight * 0.5 + 0.5;
-
-      const outerGeo = new THREE.CylinderGeometry(0.32, 0.32, beamHeight, 8, 1, true);
-      const outerMat = new THREE.MeshBasicMaterial({
-        color: beamColor,
-        transparent: true,
-        opacity: 0.36,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-      });
-      const outerBeam = new THREE.Mesh(outerGeo, outerMat);
-      outerBeam.position.y = beamHeight * 0.5 + 0.5;
-
-      group.add(innerBeam, outerBeam);
-      group.position.set(x + 0.5, y, z + 0.5);
-      group.visible = skyClear && tier >= 1;
-      this.scene.add(group);
-      this.beaconBeams.set(key, { x, y, z, effect, group, innerBeam, outerBeam });
-    } else {
-      existing.effect = effect;
-      existing.group.visible = skyClear && tier >= 1;
-      (existing.outerBeam.material as THREE.MeshBasicMaterial).color.setHex(beamColor);
-    }
+    this.beaconSystem.syncAt(this.boundGetBlock, x, y, z, overrideEffect);
   }
 
   private refreshBeaconsNear(px: number, py: number, pz: number): void {
-    for (const b of this.beaconBeams.values()) {
-      const inColumn = b.x === px && b.z === pz && py > b.y;
-      const inPyramid = Math.abs(b.x - px) <= 4 && Math.abs(b.z - pz) <= 4 && py <= b.y && py >= b.y - 4;
-      if (inColumn || inPyramid) {
-        this.syncBeaconAt(b.x, b.y, b.z);
-      }
-    }
-  }
-
-  private removeBeaconBeam(key: string): void {
-    const rec = this.beaconBeams.get(key);
-    if (!rec) return;
-    this.scene.remove(rec.group);
-    rec.innerBeam.geometry.dispose();
-    (rec.innerBeam.material as THREE.Material).dispose();
-    rec.outerBeam.geometry.dispose();
-    (rec.outerBeam.material as THREE.Material).dispose();
-    this.beaconBeams.delete(key);
+    this.beaconSystem.refreshNear(this.boundGetBlock, px, py, pz);
   }
 
   private clearBeaconBeams(): void {
-    for (const key of Array.from(this.beaconBeams.keys())) {
-      this.removeBeaconBeam(key);
-    }
+    this.beaconSystem.clear();
     this.activeBeaconPos = null;
-    this.activeBeaconAura = null;
   }
 
   private updateBeacons(dt: number, activePlay: boolean): void {
-    for (const b of this.beaconBeams.values()) {
-      if (!b.group.visible) continue;
-      b.innerBeam.rotation.y += dt * 1.4;
-      b.outerBeam.rotation.y -= dt * 0.9;
-    }
-
-    this.beaconScanAccum += dt;
-    if (this.beaconScanAccum >= 0.65) {
-      this.beaconScanAccum = 0;
-      let foundAura: BeaconEffectId | null = null;
-      for (const b of this.beaconBeams.values()) {
-        if (!b.group.visible || !b.effect) continue;
-        const tier = computeBeaconPyramidTier((bx, by, bz) => this.world.getBlock(bx, by, bz), b.x, b.y, b.z);
-        const radius = getBeaconRadius(tier);
-        if (radius <= 0) continue;
-        const dist = Math.hypot(this.player.x - (b.x + 0.5), this.player.z - (b.z + 0.5));
-        if (dist <= radius) {
-          foundAura = b.effect;
-          break;
-        }
-      }
-      this.activeBeaconAura = foundAura;
-    }
-
-    if (activePlay && this.activeBeaconAura === 'regeneration' && this.hp < this.maxHp) {
-      this.beaconRegenAccum += dt;
-      if (this.beaconRegenAccum >= 2.2) {
-        this.beaconRegenAccum = 0;
-        this.hp = Math.min(this.maxHp, this.hp + 1);
-      }
-    } else {
-      this.beaconRegenAccum = 0;
+    const heal = this.beaconSystem.update(
+      dt,
+      activePlay,
+      this.player.x,
+      this.player.z,
+      this.hp < this.maxHp,
+      this.boundGetBlock,
+    );
+    if (heal > 0) {
+      this.hp = Math.min(this.maxHp, this.hp + heal);
     }
   }
 
@@ -6751,7 +5930,7 @@ export class MinecraftEngine {
         const wasLightSource = getBlockEmission(hit.blockId) > 0;
         this.world.setBlock(hit.x, hit.y, hit.z, BlockId.Air);
         if (!this.remoteBlockApplying) {
-          this.multiplayer.sendBlockDelta(this.dimension, hit.x, hit.y, hit.z, BlockId.Air);
+          this.multiplayer?.sendBlockDelta(this.dimension, hit.x, hit.y, hit.z, BlockId.Air);
         }
         this.fluids.onBlockChanged(this.world, hit.x, hit.y, hit.z);
         const rsBroken = this.redstone.onBlockBroken(this.world, hit.x, hit.y, hit.z);
@@ -6785,7 +5964,7 @@ export class MinecraftEngine {
           }
         }
         if (hit.blockId === BlockId.Beacon) {
-          this.removeBeaconBeam(this.beaconKey(hit.x, hit.y, hit.z));
+          this.beaconSystem.remove(BeaconSystem.key(hit.x, hit.y, hit.z));
         } else {
           this.refreshBeaconsNear(hit.x, hit.y, hit.z);
         }
@@ -8268,7 +7447,7 @@ export class MinecraftEngine {
     }
 
     // Real-time Cloud Multiplayer pose sync & smooth 3D remote avatar animation
-    if (this.mpConnected) {
+    if (this.mpConnected && this.multiplayer) {
       this.multiplayer.sendPose(
         dt,
         this.dimension,
@@ -8453,10 +7632,11 @@ export class MinecraftEngine {
             this.activeBeaconPos.y,
             this.activeBeaconPos.z,
           ),
-          effect:
-            this.beaconBeams.get(
-              this.beaconKey(this.activeBeaconPos.x, this.activeBeaconPos.y, this.activeBeaconPos.z),
-            )?.effect ?? null,
+          effect: this.beaconSystem.getEffectAt(
+            this.activeBeaconPos.x,
+            this.activeBeaconPos.y,
+            this.activeBeaconPos.z,
+          ),
         }
       : null;
     const nowPlayingInfo = this.activeJukebox ? getMusicDiscInfo(this.activeJukebox.discId) : null;
@@ -8623,6 +7803,7 @@ export class MinecraftEngine {
     this.renderer.domElement.removeEventListener('touchend', this.onTouchEnd);
     this.renderer.domElement.removeEventListener('touchcancel', this.onTouchEnd);
 
+    this.chunkWorkers.dispose();
     for (const rec of this.chunkMeshes.values()) {
       this.disposeChunkMesh(rec);
     }

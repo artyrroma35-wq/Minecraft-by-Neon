@@ -73,13 +73,9 @@ import {
   parseCoordsVisiblePref,
   serializeCoordsVisiblePref,
 } from './game/hudPrefs';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import {
-  auth,
-  sanitizeCloudRoomCode,
-  subscribeServiceTokens,
-  type GoogleServiceId,
-} from './firebase';
+import type { User } from 'firebase/auth';
+import { sanitizeCloudRoomCode } from './services/cloudSanitizers';
+import type { GoogleServiceId } from './services/googleServiceScopes';
 import { DimensionId } from './game/world';
 import { TradeOffer } from './game/trading';
 import {
@@ -222,27 +218,63 @@ export default function App() {
     }
   });
 
+  const firebaseStartedRef = useRef<boolean>(false);
+  const firebaseCleanupRef = useRef<(() => void) | null>(null);
+
+  const ensureFirebaseAuth = useCallback(() => {
+    if (firebaseStartedRef.current) return;
+    firebaseStartedRef.current = true;
+    let cancelled = false;
+    void Promise.all([import('firebase/auth'), import('./firebase')])
+      .then(([{ onAuthStateChanged }, { auth, subscribeServiceTokens }]) => {
+        if (cancelled) return;
+        const unsubAuth = onAuthStateChanged(auth, (user) => {
+          setAuthUser(user);
+          setAuthReady(true);
+          if (user) {
+            void syncCloudProfile(user);
+          }
+        });
+        const unsubTokens = subscribeServiceTokens((tokens) => {
+          setServiceTokens(tokens);
+        });
+        firebaseCleanupRef.current = () => {
+          unsubAuth();
+          unsubTokens();
+        };
+      })
+      .catch(() => {
+        if (!cancelled) setAuthReady(true);
+      });
+    firebaseCleanupRef.current = () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
-    const unsubAuth = onAuthStateChanged(auth, (user) => {
-      setAuthUser(user);
-      setAuthReady(true);
-      if (user) {
-        void syncCloudProfile(user);
-      }
-    });
-    const unsubTokens = subscribeServiceTokens((tokens) => {
-      setServiceTokens(tokens);
-    });
     const onMapsQuotaExceeded = () => {
       setMapsQuotaExceeded(true);
     };
     window.addEventListener('gmp-quota-exceeded', onMapsQuotaExceeded);
     return () => {
-      unsubAuth();
-      unsubTokens();
+      firebaseCleanupRef.current?.();
       window.removeEventListener('gmp-quota-exceeded', onMapsQuotaExceeded);
     };
   }, []);
+
+  // Load Firebase Auth lazily ONLY when entering a cloud/multiplayer/Google integration view or ?room= invite
+  useEffect(() => {
+    if (
+      hud.appState === 'multiplayer' ||
+      hud.appState === 'gdrive' ||
+      hud.appState === 'gsheets' ||
+      hud.appState === 'gmail' ||
+      hud.appState === 'workspace' ||
+      pendingInviteRoomRef.current !== null
+    ) {
+      ensureFirebaseAuth();
+    }
+  }, [hud.appState, ensureFirebaseAuth]);
 
   const handleToggleCoords = useCallback(() => {
     setCoordsVisible((prev) => {

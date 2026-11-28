@@ -47,24 +47,46 @@ export default defineConfig(({mode}) => {
     build: {
       target: 'es2022',
       sourcemap: false,
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks(id: string) {
-            if (!id.includes('node_modules')) return undefined;
-            if (id.includes('node_modules/three')) return 'vendor-three';
-            if (
-              id.includes('node_modules/react/') ||
-              id.includes('node_modules/react-dom/') ||
-              id.includes('node_modules/scheduler/')
-            ) {
-              return 'vendor-react';
-            }
-            if (id.includes('node_modules/firebase/') || id.includes('node_modules/@firebase/')) {
-              return 'vendor-firebase';
-            }
-            if (id.includes('node_modules/@vis.gl/')) return 'vendor-maps';
-            if (id.includes('node_modules/lucide-react/')) return 'vendor-icons';
-            return undefined;
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-three',
+                test: /node_modules[\\/]three[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-firebase',
+                test: /node_modules[\\/](firebase|@firebase)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-maps',
+                test: /node_modules[\\/]@vis\.gl[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-icons',
+                test: /node_modules[\\/]lucide-react[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'game-textures',
+                test: /src[\\/](engine[\\/]textures|game[\\/]texturePipeline)\.ts$/,
+                priority: 20,
+              },
+              {
+                name: 'game-catalog',
+                test: /src[\\/]game[\\/](blocks|crafting)\.ts$/,
+                priority: 20,
+              },
+            ],
           },
         },
       },
