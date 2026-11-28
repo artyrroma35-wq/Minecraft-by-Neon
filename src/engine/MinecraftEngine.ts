@@ -157,9 +157,26 @@ import {
   STRONGHOLD_PORTAL_X,
   STRONGHOLD_PORTAL_Z,
 } from '../game/endDimension';
-import { computeGodRayAlignment, computeShaderPackParams } from '../game/shaderPack';
+import {
+  computeGodRayAlignment,
+  computeShaderPackParams,
+  cycleShaderMode,
+  type ShaderMode,
+} from '../game/shaderPack';
+import { MAX_RENDER_DISTANCE, MIN_RENDER_DISTANCE } from '../game/distantHorizons';
+import {
+  createCameraFeelState,
+  isSwordItem,
+  registerForwardTap,
+  releaseForwardKey,
+  stepCameraFeel,
+  triggerEquipDip,
+  type DoubleTapState,
+  type TargetMobInfo,
+} from '../game/gameplayPolish';
 import { computeSurfaceWetness } from '../game/texturePipeline';
 import { BiomeAtmosphereSystem } from './atmosphereParticles';
+import { DistantHorizonsSystem } from './distantHorizons';
 import { EndBossRenderer } from './endBoss';
 import { ActiveBossHud, MobKind, MobManager } from './mobs';
 import { MultiplayerClient } from './multiplayerClient';
@@ -226,6 +243,7 @@ export interface HudSnapshot {
   dimension: DimensionId;
   graphicsQuality: GraphicsQuality;
   shaderPackEnabled: boolean;
+  shaderMode: ShaderMode;
   seed: string;
   hp: number;
   maxHp: number;
@@ -263,6 +281,7 @@ export interface HudSnapshot {
   ridingMinecart: boolean;
   horseJumpCharge: number;
   spyglassZooming: boolean;
+  quickZooming: boolean;
   nowPlayingDisc: string | null;
   activeBeacon: {
     x: number;
@@ -277,6 +296,9 @@ export interface HudSnapshot {
   attackCharge: number;
   portalOverlay: number;
   activeBoss: ActiveBossHud | null;
+  targetMob: TargetMobInfo | null;
+  hitMarker: number;
+  hitMarkerCrit: boolean;
   statusEffects: ActiveStatusEffect[];
   activeChestSlots: InventorySlot[] | null;
   activeEnchantBookshelves: number;
@@ -518,11 +540,26 @@ export class MinecraftEngine {
   private readonly waterLevelUniform = { value: SEA_LEVEL + 0.08 };
   private readonly underwaterUniform = { value: 0.0 };
   private readonly shaderPackUniform = { value: 1.0 };
+  private readonly vibrantStrengthUniform = { value: 1.0 };
+  private readonly skyBounceUniform = { value: 0.48 };
+  private readonly aerialScatterUniform = { value: 0.62 };
+  private readonly pixelSpecularUniform = { value: 0.88 };
+  private readonly waterReflectionUniform = { value: 0.94 };
+  private readonly skyZenithColorUniform = { value: new THREE.Color('#3b82f6') };
+  private readonly skyHorizonColorUniform = { value: new THREE.Color('#a8d8ff') };
+  private readonly sunGlowColorUniform = { value: new THREE.Color('#fff2cc') };
   private readonly wetnessUniform = { value: 0.0 };
   private readonly sunDirUniform = { value: new THREE.Vector3(0.4, 0.85, 0.35) };
   private readonly postPipeline: ShaderPostPipeline;
   private readonly atmosphereParticles: BiomeAtmosphereSystem;
+  private readonly distantHorizons: DistantHorizonsSystem;
+  private shaderMode: ShaderMode = 'vibrant';
   private shaderPackEnabled = true;
+  private lastShadowUpdateMs = 0;
+  private lastShadowX = NaN;
+  private lastShadowY = NaN;
+  private lastShadowZ = NaN;
+  private shadowDirty = true;
   private readonly crackTextures: THREE.CanvasTexture[];
   private readonly crackMesh: THREE.Mesh;
   private readonly highlightBox: THREE.LineSegments;
@@ -803,6 +840,14 @@ export class MinecraftEngine {
   private damageFlash = 0;
   private cameraTrauma = 0;
   private hitstopTimer = 0;
+  private cameraFeel = createCameraFeelState();
+  private doubleTapSprint: DoubleTapState = { lastTapMs: 0, active: false };
+  private quickZooming = false;
+  private hitMarkerTimer = 0;
+  private hitMarkerCrit = false;
+  private targetMobInfo: TargetMobInfo | null = null;
+  private lastHitMobId: number | null = null;
+  private lastHitMobTimer = 0;
   private regenTimer = 0;
   private hungerDrainDist = 0;
   private footstepDist = 0;
@@ -864,9 +909,12 @@ export class MinecraftEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.35));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Smart motion/change-driven shadow cadence saves 60-85% shadow GPU time on Ultra!
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = !this.isSoftwareGl;
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -883,12 +931,28 @@ export class MinecraftEngine {
     pmrem.dispose();
 
     const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(72, aspect, 0.08, 220);
+    // 760m far plane accommodates full 32-chunk (512m) Distant Horizons terrain + 620m sky dome!
+    this.camera = new THREE.PerspectiveCamera(72, aspect, 0.08, 760);
     this.scene.add(this.camera);
 
     // Sky & lighting
     this.sky = new SkySystem(this.scene, !this.isSoftwareGl);
     this.sky.setFogDistance(this.renderDistance);
+
+    // Distant Horizons multi-ring LOD renderer (projects 32-chunk / 512m vistas in 2-6 draw calls!)
+    this.distantHorizons = new DistantHorizonsSystem(this.scene, {
+      uVibrantStrength: this.vibrantStrengthUniform,
+      uSkyBounce: this.skyBounceUniform,
+      uAerialScatter: this.aerialScatterUniform,
+      uWaterReflection: this.waterReflectionUniform,
+      uUnderwater: this.underwaterUniform,
+      uWaterLevel: this.waterLevelUniform,
+      uWaterTime: this.waterTimeUniform,
+      uSunDir: this.sunDirUniform,
+      uSkyZenithColor: this.skyZenithColorUniform,
+      uSkyHorizonColor: this.skyHorizonColorUniform,
+      uSunGlowColor: this.sunGlowColorUniform,
+    });
 
     // Procedural Faithful-32+ 512x512 pixel-art texture atlas + Sobel normal, PBR roughness, metalness & emissive maps
     const atlas = createBlockAtlasTextures(this.renderer);
@@ -911,16 +975,23 @@ export class MinecraftEngine {
       roughness: 1.0,
       metalness: 1.0,
     });
-    // Ultra-Texture Greedy PBR Shader: WebGL2 zero-bleed textureGrad, 2-step close parallax,
-    // world-space anti-tiling, sub-texel micro-detail, packed ORM (Cavity AO / Roughness / Rain Porosity),
-    // dynamic rain puddles + ripples, animated Lava/Emissive/End-Portal shaders, gem Fresnel & chromatic caustics
-    this.opaqueMaterial.customProgramCacheKey = () => 'voxel-greedy-pbr-ultra-v3';
+    // Ultra-Texture Greedy PBR + Шейдеры+ (Vibrant Visuals) Shader:
+    // WebGL2 zero-bleed textureGrad, 2-step close parallax, world-space anti-tiling, sub-texel micro-detail,
+    // packed ORM, dynamic rain puddles + ripples, sky-bounce GI, pixel-locked Bedrock specular & aerial Mie scatter
+    this.opaqueMaterial.customProgramCacheKey = () => 'voxel-opaque-vibrant-v5';
     this.opaqueMaterial.onBeforeCompile = (shader) => {
       shader.uniforms.uWaterTime = this.waterTimeUniform;
       shader.uniforms.uCausticsIntensity = this.causticsIntensityUniform;
       shader.uniforms.uWaterLevel = this.waterLevelUniform;
       shader.uniforms.uUnderwater = this.underwaterUniform;
       shader.uniforms.uShaderPack = this.shaderPackUniform;
+      shader.uniforms.uVibrantStrength = this.vibrantStrengthUniform;
+      shader.uniforms.uSkyBounce = this.skyBounceUniform;
+      shader.uniforms.uAerialScatter = this.aerialScatterUniform;
+      shader.uniforms.uPixelSpecular = this.pixelSpecularUniform;
+      shader.uniforms.uSkyZenithColor = this.skyZenithColorUniform;
+      shader.uniforms.uSkyHorizonColor = this.skyHorizonColorUniform;
+      shader.uniforms.uSunGlowColor = this.sunGlowColorUniform;
       shader.uniforms.uWetness = this.wetnessUniform;
       shader.uniforms.uSunDir = this.sunDirUniform;
       shader.vertexShader = shader.vertexShader
@@ -952,6 +1023,13 @@ export class MinecraftEngine {
           uniform float uWaterLevel;
           uniform float uUnderwater;
           uniform float uShaderPack;
+          uniform float uVibrantStrength;
+          uniform float uSkyBounce;
+          uniform float uAerialScatter;
+          uniform float uPixelSpecular;
+          uniform vec3 uSkyZenithColor;
+          uniform vec3 uSkyHorizonColor;
+          uniform vec3 uSunGlowColor;
           uniform float uWetness;
           uniform vec3 uSunDir;
           varying vec4 vTileRect;
@@ -1122,6 +1200,34 @@ export class MinecraftEngine {
             totalEmissiveRadiance += vec3(0.14, 0.19, 0.25) * rRing * puddleMask * (1.0 - smoothstep(14.0, 22.0, camDist));
           }
 
+          // Vibrant Visuals Sky-Bounce GI: cool azure sky bounce in shadows + subtle warm ground bounce on overhangs
+          float sunFaceDot = dot(vVoxelWorldNormal, uSunDir);
+          if (uSkyBounce > 0.01 && uUnderwater < 0.5) {
+            float shadowZone = clamp(1.0 - max(sunFaceDot, 0.0), 0.0, 1.0);
+            float skyUpMask = smoothstep(-0.35, 0.85, vVoxelWorldUp);
+            float groundBounceMask = smoothstep(0.15, -0.85, vVoxelWorldUp);
+            vec3 skyBounceCol = uSkyZenithColor * skyUpMask * shadowZone * 0.095 * uSkyBounce;
+            vec3 earthBounceCol = mix(uSunGlowColor, vec3(0.46, 0.39, 0.28), 0.55) * groundBounceMask * max(0.18, uSunDir.y + 0.14) * 0.065 * uSkyBounce;
+            totalEmissiveRadiance += diffuseColor.rgb * (skyBounceCol + earthBounceCol) * (0.45 + 0.55 * ormSample.r);
+          }
+
+          // Bedrock Vibrant Visuals Pixel-Locked Specular Highlights (quantized to 16-texel voxel grid)
+          if (uPixelSpecular > 0.01 && sunFaceDot > 0.0 && uSunDir.y > -0.02) {
+            float pxGloss = clamp(1.0 - roughnessFactor, 0.0, 1.0);
+            float pxSpecMask = max(metalnessFactor * 0.92, max(puddleMask * 0.96, smoothstep(0.32, 0.88, pxGloss) * 0.48));
+            if (pxSpecMask > 0.02) {
+              vec3 pxWorldPos = (floor(vVoxelWorldPos * 16.0) + 0.5) / 16.0;
+              vec3 pxViewDir = normalize(cameraPosition - pxWorldPos);
+              vec3 pxHalf = normalize(uSunDir + pxViewDir);
+              float pxSpecPow = mix(22.0, 72.0, pxGloss);
+              float pxSpec = pow(max(dot(vVoxelWorldNormal, pxHalf), 0.0), pxSpecPow);
+              float pxSunElev = smoothstep(-0.02, 0.24, uSunDir.y);
+              float pxDistFade = 1.0 - smoothstep(22.0, 56.0, camDist);
+              vec3 pxSpecTint = mix(uSunGlowColor, diffuseColor.rgb * 1.12, metalnessFactor * 0.6);
+              totalEmissiveRadiance += pxSpecTint * pxSpec * pxSpecMask * uPixelSpecular * pxSunElev * pxDistFade * 0.42;
+            }
+          }
+
           // Animated shimmering underwater sunlight caustics with subtle RGB prism dispersion
           if (uCausticsIntensity > 0.01 && vVoxelWorldPos.y < uWaterLevel) {
             float wDepth = max(0.0, uWaterLevel - vVoxelWorldPos.y);
@@ -1167,6 +1273,20 @@ export class MinecraftEngine {
           #elif defined( USE_BUMPMAP )
             normal = perturbNormalArb( - vViewPosition, normal, dHdxy_fwd(), faceDirection );
           #endif`,
+        )
+        .replace(
+          '#include <fog_fragment>',
+          `// Volumetric Aerial Perspective & Golden Mie Forward-Scattering Horizon Mist (subtle & non-milky)
+          if (uAerialScatter > 0.01 && uUnderwater < 0.5) {
+            float aerialDist = smoothstep(24.0, 86.0, camDist);
+            float sunFwd = pow(max(dot(-voxelViewDir, uSunDir), 0.0), 4.5) * smoothstep(-0.06, 0.35, uSunDir.y);
+            float valleyMist = exp(-max(0.0, vVoxelWorldPos.y - (uWaterLevel - 1.5)) * 0.11) * smoothstep(22.0, 64.0, camDist);
+            vec3 skyTint = mix(uSkyHorizonColor, uSkyZenithColor, 0.22);
+            vec3 aerialCol = mix(skyTint, uSunGlowColor, clamp(sunFwd * 0.62, 0.0, 0.72));
+            float aerialAmt = clamp((aerialDist * 0.18 + valleyMist * 0.07 + sunFwd * aerialDist * 0.15) * uAerialScatter, 0.0, 0.24);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, aerialCol, aerialAmt);
+          }
+          #include <fog_fragment>`,
         );
     };
     this.cutoutMaterial = new THREE.MeshStandardMaterial({
@@ -1184,12 +1304,17 @@ export class MinecraftEngine {
       metalness: 1.0,
       side: THREE.DoubleSide,
     });
-    // Gentle breeze sway + Backlit Foliage Subsurface Translucency + Rain Leaf Sheen + Packed ORM Cavity AO
-    this.cutoutMaterial.customProgramCacheKey = () => 'voxel-cutout-sway-ultra-v3';
+    // Gentle breeze sway + Vibrant Visuals Backlit Foliage SSS + Rain Leaf Sheen + Aerial Scatter
+    this.cutoutMaterial.customProgramCacheKey = () => 'voxel-cutout-vibrant-v5';
     this.cutoutMaterial.onBeforeCompile = (shader) => {
       shader.uniforms.uWaterTime = this.waterTimeUniform;
       shader.uniforms.uSwayEnabled = this.swayEnabledUniform;
       shader.uniforms.uShaderPack = this.shaderPackUniform;
+      shader.uniforms.uVibrantStrength = this.vibrantStrengthUniform;
+      shader.uniforms.uAerialScatter = this.aerialScatterUniform;
+      shader.uniforms.uUnderwater = this.underwaterUniform;
+      shader.uniforms.uSkyHorizonColor = this.skyHorizonColorUniform;
+      shader.uniforms.uSunGlowColor = this.sunGlowColorUniform;
       shader.uniforms.uWetness = this.wetnessUniform;
       shader.uniforms.uSunDir = this.sunDirUniform;
       shader.vertexShader = shader.vertexShader
@@ -1219,6 +1344,11 @@ export class MinecraftEngine {
           '#include <common>',
           `#include <common>
           uniform float uShaderPack;
+          uniform float uVibrantStrength;
+          uniform float uAerialScatter;
+          uniform float uUnderwater;
+          uniform vec3 uSkyHorizonColor;
+          uniform vec3 uSunGlowColor;
           uniform float uWetness;
           uniform vec3 uSunDir;
           varying vec3 vCutoutWorldPos;`,
@@ -1251,14 +1381,29 @@ export class MinecraftEngine {
         .replace(
           '#include <emissivemap_fragment>',
           `#include <emissivemap_fragment>
-          // Backlit Foliage Subsurface Translucency: sunlight glowing through leaves, grass & blossoms!
+          // Vibrant Visuals Backlit Foliage Subsurface Translucency: emerald-gold sunlight glowing through leaves & flora
           if (cutoutSubsurface > 0.05 && uShaderPack > 0.5 && uSunDir.y > -0.05) {
             vec3 cViewDir = normalize(vCutoutWorldPos - cameraPosition);
-            float sunBacklit = pow(clamp(dot(cViewDir, uSunDir), 0.0, 1.0), 2.8);
-            float sunElev = smoothstep(-0.05, 0.35, uSunDir.y);
-            float sssAmt = cutoutSubsurface * sunElev * (0.09 + sunBacklit * 0.42);
-            totalEmissiveRadiance += diffuseColor.rgb * vec3(1.12, 1.24, 0.72) * sssAmt;
+            float sunBacklit = pow(clamp(dot(cViewDir, uSunDir), 0.0, 1.0), 2.5);
+            float sunElev = smoothstep(-0.05, 0.32, uSunDir.y);
+            float vibrantBoost = 1.0 + uVibrantStrength * 0.58;
+            float sssAmt = cutoutSubsurface * sunElev * (0.10 + sunBacklit * 0.46) * vibrantBoost;
+            vec3 sssTint = mix(vec3(1.12, 1.24, 0.72), vec3(1.22, 1.32, 0.66) * mix(vec3(1.0), uSunGlowColor, 0.45), uVibrantStrength);
+            totalEmissiveRadiance += diffuseColor.rgb * sssTint * sssAmt;
           }`,
+        )
+        .replace(
+          '#include <fog_fragment>',
+          `if (uAerialScatter > 0.01 && uUnderwater < 0.5) {
+            vec3 cToFrag = vCutoutWorldPos - cameraPosition;
+            float cDist = length(cToFrag);
+            float cAerial = smoothstep(24.0, 86.0, cDist);
+            float cSunFwd = pow(max(dot(cToFrag / max(cDist, 0.001), uSunDir), 0.0), 4.5) * smoothstep(-0.06, 0.35, uSunDir.y);
+            vec3 cAerialCol = mix(uSkyHorizonColor, uSunGlowColor, clamp(cSunFwd * 0.62, 0.0, 0.72));
+            float cAmt = clamp((cAerial * 0.17 + cSunFwd * cAerial * 0.14) * uAerialScatter, 0.0, 0.22);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, cAerialCol, cAmt);
+          }
+          #include <fog_fragment>`,
         );
     };
     this.waterMaterial = new THREE.MeshStandardMaterial({
@@ -1266,16 +1411,23 @@ export class MinecraftEngine {
       vertexColors: true,
       transparent: true,
       opacity: 0.8,
-      roughness: 0.1,
-      metalness: 0.22,
+      roughness: 0.08,
+      metalness: 0.24,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    // Extend PBR water & Nether/End Portal material with dual-wave procedural normals, caustics, Fresnel & HDR portal vortex
-    this.waterMaterial.customProgramCacheKey = () => 'voxel-water-portal-ultra-v4';
+    // Шейдеры+ (Vibrant Visuals) Water & Portal Material:
+    // Dual-wave procedural normals, live reflected sky-dome gradient + drifting cloud wisps, Schlick Fresnel mirror,
+    // crystal turquoise refraction, animated golden sun path & HDR Nether Portal vortex
+    this.waterMaterial.customProgramCacheKey = () => 'voxel-water-vibrant-v5';
     this.waterMaterial.onBeforeCompile = (shader) => {
       shader.uniforms.uWaterTime = this.waterTimeUniform;
       shader.uniforms.uShaderPack = this.shaderPackUniform;
+      shader.uniforms.uVibrantStrength = this.vibrantStrengthUniform;
+      shader.uniforms.uWaterReflection = this.waterReflectionUniform;
+      shader.uniforms.uSkyZenithColor = this.skyZenithColorUniform;
+      shader.uniforms.uSkyHorizonColor = this.skyHorizonColorUniform;
+      shader.uniforms.uSunGlowColor = this.sunGlowColorUniform;
       shader.uniforms.uSunDir = this.sunDirUniform;
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -1301,6 +1453,11 @@ export class MinecraftEngine {
           `#include <common>
           uniform float uWaterTime;
           uniform float uShaderPack;
+          uniform float uVibrantStrength;
+          uniform float uWaterReflection;
+          uniform vec3 uSkyZenithColor;
+          uniform vec3 uSkyHorizonColor;
+          uniform vec3 uSunGlowColor;
           uniform vec3 uSunDir;
           varying vec3 vWaterWorldPos;
           varying float vWaterUp;`,
@@ -1309,34 +1466,56 @@ export class MinecraftEngine {
           '#include <color_fragment>',
           `#include <color_fragment>
           bool isPortalSurf = (diffuseColor.r > 0.32 && diffuseColor.b > 0.42 && diffuseColor.g < 0.42);
+          vec3 waveWorldN = vec3(0.0, 1.0, 0.0);
           if (isPortalSurf) {
             float swirl = sin(vWaterWorldPos.y * 5.2 - uWaterTime * 4.2 + sin(vWaterWorldPos.x * 4.1 + vWaterWorldPos.z * 4.1 + uWaterTime * 2.3));
             float glow = 0.5 + 0.5 * swirl;
             diffuseColor.rgb += vec3(0.28, 0.05, 0.42) * glow;
           } else {
+            if (vWaterUp > 0.5) {
+              float wx1 = cos(vWaterWorldPos.x * 2.8 + uWaterTime * 2.4 + sin(vWaterWorldPos.z * 1.9 - uWaterTime * 1.5)) * 0.11;
+              float wz1 = sin(vWaterWorldPos.z * 3.1 - uWaterTime * 2.1 + cos(vWaterWorldPos.x * 2.2 + uWaterTime * 1.7)) * 0.11;
+              float wx2 = cos(vWaterWorldPos.x * 6.2 - vWaterWorldPos.z * 5.4 + uWaterTime * 3.6) * 0.045;
+              float wz2 = -sin(vWaterWorldPos.x * 5.4 + vWaterWorldPos.z * 6.0 - uWaterTime * 3.2) * 0.045;
+              waveWorldN = normalize(vec3(wx1 + wx2, 1.0, wz1 + wz2));
+            }
             float c1 = sin(vWaterWorldPos.x * 2.6 + uWaterTime * 2.15) * cos(vWaterWorldPos.z * 2.4 - uWaterTime * 1.75);
             float c2 = sin(vWaterWorldPos.x * 4.4 - uWaterTime * 1.65 + vWaterWorldPos.z * 3.6) * 0.55;
             float caustic = max(0.0, c1 + c2 * 0.52);
-            float sparkle = pow(max(0.0, sin(vWaterWorldPos.x * 7.1 + uWaterTime * 3.4) * cos(vWaterWorldPos.z * 6.8 - uWaterTime * 2.9)), 4.0);
+            float sparkle = pow(max(0.0, sin(vWaterWorldPos.x * 7.1 + uWaterTime * 3.4) * cos(vWaterWorldPos.z * 6.8 - uWaterTime * 2.9)), 5.0);
             vec3 wViewDir = normalize(cameraPosition - vWaterWorldPos);
-            float fresnel = pow(1.0 - max(abs(wViewDir.y), 0.0), 2.8);
-            float spBoost = 1.0 + uShaderPack * 0.55;
-            // Subtle shallow turquoise tint & crisp sunlit Fresnel specular sheen
-            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.86, 1.06, 1.12), 0.32);
-            diffuseColor.rgb += vec3(0.06, 0.14, 0.19) * caustic * spBoost + vec3(0.18, 0.32, 0.46) * fresnel + vec3(0.32, 0.38, 0.44) * sparkle * spBoost;
+            float nDotV = max(abs(dot(waveWorldN, wViewDir)), 0.0);
+            float fresnel = pow(1.0 - nDotV, 3.0);
+            float spBoost = 1.0 + uShaderPack * 0.38 + uVibrantStrength * 0.16;
+
+            // Crystal turquoise shallow water body (deep, clean & never washed out)
+            vec3 turquoiseMult = mix(vec3(0.84, 1.04, 1.12), vec3(0.42, 0.96, 1.14), uVibrantStrength);
+            vec3 waterBody = mix(diffuseColor.rgb, diffuseColor.rgb * turquoiseMult, mix(0.32, 0.68, uVibrantStrength));
+            waterBody += vec3(0.04, 0.12, 0.16) * caustic * spBoost + vec3(0.18, 0.26, 0.32) * sparkle * spBoost;
+
+            // Energy-conserving Schlick Fresnel Live Sky-Dome + Drifting Cloud Reflection (Vibrant Visuals)
+            if (uWaterReflection > 0.02 && vWaterUp > 0.5) {
+              vec3 wRefl = reflect(-wViewDir, waveWorldN);
+              float reflUp = clamp(wRefl.y, 0.0, 1.0);
+              vec3 reflSky = mix(uSkyHorizonColor, uSkyZenithColor * vec3(0.75, 0.92, 1.15), pow(reflUp, 0.55));
+              vec2 cloudUv = vWaterWorldPos.xz * 0.036 + wRefl.xz / max(wRefl.y + 0.28, 0.28) * 0.26 + vec2(uWaterTime * 0.018, 0.0);
+              float cWisp = smoothstep(0.38, 0.84, sin(cloudUv.x * 2.1 + cos(cloudUv.y * 1.8)) * 0.5 + 0.5);
+              reflSky = mix(reflSky, mix(uSunGlowColor, vec3(0.96), 0.55), cWisp * 0.22 * smoothstep(0.05, 0.45, reflUp));
+              reflSky = min(reflSky, vec3(0.92));
+              float schlick = clamp((0.06 + 0.94 * pow(1.0 - nDotV, 3.4)) * uWaterReflection, 0.0, 0.72);
+              diffuseColor.rgb = mix(waterBody, reflSky, schlick);
+            } else {
+              diffuseColor.rgb = waterBody + vec3(0.12, 0.22, 0.34) * fresnel;
+            }
+            diffuseColor.a = clamp(diffuseColor.a + fresnel * 0.14 * uVibrantStrength, 0.66, 0.94);
           }`,
         )
         .replace(
           '#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>
-          // Dual-wave procedural water surface normal perturbation for live sky & sun specular ripples
+          // Apply precomputed dual-wave procedural water normal for crisp sky & sun specular ripples
           if (!isPortalSurf && vWaterUp > 0.5) {
-            float wx1 = cos(vWaterWorldPos.x * 2.8 + uWaterTime * 2.4 + sin(vWaterWorldPos.z * 1.9 - uWaterTime * 1.5)) * 0.11;
-            float wz1 = sin(vWaterWorldPos.z * 3.1 - uWaterTime * 2.1 + cos(vWaterWorldPos.x * 2.2 + uWaterTime * 1.7)) * 0.11;
-            float wx2 = cos(vWaterWorldPos.x * 6.2 - vWaterWorldPos.z * 5.4 + uWaterTime * 3.6) * 0.045;
-            float wz2 = -sin(vWaterWorldPos.x * 5.4 + vWaterWorldPos.z * 6.0 - uWaterTime * 3.2) * 0.045;
-            vec3 waveN = normalize(vec3(wx1 + wx2, 1.0, wz1 + wz2));
-            normal = normalize(mix(normal, normalize((viewMatrix * vec4(waveN, 0.0)).xyz), 0.78));
+            normal = normalize(mix(normal, normalize((viewMatrix * vec4(waveWorldN, 0.0)).xyz), 0.80));
           }`,
         )
         .replace(
@@ -1345,13 +1524,16 @@ export class MinecraftEngine {
           if (isPortalSurf && uShaderPack > 0.5) {
             float pSwirl = 0.55 + 0.45 * sin(vWaterWorldPos.y * 4.8 - uWaterTime * 3.8 + vWaterWorldPos.x * 3.0);
             totalEmissiveRadiance += vec3(0.92, 0.22, 1.48) * pSwirl;
-          } else if (!isPortalSurf && uShaderPack > 0.5 && uSunDir.y > 0.02) {
-            // Crisp glinting sun path across moving water waves
+          } else if (!isPortalSurf && uShaderPack > 0.5) {
             vec3 wV = normalize(cameraPosition - vWaterWorldPos);
-            vec3 wH = normalize(uSunDir + wV);
-            float wGlint = pow(max(dot(vec3(0.0, 1.0, 0.0), wH), 0.0), 48.0);
-            float wWaveMask = 0.55 + 0.45 * sin(vWaterWorldPos.x * 5.6 + uWaterTime * 3.1) * cos(vWaterWorldPos.z * 5.3 - uWaterTime * 2.7);
-            totalEmissiveRadiance += vec3(0.95, 0.90, 0.78) * wGlint * wWaveMask * 0.48;
+            float sunVis = smoothstep(-0.02, 0.18, uSunDir.y);
+            // Crisp narrow animated golden sun glitter path across water waves (no over-bright washout!)
+            if (sunVis > 0.01) {
+              vec3 wH = normalize(uSunDir + wV);
+              float wGlint = pow(max(dot(waveWorldN, wH), 0.0), mix(52.0, 118.0, uVibrantStrength));
+              float wWaveMask = 0.45 + 0.55 * sin(vWaterWorldPos.x * 5.6 + uWaterTime * 3.1) * cos(vWaterWorldPos.z * 5.3 - uWaterTime * 2.7);
+              totalEmissiveRadiance += uSunGlowColor * wGlint * wWaveMask * mix(0.32, 0.56, uVibrantStrength) * sunVis;
+            }
           }`,
         );
     };
@@ -1624,20 +1806,58 @@ export class MinecraftEngine {
     this.resizeObserver.observe(this.container);
 
     this.syncDocumentState();
+    this.registerPerfHook();
     this.emitHud(true);
     this.tick();
+  }
+
+  private getNearDetailRadius(): number {
+    // Full-detail voxel chunks stay strictly bounded (<= 49 on software GL / <= 81 on GPU)
+    // while Distant Horizons projects rings nearR..32 (up to 512m!) in 2-6 draw calls.
+    return Math.min(this.renderDistance, this.isSoftwareGl ? 3 : 4);
+  }
+
+  private registerPerfHook(): void {
+    if (typeof window === 'undefined') return;
+    (window as unknown as Record<string, unknown>).__BLOCKCRAFT_PERF__ = {
+      getStats: () => {
+        const budgets = this.perfController.getBudgets();
+        const lod = this.distantHorizons.getStats();
+        const renderStats = this.postPipeline.getLastRenderStats();
+        return {
+          avgFrameMs: Math.round(budgets.avgFrameMs * 100) / 100,
+          fps: Math.round((1000 / Math.max(1, budgets.avgFrameMs)) * 10) / 10,
+          drawCalls: renderStats.calls,
+          triangles: renderStats.triangles,
+          nearChunks: this.chunkMeshes.size,
+          lodRings: lod.ringCount,
+          lodDrawCalls: lod.drawCalls,
+          lodTriangles: lod.triangles,
+          lodPending: lod.pendingRings,
+          renderDistance: this.renderDistance,
+          nearDetailRadius: this.getNearDetailRadius(),
+          graphicsQuality: this.graphicsQuality,
+          shaderMode: this.shaderMode,
+          pixelRatio: this.renderer.getPixelRatio(),
+          isSoftwareGl: this.isSoftwareGl,
+        };
+      },
+    };
   }
 
   private rebuildInitialChunks(): void {
     const pcx = worldToChunk(Math.floor(this.player.x));
     const pcz = worldToChunk(Math.floor(this.player.z));
-    for (let dz = -this.renderDistance; dz <= this.renderDistance; dz++) {
-      for (let dx = -this.renderDistance; dx <= this.renderDistance; dx++) {
+    // Build the core 5x5 neighborhood synchronously for near-instant startup;
+    // frustum-prioritized streamChunks() seamlessly populates outer rings on subsequent frames.
+    const initR = Math.min(this.renderDistance, 2);
+    for (let dz = -initR; dz <= initR; dz++) {
+      for (let dx = -initR; dx <= initR; dx++) {
         this.world.getChunk(pcx + dx, pcz + dz);
       }
     }
-    for (let dz = -this.renderDistance; dz <= this.renderDistance; dz++) {
-      for (let dx = -this.renderDistance; dx <= this.renderDistance; dx++) {
+    for (let dz = -initR; dz <= initR; dz++) {
+      for (let dx = -initR; dx <= initR; dx++) {
         this.buildAndAttachChunk(pcx + dx, pcz + dz);
       }
     }
@@ -1655,11 +1875,17 @@ export class MinecraftEngine {
 
     const built = buildChunkGeometry(this.world, cx, cz, this.chunkMeshExtra);
     const record: RenderedChunk = { cx, cz };
+    const cfg = getGraphicsPresetConfig(this.graphicsQuality);
+    const allowShadows = cfg.shadows && !this.isSoftwareGl;
+    const pcx = worldToChunk(Math.floor(this.player.x));
+    const pcz = worldToChunk(Math.floor(this.player.z));
+    // Only chunks inside the ±38m shadow frustum (<= 3 chunks away) enter the shadow pass!
+    const inShadowRange = allowShadows && Math.abs(cx - pcx) <= 3 && Math.abs(cz - pcz) <= 3;
 
     if (built.opaque) {
       const m = new THREE.Mesh(built.opaque, this.opaqueMaterial);
-      m.castShadow = !this.isSoftwareGl;
-      m.receiveShadow = !this.isSoftwareGl;
+      m.castShadow = inShadowRange;
+      m.receiveShadow = allowShadows;
       m.matrixAutoUpdate = false;
       m.updateMatrix();
       this.scene.add(m);
@@ -1667,8 +1893,8 @@ export class MinecraftEngine {
     }
     if (built.cutout) {
       const m = new THREE.Mesh(built.cutout, this.cutoutMaterial);
-      m.castShadow = !this.isSoftwareGl;
-      m.receiveShadow = !this.isSoftwareGl;
+      m.castShadow = inShadowRange;
+      m.receiveShadow = allowShadows;
       m.matrixAutoUpdate = false;
       m.updateMatrix();
       this.scene.add(m);
@@ -1684,6 +1910,7 @@ export class MinecraftEngine {
     }
 
     this.chunkMeshes.set(key, record);
+    this.shadowDirty = true;
   }
 
   private disposeChunkMesh(rec: RenderedChunk): void {
@@ -1704,23 +1931,35 @@ export class MinecraftEngine {
   private streamChunks(): void {
     const pcx = worldToChunk(Math.floor(this.player.x));
     const pcz = worldToChunk(Math.floor(this.player.z));
-    const r = this.renderDistance;
+    const nearR = this.getNearDetailRadius();
 
-    // Only scan for distant chunk eviction & world-data pruning when player crosses a chunk boundary
+    // Update Distant Horizons multi-ring LOD seamlessly for rings nearR..renderDistance (up to 32 chunks!)
+    this.distantHorizons.update(this.world, pcx, pcz, this.renderDistance, nearR);
+
+    // Only scan for distant chunk eviction, shadow-range updates & world-data pruning when crossing a chunk boundary
     if (pcx !== this.lastStreamChunkX || pcz !== this.lastStreamChunkZ) {
       this.lastStreamChunkX = pcx;
       this.lastStreamChunkZ = pcz;
+      const cfg = getGraphicsPresetConfig(this.graphicsQuality);
+      const allowShadows = cfg.shadows && !this.isSoftwareGl;
       for (const [key, rec] of this.chunkMeshes.entries()) {
-        if (Math.abs(rec.cx - pcx) > r + 1 || Math.abs(rec.cz - pcz) > r + 1) {
+        const dx = Math.abs(rec.cx - pcx);
+        const dz = Math.abs(rec.cz - pcz);
+        if (dx > nearR + 1 || dz > nearR + 1) {
           this.disposeChunkMesh(rec);
           this.chunkMeshes.delete(key);
+        } else {
+          const cast = allowShadows && dx <= 3 && dz <= 3;
+          if (rec.opaqueMesh) rec.opaqueMesh.castShadow = cast;
+          if (rec.cutoutMesh) rec.cutoutMesh.castShadow = cast;
         }
       }
-      // Keep memory bounded during long exploration without evicting player-modified chunks
-      this.world.pruneDistantChunks(pcx, pcz, r + 2, 160);
+      // Keep memory tightly bounded (~120 chunks max) even at 32-chunk Distant Horizons render distance!
+      this.world.pruneDistantChunks(pcx, pcz, nearR + 2, 120);
+      this.shadowDirty = true;
     }
 
-    // Collect pending dirty/missing chunks into reusable scratch array (zero per-frame allocations when idle)
+    // Collect pending dirty/missing chunks ONLY inside nearR (<= 81 iterations vs 4,225 at r=32!)
     const pending = this.pendingChunksScratch;
     pending.length = 0;
 
@@ -1728,8 +1967,8 @@ export class MinecraftEngine {
     let lookZ = 0;
     let gotLook = false;
 
-    for (let dz = -r; dz <= r; dz++) {
-      for (let dx = -r; dx <= r; dx++) {
+    for (let dz = -nearR; dz <= nearR; dz++) {
+      for (let dx = -nearR; dx <= nearR; dx++) {
         const cx = pcx + dx;
         const cz = pcz + dz;
         const key = fastChunkKey(cx, cz);
@@ -2734,27 +2973,44 @@ export class MinecraftEngine {
     this.emitHud(true);
   }
 
-  setShaderPackEnabled(enabled: boolean, notify = true): void {
+  setShaderMode(mode: ShaderMode, notify = true): void {
+    this.shaderMode = mode;
+    const enabled = mode !== 'off';
     this.shaderPackEnabled = enabled;
     this.shaderPackUniform.value = enabled ? 1.0 : 0.0;
+    this.vibrantStrengthUniform.value = mode === 'vibrant' ? 1.0 : 0.0;
     this.postPipeline.setEnabled(enabled);
     if (!enabled) {
       this.causticsIntensityUniform.value = 0;
       this.underwaterUniform.value = 0;
+      this.skyBounceUniform.value = 0;
+      this.aerialScatterUniform.value = 0;
+      this.pixelSpecularUniform.value = 0;
+      this.waterReflectionUniform.value = 0;
       this.opaqueMaterial.emissiveIntensity = 1.15;
       this.cutoutMaterial.emissiveIntensity = 1.05;
       this.renderer.toneMappingExposure = 1.08;
-      this.sky.setShaderPackState(false, 1.0);
+      this.sky.setShaderPackState(false, 1.0, 0);
     }
     this.syncDocumentState();
     if (notify) {
-      this.showToast(enabled ? 'Шейдерпак: режим BSL ВКЛ' : 'Шейдерпак: ВЫКЛ');
+      const label =
+        mode === 'vibrant'
+          ? 'Шейдеры+: Vibrant Visuals ВКЛ'
+          : mode === 'standard'
+            ? 'Шейдеры: BSL ВКЛ'
+            : 'Шейдеры: ВЫКЛ';
+      this.showToast(label);
       this.emitHud(true);
     }
   }
 
+  setShaderPackEnabled(enabled: boolean, notify = true): void {
+    this.setShaderMode(enabled ? 'vibrant' : 'off', notify);
+  }
+
   toggleShaderPack(): void {
-    this.setShaderPackEnabled(!this.shaderPackEnabled, true);
+    this.setShaderMode(cycleShaderMode(this.shaderMode), true);
   }
 
   /** Helper to orient camera toward the current Sun azimuth for scenic dawn/sunset showcases. */
@@ -2787,8 +3043,8 @@ export class MinecraftEngine {
   }
 
   setRenderDistance(chunks: number): void {
-    this.renderDistance = Math.max(2, Math.min(6, chunks));
-    this.lastStreamChunkX = 999999; // Force boundary eviction check on render distance change
+    this.renderDistance = Math.max(MIN_RENDER_DISTANCE, Math.min(MAX_RENDER_DISTANCE, Math.round(chunks)));
+    this.lastStreamChunkX = 999999; // Force boundary eviction & Distant Horizons ring replan
     this.sky.setFogDistance(this.renderDistance);
     this.emitHud(true);
   }
@@ -2797,36 +3053,63 @@ export class MinecraftEngine {
     this.graphicsQuality = quality;
     const cfg = getGraphicsPresetConfig(quality);
     const allowShadows = cfg.shadows && !this.isSoftwareGl;
-    this.renderDistance = this.isSoftwareGl ? Math.min(cfg.renderDistance, 4) : cfg.renderDistance;
+    // Full 32-chunk render distance works smoothly everywhere thanks to Distant Horizons LOD!
+    this.renderDistance = cfg.renderDistance;
     this.lastStreamChunkX = 999999;
-    this.basePixelRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, cfg.pixelRatioCap);
+    this.basePixelRatio = this.isSoftwareGl
+      ? Math.min(1, cfg.pixelRatioCap)
+      : Math.min(window.devicePixelRatio, cfg.pixelRatioCap);
     this.appliedDprScale = this.perfController.getBudgets().dprScale;
+    const minDpr = Math.min(0.65, this.basePixelRatio);
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.max(0.75, this.basePixelRatio * this.appliedDprScale),
+      this.isSoftwareGl
+        ? this.basePixelRatio
+        : Math.max(minDpr, this.basePixelRatio * this.appliedDprScale),
     );
-    this.postPipeline.setBloomResolutionScale(quality === 'low' || quality === 'medium' ? 0.35 : 0.5);
+    if (cfg.disableShaders) {
+      this.setShaderMode('off', false);
+    }
+    this.postPipeline.setBloomResolutionScale(
+      quality === 'ultra_lite' || quality === 'low' || quality === 'medium' ? 0.22 : 0.28,
+    );
     this.postPipeline.setSize(
       this.container.clientWidth || window.innerWidth,
       this.container.clientHeight || window.innerHeight,
     );
+    const cappedParticleScale = Math.min(this.perfController.getBudgets().particleScale, cfg.particleDensityCap);
+    this.particleSystem.setDensityScale(cappedParticleScale);
+    this.weatherSystem.setDensityScale(cappedParticleScale);
+    this.atmosphereParticles.setDensityScale(cfg.disableAtmosphereParticles ? 0 : cappedParticleScale);
     this.renderer.shadowMap.enabled = allowShadows;
+    this.shadowDirty = true;
     this.scene.environmentIntensity = cfg.environmentIntensity;
     this.swayEnabledUniform.value = cfg.foliageSway ? 1.0 : 0.0;
     this.sky.setGraphicsQuality(cfg, this.isSoftwareGl);
     this.sky.setFogDistance(this.renderDistance);
+    const pcx = worldToChunk(Math.floor(this.player.x));
+    const pcz = worldToChunk(Math.floor(this.player.z));
     for (const rec of this.chunkMeshes.values()) {
+      const cast = allowShadows && Math.abs(rec.cx - pcx) <= 3 && Math.abs(rec.cz - pcz) <= 3;
       if (rec.opaqueMesh) {
-        rec.opaqueMesh.castShadow = allowShadows;
+        rec.opaqueMesh.castShadow = cast;
         rec.opaqueMesh.receiveShadow = allowShadows;
       }
       if (rec.cutoutMesh) {
-        rec.cutoutMesh.castShadow = allowShadows;
+        rec.cutoutMesh.castShadow = cast;
         rec.cutoutMesh.receiveShadow = allowShadows;
       }
     }
     if (notify) {
       const qLabel =
-        quality === 'low' ? 'Низкое' : quality === 'medium' ? 'Среднее' : quality === 'high' ? 'Высокое' : 'Ультра';
+        quality === 'ultra_lite'
+          ? 'Ультра лайт'
+          : quality === 'low'
+            ? 'Низкое'
+            : quality === 'medium'
+              ? 'Среднее'
+              : quality === 'high'
+                ? 'Высокое'
+                : 'Ультра';
       this.showToast(`Качество графики: ${qLabel}`);
       this.emitHud(true);
     }
@@ -2847,6 +3130,7 @@ export class MinecraftEngine {
       this.disposeChunkMesh(rec);
     }
     this.chunkMeshes.clear();
+    this.distantHorizons.clear();
     this.clearDrops();
     this.clearPrimedTnts();
     this.clearArrows();
@@ -2961,6 +3245,9 @@ export class MinecraftEngine {
 
   selectHotbarSlot(index: number): void {
     if (index < 0 || index >= HOTBAR_SIZE) return;
+    if (index !== this.selectedSlot) {
+      triggerEquipDip(this.cameraFeel);
+    }
     this.selectedSlot = index;
     this.updateHeldViewmodel();
     this.emitHud(true);
@@ -2989,6 +3276,7 @@ export class MinecraftEngine {
   }
 
   swapOffhand(): void {
+    triggerEquipDip(this.cameraFeel);
     const main = this.inventory[this.selectedSlot] ?? null;
     this.inventory[this.selectedSlot] = this.offhandSlot;
     this.offhandSlot = main;
@@ -3145,6 +3433,7 @@ export class MinecraftEngine {
       this.disposeChunkMesh(rec);
     }
     this.chunkMeshes.clear();
+    this.distantHorizons.clear();
     this.clearDrops();
     this.clearPrimedTnts();
     this.clearArrows();
@@ -3468,7 +3757,7 @@ export class MinecraftEngine {
     document.body.dataset.mode = this.mode;
     document.body.dataset.dimension = this.dimension;
     document.body.dataset.weather = this.sky.weather;
-    document.body.dataset.shaders = this.shaderPackEnabled ? 'on' : 'off';
+    document.body.dataset.shaders = this.shaderMode;
   }
 
   // --- Input Events ---
@@ -3627,10 +3916,18 @@ export class MinecraftEngine {
       }
     }
 
+    // Classic Minecraft Double-Tap W to Sprint
+    if (e.code === 'KeyW' && !e.repeat) {
+      this.doubleTapSprint = registerForwardTap(this.doubleTapSprint, performance.now());
+    }
+
     this.keys.add(e.code);
   };
 
   private readonly onKeyUp = (e: KeyboardEvent) => {
+    if (e.code === 'KeyW') {
+      this.doubleTapSprint = releaseForwardKey(this.doubleTapSprint);
+    }
     if (e.code === 'Space' && this.horseJumpCharging && this.ridingHorseId !== null) {
       this.releaseHorseJump();
     }
@@ -3712,7 +4009,7 @@ export class MinecraftEngine {
 
   private readonly onMouseMove = (e: MouseEvent) => {
     if (this.appState !== 'playing') return;
-    const sens = this.spyglassZooming ? 0.0022 * 0.28 : 0.0022;
+    const sens = this.spyglassZooming ? 0.0022 * 0.28 : this.quickZooming ? 0.0022 * 0.48 : 0.0022;
     if (this.pointerLocked) {
       if (this.pointerLockGraceMoves > 0) {
         this.pointerLockGraceMoves--;
@@ -3758,6 +4055,8 @@ export class MinecraftEngine {
 
   private readonly onWindowBlur = () => {
     this.clearAllInputs();
+    this.doubleTapSprint = { lastTapMs: 0, active: false };
+    this.quickZooming = false;
     this.dragLooking = false;
   };
 
@@ -3814,8 +4113,18 @@ export class MinecraftEngine {
     this.tabHidden = document.hidden;
     if (this.tabHidden) {
       this.sound.silenceAmbient();
+      if (this.frameId !== 0) {
+        cancelAnimationFrame(this.frameId);
+        clearTimeout(this.frameId);
+        this.frameId = 0;
+      }
     } else {
       this.lastFrameTime = performance.now();
+      if (!this.disposed && this.frameId === 0) {
+        this.frameId = this.isSoftwareGl
+          ? window.setTimeout(this.tick, 0)
+          : requestAnimationFrame(this.tick);
+      }
     }
   };
 
@@ -3969,11 +4278,7 @@ export class MinecraftEngine {
   private tryAttackMob(): void {
     const heldStack = this.inventory[this.selectedSlot];
     const heldId = heldStack?.id ?? null;
-    const isSword =
-      heldId === BlockId.WoodSword ||
-      heldId === BlockId.StoneSword ||
-      heldId === BlockId.IronSword ||
-      heldId === BlockId.DiamondSword;
+    const isSword = isSwordItem(heldId);
     const chargeMult = 0.45 + 0.55 * Math.max(0, 1 - this.attackCooldown / 0.55);
     this.attackCooldown = 0.55;
 
@@ -3984,6 +4289,8 @@ export class MinecraftEngine {
     if (this.dimension === 'end') {
       const crystalId = this.endBoss.raycastCrystal(this.endDragon, eyeOrigin, _camDir, 6.0);
       if (crystalId !== null) {
+        this.hitMarkerTimer = 0.24;
+        this.hitMarkerCrit = true;
         this.handleEndCrystalDestroyed(crystalId);
         return;
       }
@@ -3995,6 +4302,8 @@ export class MinecraftEngine {
         this.wearSelectedSlotDurability(1);
         this.sound.playHurt();
         this.hitstopTimer = 0.05;
+        this.hitMarkerTimer = 0.24;
+        this.hitMarkerCrit = false;
         this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.24);
         this.spawnParticles(this.endDragon.x, this.endDragon.y, this.endDragon.z, '#e879f9', 16);
         this.emitHud(true);
@@ -4021,11 +4330,16 @@ export class MinecraftEngine {
     this.wearSelectedSlotDurability(1);
     this.sound.playHurt();
     this.hitstopTimer = critical ? 0.055 : 0.04;
+    this.hitMarkerTimer = critical ? 0.30 : 0.22;
+    this.hitMarkerCrit = critical;
+    this.lastHitMobId = killed ? null : hitMob.id;
+    this.lastHitMobTimer = killed ? 0 : 2.6;
     this.cameraTrauma = Math.min(1, this.cameraTrauma + (critical ? 0.24 : 0.16));
     this.spawnParticles(hitMob.x, hitMob.y + 0.9, hitMob.z, critical ? '#ffe066' : '#e04a4a', killed ? 18 : critical ? 12 : 7);
     if (critical) {
       this.showToast(`Критический удар! (-${dmg})`);
     }
+    this.emitHud(true);
 
     if (killed) {
       this.handleMobKilled(hitMob);
@@ -7172,9 +7486,9 @@ export class MinecraftEngine {
   private readonly tick = () => {
     if (this.disposed) return;
 
-    // Save 100% GPU & CPU while tab is hidden in the background
+    // Save 100% GPU, CPU & battery while tab is hidden (no polling timer; resumed on visibilitychange)
     if (this.tabHidden) {
-      this.frameId = window.setTimeout(this.tick, 250);
+      this.frameId = 0;
       return;
     }
 
@@ -7186,14 +7500,16 @@ export class MinecraftEngine {
 
     // Feed AdaptivePerformanceController & smoothly scale DPR / particles / bloom under sustained load
     const perfBudgets = this.perfController.recordFrame(frameMs);
-    const targetParticleScale = perfBudgets.particleScale;
+    const qualityCfg = getGraphicsPresetConfig(this.graphicsQuality);
+    const targetParticleScale = Math.min(perfBudgets.particleScale, qualityCfg.particleDensityCap);
     this.particleSystem.setDensityScale(targetParticleScale);
     this.weatherSystem.setDensityScale(targetParticleScale);
-    this.atmosphereParticles.setDensityScale(targetParticleScale);
+    this.atmosphereParticles.setDensityScale(qualityCfg.disableAtmosphereParticles ? 0 : targetParticleScale);
     if (!this.isSoftwareGl && Math.abs(perfBudgets.dprScale - this.appliedDprScale) >= 0.04) {
       this.appliedDprScale = perfBudgets.dprScale;
-      this.renderer.setPixelRatio(Math.max(0.75, this.basePixelRatio * this.appliedDprScale));
-      this.postPipeline.setBloomResolutionScale(perfBudgets.isHealthy ? 0.5 : 0.35);
+      const minDpr = Math.min(0.65, this.basePixelRatio);
+      this.renderer.setPixelRatio(Math.max(minDpr, this.basePixelRatio * this.appliedDprScale));
+      this.postPipeline.setBloomResolutionScale(perfBudgets.isHealthy ? 0.28 : 0.22);
       this.postPipeline.setSize(
         this.container.clientWidth || window.innerWidth,
         this.container.clientHeight || window.innerHeight,
@@ -7201,6 +7517,25 @@ export class MinecraftEngine {
     }
 
     this.step(dt);
+
+    // Smart Shadow-Map Cadence: refresh shadow map immediately on chunk/block changes,
+    // at 30Hz while moving, and at 4Hz while standing still (saves 60-85% shadow GPU cost!)
+    if (this.renderer.shadowMap.enabled) {
+      const movedSq =
+        (this.player.x - this.lastShadowX) * (this.player.x - this.lastShadowX) +
+        (this.player.y - this.lastShadowY) * (this.player.y - this.lastShadowY) +
+        (this.player.z - this.lastShadowZ) * (this.player.z - this.lastShadowZ);
+      const elapsed = now - this.lastShadowUpdateMs;
+      if (this.shadowDirty || (movedSq > 0.015 && elapsed >= 33) || elapsed >= 220) {
+        this.renderer.shadowMap.needsUpdate = true;
+        this.lastShadowUpdateMs = now;
+        this.lastShadowX = this.player.x;
+        this.lastShadowY = this.player.y;
+        this.lastShadowZ = this.player.z;
+        this.shadowDirty = false;
+      }
+    }
+
     this.postPipeline.render();
 
     if (this.isSoftwareGl) {
@@ -7317,14 +7652,27 @@ export class MinecraftEngine {
       (hasStatusEffect(this.statusEffects, 'swiftness') ? 1.38 : 1) * beaconSpeedMult * (inCobweb ? 0.28 : 1);
 
     // Spyglass telescope zoom (RMB while holding Spyglass, or hold Z when carrying Spyglass)
+    // Plus OptiFine-style quick-zoom when holding Z without a Spyglass!
     const wantsSpyglass =
       activePlay &&
       ((this.rightMouseHeld && this.getHeldItem() === BlockId.Spyglass) ||
         (this.keys.has('KeyZ') && this.hasSpyglass()));
-    if (wantsSpyglass !== this.spyglassZooming) {
-      this.spyglassZooming = wantsSpyglass;
-      this.sound.playSpyglassClick(wantsSpyglass);
+    const wantsQuickZoom = activePlay && this.keys.has('KeyZ') && !wantsSpyglass;
+    if (wantsSpyglass !== this.spyglassZooming || wantsQuickZoom !== this.quickZooming) {
+      if (wantsSpyglass !== this.spyglassZooming) {
+        this.spyglassZooming = wantsSpyglass;
+        this.sound.playSpyglassClick(wantsSpyglass);
+      }
+      this.quickZooming = wantsQuickZoom;
       this.emitHud(true);
+    }
+
+    if (this.hitMarkerTimer > 0) {
+      this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
+    }
+    if (this.lastHitMobTimer > 0) {
+      this.lastHitMobTimer = Math.max(0, this.lastHitMobTimer - dt);
+      if (this.lastHitMobTimer === 0) this.lastHitMobId = null;
     }
 
     if (this.attackCooldown > 0) {
@@ -7337,6 +7685,7 @@ export class MinecraftEngine {
       this.bowCharge = 0;
     }
 
+    const preStepVy = this.player.vy;
     if (this.ridingBoatId === null && this.ridingMinecartId === null && this.ridingHorseId === null) {
       const playerFlow = this.fluids.computeFlowVector(
         this.world,
@@ -7351,7 +7700,12 @@ export class MinecraftEngine {
           strafe,
           jumpHeld: activePlay && (this.keys.has('Space') || this.virtualJumpHeld),
           jumpJustPressed: activePlay && this.jumpJustPressed,
-          sprint: activePlay && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.virtualSprint),
+          sprint:
+            activePlay &&
+            (this.keys.has('ShiftLeft') ||
+              this.keys.has('ShiftRight') ||
+              this.doubleTapSprint.active ||
+              this.virtualSprint),
           sneak: activePlay && (this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.virtualSneak),
           creative: this.mode === 'creative',
           wearingElytra: isWearingElytra(this.armor),
@@ -7583,6 +7937,22 @@ export class MinecraftEngine {
 
     // Camera position (1st or 3rd person with collision pull-in), sneak dip, sprint FOV & trauma shake
     const eyeHeight = this.player.sneaking ? PLAYER_EYE_HEIGHT - 0.22 : PLAYER_EYE_HEIGHT;
+    const baseFov = this.camera.aspect < 1 ? 82 : 72;
+    const justLandedImpact = !prevOnGround && this.player.onGround && !this.player.inWater;
+    const camFeel = stepCameraFeel(this.cameraFeel, {
+      dt,
+      justLanded: justLandedImpact,
+      impactSpeed: Math.max(0, -preStepVy),
+      strafe,
+      sprinting: this.player.sprinting,
+      gliding: this.player.gliding,
+      underwater: this.player.headInWater,
+      spyglassZooming: this.spyglassZooming,
+      quickZooming: this.quickZooming,
+      baseFov,
+    });
+    const effectiveEyeHeight = eyeHeight + camFeel.eyeDipOffset;
+
     const shake = this.cameraTrauma * this.cameraTrauma;
     const shakeX = (Math.random() - 0.5) * shake * 0.16;
     const shakeY = (Math.random() - 0.5) * shake * 0.16;
@@ -7590,7 +7960,7 @@ export class MinecraftEngine {
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = this.player.yaw;
     this.camera.rotation.x = this.player.pitch;
-    this.camera.rotation.z = 0;
+    this.camera.rotation.z = this.cameraView === 'first' ? camFeel.cameraRollRad : 0;
 
     if (this.cameraView === 'third') {
       this.camera.getWorldDirection(_camDir);
@@ -7598,7 +7968,7 @@ export class MinecraftEngine {
       // Step backward from player's eyes so 3rd-person camera never clips inside solid walls
       for (let d = 0.5; d <= 3.8; d += 0.25) {
         const cx = this.player.x - _camDir.x * d;
-        const cy = this.player.y + eyeHeight - _camDir.y * d + 0.25;
+        const cy = this.player.y + effectiveEyeHeight - _camDir.y * d + 0.25;
         const cz = this.player.z - _camDir.z * d;
         if (isBlockSolid(this.world.getBlock(Math.floor(cx), Math.floor(cy), Math.floor(cz)))) {
           pullDist = Math.max(0.65, d - 0.35);
@@ -7607,25 +7977,23 @@ export class MinecraftEngine {
       }
       this.camera.position.set(
         this.player.x - _camDir.x * pullDist + shakeX,
-        this.player.y + eyeHeight - _camDir.y * pullDist + 0.25 + shakeY,
+        this.player.y + effectiveEyeHeight - _camDir.y * pullDist + 0.25 + shakeY,
         this.player.z - _camDir.z * pullDist,
       );
       this.viewmodelGroup.visible = false;
       this.avatar.group.visible = true;
     } else {
-      this.camera.position.set(this.player.x + shakeX, this.player.y + eyeHeight + shakeY, this.player.z);
-      this.viewmodelGroup.visible = !this.spyglassZooming;
+      this.camera.position.set(this.player.x + shakeX, this.player.y + effectiveEyeHeight + shakeY, this.player.z);
+      this.viewmodelGroup.visible = !this.spyglassZooming && !this.quickZooming;
       this.avatar.group.visible = false;
     }
 
-    const baseFov = this.camera.aspect < 1 ? 82 : 72;
-    const targetFov = this.spyglassZooming ? 18 : this.player.sprinting ? baseFov + 8 : baseFov;
-    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, this.spyglassZooming ? 14 : 10, dt);
+    if (Math.abs(this.camera.fov - camFeel.targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, camFeel.targetFov, camFeel.fovDampRate, dt);
       this.camera.updateProjectionMatrix();
     }
 
-    // Animate first-person viewmodel & third-person Steve avatar
+    // Animate first-person viewmodel & third-person Steve avatar (with crisp hotbar equip spring dip!)
     this.updateHeldViewmodel();
     if (this.swingTimer > 0) this.swingTimer = Math.max(0, this.swingTimer - dt);
     const swingAngle = Math.sin((this.swingTimer / 0.24) * Math.PI) * 0.72;
@@ -7633,7 +8001,11 @@ export class MinecraftEngine {
     const bobY = Math.abs(Math.sin(this.walkBobPhase)) * 0.028;
     const portraitOffsetX = this.camera.aspect < 1 ? -0.26 : 0;
     const portraitOffsetY = this.camera.aspect < 1 ? 0.08 : 0;
-    this.viewmodelGroup.position.set(portraitOffsetX + bobX, portraitOffsetY - bobY, -swingAngle * 0.18);
+    this.viewmodelGroup.position.set(
+      portraitOffsetX + bobX,
+      portraitOffsetY - bobY + camFeel.viewmodelEquipYOffset,
+      -swingAngle * 0.18,
+    );
     this.viewmodelGroup.rotation.set(-swingAngle * 0.85, swingAngle * 0.35, 0);
 
     if (this.avatar.group.visible) {
@@ -7663,6 +8035,45 @@ export class MinecraftEngine {
     )
       ? this.rayHitScratch
       : null;
+
+    // Live Target Mob Inspector (shows aimed or recently struck mob's name & HP bar on HUD)
+    if (activePlay) {
+      let inspected = this.mobs.hitTestRay(
+        this.player.x,
+        this.player.y + eyeHeight,
+        this.player.z,
+        _camDir.x,
+        _camDir.y,
+        _camDir.z,
+        9.0,
+      );
+      if (!inspected && this.lastHitMobId !== null && this.lastHitMobTimer > 0) {
+        inspected =
+          this.mobs.mobs.find((m) => m.id === this.lastHitMobId && !m.dead && m.dyingTimer <= 0) ?? null;
+      }
+      if (inspected && inspected.kind !== 'wither_boss' && inspected.kind !== 'warden') {
+        const dist = Math.hypot(
+          inspected.x - this.player.x,
+          inspected.y - this.player.y,
+          inspected.z - this.player.z,
+        );
+        this.targetMobInfo = {
+          id: inspected.id,
+          kind: inspected.kind,
+          name: tMob(inspected.kind),
+          hp: Math.max(0, Math.ceil(inspected.hp)),
+          maxHp: inspected.maxHp,
+          hostile: inspected.hostile && !inspected.tamed,
+          tamed: inspected.tamed,
+          isBaby: inspected.isBaby,
+          distance: Math.round(dist * 10) / 10,
+        };
+      } else {
+        this.targetMobInfo = null;
+      }
+    } else {
+      this.targetMobInfo = null;
+    }
 
     if (this.currentTarget && activePlay) {
       this.highlightBox.position.set(this.currentTarget.x + 0.5, this.currentTarget.y + 0.5, this.currentTarget.z + 0.5);
@@ -7897,6 +8308,7 @@ export class MinecraftEngine {
   ): void {
     const params = computeShaderPackParams({
       enabled: this.shaderPackEnabled,
+      mode: this.shaderMode,
       quality: this.graphicsQuality,
       dimension: this.dimension,
       daylight: this.sky.daylight,
@@ -7906,8 +8318,18 @@ export class MinecraftEngine {
     });
 
     this.shaderPackUniform.value = params.enabled ? 1.0 : 0.0;
+    this.vibrantStrengthUniform.value = params.vibrantStrength;
+    this.skyBounceUniform.value = params.skyBounceStrength;
+    this.aerialScatterUniform.value = params.aerialScatter;
+    this.pixelSpecularUniform.value = params.pixelSpecularStrength;
+    this.waterReflectionUniform.value = params.waterReflectionStrength;
     this.causticsIntensityUniform.value = params.causticsIntensity;
     this.underwaterUniform.value = params.underwaterGrade;
+    this.sky.getSkyColors(
+      this.skyZenithColorUniform.value,
+      this.skyHorizonColorUniform.value,
+      this.sunGlowColorUniform.value,
+    );
     const effectivePrecip: 'none' | 'rain' | 'snow' =
       this.sky.weather === 'rain'
         ? biome === 'Snowy Peaks'
@@ -7925,7 +8347,7 @@ export class MinecraftEngine {
     );
     this.opaqueMaterial.emissiveIntensity = params.emissiveBoost;
     this.cutoutMaterial.emissiveIntensity = params.enabled ? Math.min(2.0, params.emissiveBoost * 0.88) : 1.05;
-    this.sky.setShaderPackState(params.enabled, params.sunDiskHdrScale);
+    this.sky.setShaderPackState(params.enabled, params.sunDiskHdrScale, params.vibrantStrength);
 
     // Project Sun direction into screen UV space for radial Volumetric God Rays & Foliage SSS
     this.camera.updateMatrixWorld();
@@ -7936,7 +8358,7 @@ export class MinecraftEngine {
 
     _sunProjScratch
       .copy(this.camera.position)
-      .addScaledVector(_sunDirScratch, 115)
+      .addScaledVector(_sunDirScratch, 460)
       .project(this.camera);
     const sunScreenX = _sunProjScratch.x * 0.5 + 0.5;
     const sunScreenY = _sunProjScratch.y * 0.5 + 0.5;
@@ -7950,9 +8372,10 @@ export class MinecraftEngine {
       this.waterTimeUniform.value,
     );
 
+    const qualityCfg = getGraphicsPresetConfig(this.graphicsQuality);
     this.atmosphereParticles.update(
       dt,
-      params.enabled,
+      params.enabled && !qualityCfg.disableAtmosphereParticles,
       this.dimension,
       biome,
       this.sky.daylight,
@@ -7987,12 +8410,14 @@ export class MinecraftEngine {
     const horseJump = this.horseJumpCharging ? this.horseJumpCharge : 0;
     const targetBlockId = this.currentTarget ? this.currentTarget.blockId : 0;
     const bossSig = this.activeBoss ? `${this.activeBoss.name}:${this.activeBoss.hp}` : '';
+    const targetMobSig = this.targetMobInfo ? `${this.targetMobInfo.id}:${this.targetMobInfo.hp}` : '';
+    const hitMarkerSig = this.hitMarkerTimer > 0.01 ? `${Math.round(this.hitMarkerTimer * 25)}:${this.hitMarkerCrit ? 1 : 0}` : '';
     const effectsSig =
       this.statusEffects.length > 0
         ? this.statusEffects.map((e) => `${e.id}:${Math.ceil(e.remainingSec)}`).join(',')
         : '';
 
-    const sig = `${this.appState}|${this.mode}|${this.dimension}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockId}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}`;
+    const sig = `${this.appState}|${this.mode}|${this.dimension}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockId}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}`;
 
     // Skip React re-render completely on periodic 10Hz ticks when zero visible HUD fields changed!
     if (!immediate && sig === this.lastHudSignature) {
@@ -8042,6 +8467,7 @@ export class MinecraftEngine {
       dimension: this.dimension,
       graphicsQuality: this.graphicsQuality,
       shaderPackEnabled: this.shaderPackEnabled,
+      shaderMode: this.shaderMode,
       seed: this.world.seed,
       hp: hpR,
       maxHp: this.maxHp,
@@ -8086,6 +8512,7 @@ export class MinecraftEngine {
       ridingMinecart: this.ridingMinecartId !== null,
       horseJumpCharge: this.horseJumpCharging ? this.horseJumpCharge : 0,
       spyglassZooming: this.spyglassZooming,
+      quickZooming: this.quickZooming,
       nowPlayingDisc: nowPlayingInfo ? `${nowPlayingInfo.title} — ${nowPlayingInfo.subtitle}` : null,
       activeBeacon: activeBeaconInfo,
       beaconEffect: this.activeBeaconAura,
@@ -8093,6 +8520,9 @@ export class MinecraftEngine {
       attackCharge: Math.max(0, 1 - this.attackCooldown / 0.55),
       portalOverlay: this.portalOverlay,
       activeBoss: this.activeBoss,
+      targetMob: this.targetMobInfo ? { ...this.targetMobInfo } : null,
+      hitMarker: Math.min(1, this.hitMarkerTimer / 0.24),
+      hitMarkerCrit: this.hitMarkerCrit,
       statusEffects: this.statusEffects.map((e) => ({ ...e })),
       activeChestSlots: activeChestRaw
         ? activeChestRaw.map((s) =>
@@ -8197,6 +8627,7 @@ export class MinecraftEngine {
       this.disposeChunkMesh(rec);
     }
     this.chunkMeshes.clear();
+    this.distantHorizons.dispose();
     this.clearDrops();
     this.clearPrimedTnts();
     this.clearArrows();

@@ -88,10 +88,13 @@ export function getBlockEmission(id: BlockId): number {
   return BLOCK_EMISSION_LUT[id & 255];
 }
 
+// Track highest dirty index written to POOLED_BLOCK_LEVELS so consecutive dark chunks skip clearing altogether
+let lastBlockLightDirtyEnd = GRID_TOTAL;
+
 /**
  * Computes BOTH a chunk's 3D BFS block-light field (0..15) AND 3D skylight field (0..15)
- * using 3x3 chunk prefetch LUTs, partial-slice clearing, frontier-gated skylight BFS,
- * and zero-GC pooled typed buffers.
+ * using 3x3 chunk prefetch LUTs, emissive Y-band skipping, dirty-range clearing,
+ * frontier-gated skylight BFS, and zero-GC pooled typed buffers.
  */
 export function computeChunkBlockLight(world: VoxelWorld, cx: number, cz: number): ChunkLightGrid {
   const isNether = world.dimension === 'nether';
@@ -99,6 +102,8 @@ export function computeChunkBlockLight(world: VoxelWorld, cx: number, cz: number
 
   // Prefetch 3x3 neighbor chunk Uint8Arrays ONCE (eliminates ~50,000 Map.get() calls per chunk!)
   let maxY = 1;
+  let haloMinEmY = CHUNK_HEIGHT;
+  let haloMaxEmY = -1;
   let nSlot = 0;
   for (let dz = -1; dz <= 1; dz++) {
     for (let dx = -1; dx <= 1; dx++) {
@@ -106,6 +111,10 @@ export function computeChunkBlockLight(world: VoxelWorld, cx: number, cz: number
       if (ch) {
         LIGHT_NEIGHBORS[nSlot] = ch.blocks;
         if (ch.maxNonAirY > maxY) maxY = ch.maxNonAirY;
+        if (ch.maxEmissiveY >= ch.minEmissiveY) {
+          if (ch.minEmissiveY < haloMinEmY) haloMinEmY = ch.minEmissiveY;
+          if (ch.maxEmissiveY > haloMaxEmY) haloMaxEmY = ch.maxEmissiveY;
+        }
       } else {
         LIGHT_NEIGHBORS[nSlot] = null;
       }
@@ -117,72 +126,78 @@ export function computeChunkBlockLight(world: VoxelWorld, cx: number, cz: number
   const topY = Math.min(CHUNK_HEIGHT - 1, scanTop + 1);
   const activeClearEnd = Math.min(GRID_TOTAL, (topY + 2) * GRID_SLICE);
 
-  // Only clear active vertical layers (skips empty upper sky layers!)
-  POOLED_BLOCK_LEVELS.fill(0, 0, activeClearEnd);
-  if (activeClearEnd < GRID_TOTAL) {
-    // Ensure upper block-light layers stay zeroed only if previously dirty — fill full only when needed
-    POOLED_BLOCK_LEVELS.fill(0, activeClearEnd);
+  // Only zero previously dirtied block-light range (O(0) across consecutive emitter-free chunks!)
+  if (lastBlockLightDirtyEnd > 0) {
+    POOLED_BLOCK_LEVELS.fill(0, 0, lastBlockLightDirtyEnd);
+    lastBlockLightDirtyEnd = 0;
   }
   POOLED_SKY_LEVELS.fill(isNether ? 5 : 0, 0, activeClearEnd);
 
-  // 1. Seed 3D BFS Block Light (Torches, Lanterns, Glowstone, Lava, Nether Portal, etc.)
-  let head = 0;
-  let tail = 0;
+  // 1. Seed & propagate 3D BFS Block Light ONLY inside the exact vertical band containing emissives!
+  if (haloMaxEmY >= haloMinEmY) {
+    let head = 0;
+    let tail = 0;
+    let maxTouchedIdx = 0;
+    const emStartY = haloMinEmY < 0 ? 0 : haloMinEmY;
+    const emEndY = haloMaxEmY > scanTop ? scanTop : haloMaxEmY;
 
-  for (let y = 0; y <= scanTop; y++) {
-    const yOff = y * GRID_SLICE;
-    const yShift = y << 8;
-    for (let gz = 0; gz < GRID_W; gz++) {
-      const dz3 = GZ_TO_DZ3[gz];
-      const lz4 = GZ_TO_LZ4[gz];
-      const zOff = yOff + gz * GRID_W;
-      for (let gx = 0; gx < GRID_W; gx++) {
-        const chBlocks = LIGHT_NEIGHBORS[dz3 + GX_TO_DX[gx]];
-        if (!chBlocks) continue;
-        const id = chBlocks[yShift | lz4 | GX_TO_LX[gx]];
-        if (id === 0) continue;
-        const em = BLOCK_EMISSION_LUT[id];
-        if (em > 0) {
-          const idx = zOff + gx;
-          POOLED_BLOCK_LEVELS[idx] = em;
-          POOLED_QUEUE[tail++] = idx;
+    for (let y = emStartY; y <= emEndY; y++) {
+      const yOff = y * GRID_SLICE;
+      const yShift = y << 8;
+      for (let gz = 0; gz < GRID_W; gz++) {
+        const dz3 = GZ_TO_DZ3[gz];
+        const lz4 = GZ_TO_LZ4[gz];
+        const zOff = yOff + gz * GRID_W;
+        for (let gx = 0; gx < GRID_W; gx++) {
+          const chBlocks = LIGHT_NEIGHBORS[dz3 + GX_TO_DX[gx]];
+          if (!chBlocks) continue;
+          const id = chBlocks[yShift | lz4 | GX_TO_LX[gx]];
+          if (id === 0) continue;
+          const em = BLOCK_EMISSION_LUT[id];
+          if (em > 0) {
+            const idx = zOff + gx;
+            POOLED_BLOCK_LEVELS[idx] = em;
+            POOLED_QUEUE[tail++] = idx;
+            if (idx > maxTouchedIdx) maxTouchedIdx = idx;
+          }
         }
       }
     }
-  }
 
-  // Early-exit entire block-light BFS if chunk halo contains zero light emitters!
-  if (tail > 0) {
-    while (head < tail) {
-      const idx = POOLED_QUEUE[head++];
-      const curLvl = POOLED_BLOCK_LEVELS[idx];
-      if (curLvl <= 1) continue;
+    if (tail > 0) {
+      while (head < tail) {
+        const idx = POOLED_QUEUE[head++];
+        const curLvl = POOLED_BLOCK_LEVELS[idx];
+        if (curLvl <= 1) continue;
 
-      const y = (idx / GRID_SLICE) | 0;
-      const rem = idx - y * GRID_SLICE;
-      const gz = (rem / GRID_W) | 0;
-      const gx = rem - gz * GRID_W;
-      const nextLvl = curLvl - 1;
+        const y = (idx / GRID_SLICE) | 0;
+        const rem = idx - y * GRID_SLICE;
+        const gz = (rem / GRID_W) | 0;
+        const gx = rem - gz * GRID_W;
+        const nextLvl = curLvl - 1;
 
-      for (let d = 0; d < 6; d++) {
-        const nx = gx + DIRS_X[d];
-        const ny = y + DIRS_Y[d];
-        const nz = gz + DIRS_Z[d];
-        if (nx < 0 || nx >= GRID_W || nz < 0 || nz >= GRID_W || ny < 0 || ny >= CHUNK_HEIGHT) {
-          continue;
+        for (let d = 0; d < 6; d++) {
+          const nx = gx + DIRS_X[d];
+          const ny = y + DIRS_Y[d];
+          const nz = gz + DIRS_Z[d];
+          if (nx < 0 || nx >= GRID_W || nz < 0 || nz >= GRID_W || ny < 0 || ny >= CHUNK_HEIGHT) {
+            continue;
+          }
+          const nIdx = idx + DIR_STRIDE[d];
+          if (POOLED_BLOCK_LEVELS[nIdx] >= nextLvl) continue;
+
+          const chBlocks = LIGHT_NEIGHBORS[GZ_TO_DZ3[nz] + GX_TO_DX[nx]];
+          if (chBlocks) {
+            const nid = chBlocks[(ny << 8) | GZ_TO_LZ4[nz] | GX_TO_LX[nx]];
+            if (BLOCK_OPAQUE_LUT[nid] === 1) continue;
+          }
+
+          POOLED_BLOCK_LEVELS[nIdx] = nextLvl;
+          POOLED_QUEUE[tail++] = nIdx;
+          if (nIdx > maxTouchedIdx) maxTouchedIdx = nIdx;
         }
-        const nIdx = idx + DIR_STRIDE[d];
-        if (POOLED_BLOCK_LEVELS[nIdx] >= nextLvl) continue;
-
-        const chBlocks = LIGHT_NEIGHBORS[GZ_TO_DZ3[nz] + GX_TO_DX[nx]];
-        if (chBlocks) {
-          const nid = chBlocks[(ny << 8) | GZ_TO_LZ4[nz] | GX_TO_LX[nx]];
-          if (BLOCK_OPAQUE_LUT[nid] === 1) continue;
-        }
-
-        POOLED_BLOCK_LEVELS[nIdx] = nextLvl;
-        POOLED_QUEUE[tail++] = nIdx;
       }
+      lastBlockLightDirtyEnd = Math.min(GRID_TOTAL, maxTouchedIdx + 1);
     }
   }
 

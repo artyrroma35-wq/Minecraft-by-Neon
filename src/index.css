@@ -215,6 +215,35 @@
   animation: mcPickupFeedIn 280ms cubic-bezier(0.22, 1.2, 0.36, 1) forwards;
 }
 
+@keyframes mcHeartJitter {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  25% {
+    transform: translateY(-1.5px);
+  }
+  75% {
+    transform: translateY(1px);
+  }
+}
+
+@keyframes mcLowHpVignette {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.mc-heart-low {
+  animation: mcHeartJitter 420ms steps(2, end) infinite;
+}
+
+.mc-low-hp-pulse {
+  animation: mcLowHpVignette 1.15s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mc-splash {
     animation: none;
@@ -222,7 +251,9 @@
   }
   .mc-pickup-pop,
   .mc-pickup-ring,
-  .mc-pickup-feed-item {
+  .mc-pickup-feed-item,
+  .mc-heart-low,
+  .mc-low-hp-pulse {
     animation: none;
   }
 }

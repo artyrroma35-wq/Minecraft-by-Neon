@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { GameMode } from '../engine/MinecraftEngine';
+import { pickTitleSplash } from '../game/gameplayPolish';
 
 interface TitleScreenProps {
   initialMode: GameMode;
@@ -14,7 +15,7 @@ interface TitleScreenProps {
 
 const PRESET_SEEDS = ['MINECRAFT-42', 'EMERALD-VALLEY', 'FROST-PEAKS', 'DESERT-OASIS'];
 
-export function TitleScreen({
+export const TitleScreen = memo(function TitleScreen({
   initialMode,
   initialSeed,
   hasSave,
@@ -141,7 +142,7 @@ export function TitleScreen({
             className="mc-splash font-pixel text-[11px] sm:text-sm md:text-base text-[#ffff44] mc-text-shadow absolute right-1 sm:-right-8 -bottom-5 whitespace-nowrap"
             aria-hidden="true"
           >
-            Полное издание · 7 дополнений!
+            {pickTitleSplash(seedIdx)}
           </span>
         </div>
       </div>
@@ -230,9 +231,9 @@ export function TitleScreen({
           Крестовина — ходьба · Свайп — обзор · Копать / Ставить / Прыжок
         </span>
         <span className="hidden sm:inline">
-          WASD Ходьба · Пробел Прыжок · ЛКМ Добыть · ПКМ Ставить · E Инвентарь · M Карта · T Чат · Esc Пауза
+          WASD Ходьба (2×W Бег) · Пробел Прыжок · ЛКМ/ПКМ Действия · Z Зум · E Инвентарь · M Карта · Esc Пауза
         </span>
       </p>
     </div>
   );
-}
+});

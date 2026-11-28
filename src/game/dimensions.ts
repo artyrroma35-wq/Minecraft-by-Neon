@@ -1,7 +1,7 @@
 import { BlockId } from './blocks';
 
 export type DimensionId = 'overworld' | 'nether' | 'end';
-export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
+export type GraphicsQuality = 'ultra_lite' | 'low' | 'medium' | 'high' | 'ultra';
 
 export interface GraphicsPresetConfig {
   quality: GraphicsQuality;
@@ -14,13 +14,31 @@ export interface GraphicsPresetConfig {
   foliageSway: boolean;
   waterReflections: boolean;
   environmentIntensity: number;
+  disableShaders: boolean;
+  particleDensityCap: number;
+  disableAtmosphereParticles: boolean;
 }
 
 export const GRAPHICS_PRESETS: Record<GraphicsQuality, GraphicsPresetConfig> = {
+  ultra_lite: {
+    quality: 'ultra_lite',
+    label: 'Ultra Lite',
+    renderDistance: 2,
+    shadows: false,
+    shadowMapSize: 512,
+    pixelRatioCap: 0.75,
+    cloudCount: 0,
+    foliageSway: false,
+    waterReflections: false,
+    environmentIntensity: 0.14,
+    disableShaders: true,
+    particleDensityCap: 0.25,
+    disableAtmosphereParticles: true,
+  },
   low: {
     quality: 'low',
     label: 'Low',
-    renderDistance: 2,
+    renderDistance: 4,
     shadows: false,
     shadowMapSize: 1024,
     pixelRatioCap: 1.0,
@@ -28,42 +46,54 @@ export const GRAPHICS_PRESETS: Record<GraphicsQuality, GraphicsPresetConfig> = {
     foliageSway: false,
     waterReflections: false,
     environmentIntensity: 0.26,
+    disableShaders: false,
+    particleDensityCap: 0.6,
+    disableAtmosphereParticles: false,
   },
   medium: {
     quality: 'medium',
     label: 'Medium',
-    renderDistance: 3,
+    renderDistance: 8,
     shadows: true,
     shadowMapSize: 1024,
-    pixelRatioCap: 1.5,
+    pixelRatioCap: 1.15,
     cloudCount: 28,
     foliageSway: true,
     waterReflections: true,
     environmentIntensity: 0.34,
+    disableShaders: false,
+    particleDensityCap: 0.85,
+    disableAtmosphereParticles: false,
   },
   high: {
     quality: 'high',
     label: 'High',
-    renderDistance: 4,
+    renderDistance: 16,
     shadows: true,
-    shadowMapSize: 2048,
-    pixelRatioCap: 2.0,
+    shadowMapSize: 1536,
+    pixelRatioCap: 1.3,
     cloudCount: 40,
     foliageSway: true,
     waterReflections: true,
     environmentIntensity: 0.42,
+    disableShaders: false,
+    particleDensityCap: 1.0,
+    disableAtmosphereParticles: false,
   },
   ultra: {
     quality: 'ultra',
     label: 'Ultra',
-    renderDistance: 5,
+    renderDistance: 32,
     shadows: true,
-    shadowMapSize: 2048,
-    pixelRatioCap: 2.0,
+    shadowMapSize: 1536,
+    pixelRatioCap: 1.35,
     cloudCount: 54,
     foliageSway: true,
     waterReflections: true,
     environmentIntensity: 0.5,
+    disableShaders: false,
+    particleDensityCap: 1.0,
+    disableAtmosphereParticles: false,
   },
 };
 

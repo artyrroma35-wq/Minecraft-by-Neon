@@ -17,6 +17,7 @@ import {
   isAllowedRequestOrigin,
   securityHeadersMiddleware,
 } from './src/middleware/security.ts';
+import { compressionMiddleware } from './src/middleware/compression.ts';
 import { getOrCreateUser } from './src/db/users.ts';
 import {
   QuotaExceededError,
@@ -116,6 +117,7 @@ async function startServer(): Promise<void> {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(securityHeadersMiddleware);
+  app.use(compressionMiddleware);
 
   // Strict 64 KB default JSON limit; 5 MB is allowed ONLY on POST /api/cloud/worlds
   const smallJsonParser = express.json({ limit: '64kb' });
@@ -489,8 +491,27 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+        etag: true,
+      }),
+    );
+    app.use(
+      express.static(distDir, {
+        maxAge: '1h',
+        etag: true,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

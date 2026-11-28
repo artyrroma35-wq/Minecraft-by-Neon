@@ -1,5 +1,6 @@
 import {
   BFLAG_MINIMAP_SKIP,
+  BLOCK_EMISSION_LUT,
   BLOCK_FLAGS_LUT,
   BLOCK_SOLID_LUT,
   BlockId,
@@ -62,6 +63,9 @@ export interface ChunkData {
   hasPlayerMods: boolean;
   /** Monotonic access stamp for distant-chunk LRU eviction. */
   lastAccessTick: number;
+  /** Lowest & highest Y layer containing any light-emitting block (CHUNK_HEIGHT / -1 when none). */
+  minEmissiveY: number;
+  maxEmissiveY: number;
 }
 
 export interface WorldModification {
@@ -96,8 +100,8 @@ export class VoxelWorld {
   readonly seed: string;
   readonly dimension: DimensionId;
   readonly geoProfile?: GeoWorldProfile;
-  private readonly geoRoadSet: Set<string>;
-  private readonly geoLampSet: Set<string>;
+  private readonly geoRoadSet: Set<number>;
+  private readonly geoLampSet: Set<number>;
   private readonly noise: SeededNoise;
   private readonly biomeNoise: SeededNoise;
   private readonly caveNoise: SeededNoise;
@@ -119,12 +123,22 @@ export class VoxelWorld {
     this.dimension = dimension;
     this.geoProfile = dimension === 'overworld' ? geoProfile : undefined;
     if (this.geoProfile) {
-      const roadCells = new Set<string>();
-      const lampCells = new Set<string>();
+      const roadCells = new Set<number>();
+      const lampCells = new Set<number>();
+      const addPackedCoordKey = (set: Set<number>, coordStr: string) => {
+        const comma = coordStr.indexOf(',');
+        if (comma > 0) {
+          const rx = Number(coordStr.slice(0, comma));
+          const rz = Number(coordStr.slice(comma + 1));
+          if (Number.isFinite(rx) && Number.isFinite(rz)) {
+            set.add(fastChunkKey(rx, rz));
+          }
+        }
+      };
       if (this.geoProfile.routePoints.length >= 2) {
         const raster = rasterizeRouteBlocks(this.geoProfile.routePoints, 1);
-        for (const k of raster.roadSet) roadCells.add(k);
-        for (const k of raster.lampSet) lampCells.add(k);
+        for (const k of raster.roadSet) addPackedCoordKey(roadCells, k);
+        for (const k of raster.lampSet) addPackedCoordKey(lampCells, k);
       }
       // Pave walkable cobblestone footpaths connecting Arrival Plaza (0,0) to nearby real-world places
       for (const place of this.geoProfile.places.slice(0, 8)) {
@@ -135,7 +149,7 @@ export class VoxelWorld {
           ],
           0,
         );
-        for (const k of pathRaster.roadSet) roadCells.add(k);
+        for (const k of pathRaster.roadSet) addPackedCoordKey(roadCells, k);
       }
       this.geoRoadSet = roadCells;
       this.geoLampSet = lampCells;
@@ -368,6 +382,8 @@ export class VoxelWorld {
     let maxNonAirY = 0;
     let sliceLo = 0;
     let sliceHi = 0;
+    let minEmissiveY = CHUNK_HEIGHT;
+    let maxEmissiveY = -1;
 
     for (let y = CHUNK_HEIGHT - 1; y >= 0; y--) {
       const base = y << 8;
@@ -376,6 +392,10 @@ export class VoxelWorld {
         const id = blocks[base | col];
         if (id === 0) continue;
         sliceHasBlock = true;
+        if (BLOCK_EMISSION_LUT[id] > 0) {
+          if (y > maxEmissiveY) maxEmissiveY = y;
+          if (y < minEmissiveY) minEmissiveY = y;
+        }
         if (heightMap[col] === 0 && BLOCK_SOLID_LUT[id] === 1) {
           heightMap[col] = y;
         }
@@ -407,6 +427,8 @@ export class VoxelWorld {
       nonEmptySliceHi: sliceHi,
       hasPlayerMods,
       lastAccessTick: ++this.accessClock,
+      minEmissiveY,
+      maxEmissiveY,
     };
   }
 
@@ -448,7 +470,9 @@ export class VoxelWorld {
         heights[(lz << 4) | lx] = surfaceY;
         biomes[(lz << 4) | lx] = biome;
 
-        for (let y = 0; y < CHUNK_HEIGHT; y++) {
+        const fillTop = surfaceY > SEA_LEVEL ? surfaceY : SEA_LEVEL;
+        const colOffset = (lz << 4) | lx;
+        for (let y = 0; y <= fillTop; y++) {
           let id = BlockId.Air;
 
           if (y === 0) {
@@ -492,11 +516,13 @@ export class VoxelWorld {
                 id = y <= 5 ? BlockId.Lava : BlockId.Air;
               }
             }
-          } else if (y <= SEA_LEVEL) {
+          } else {
             id = biome === 'Snowy Peaks' && y === SEA_LEVEL ? BlockId.Ice : BlockId.Water;
           }
 
-          blocks[blockIndex(lx, y, lz)] = id;
+          if (id !== 0) {
+            blocks[(y << 8) | colOffset] = id;
+          }
         }
       }
     }
@@ -524,17 +550,26 @@ export class VoxelWorld {
     }
 
     // Place flora: trees (Oak, Birch, Spruce), cacti, flowers, tall grass
+    const isLandmarkChunk =
+      (cx === -1 && cz === -1) ||
+      (cx === 1 && cz === -1) ||
+      (cx === 0 && cz === -2) ||
+      (cx === 2 && cz === 2) ||
+      (cx === 2 && cz === -3) ||
+      (cx === worldToChunk(STRONGHOLD_PORTAL_X) && cz === worldToChunk(STRONGHOLD_PORTAL_Z));
+
     for (let lz = 0; lz < CHUNK_SIZE; lz++) {
       for (let lx = 0; lx < CHUNK_SIZE; lx++) {
         const wx = startX + lx;
         const wz = startZ + lz;
-        const surfaceY = heights[lz * CHUNK_SIZE + lx];
-        const biome = biomes[lz * CHUNK_SIZE + lx];
+        const colIdx = (lz << 4) | lx;
+        const surfaceY = heights[colIdx];
+        const biome = biomes[colIdx];
 
         if (surfaceY <= SEA_LEVEL + 1 || surfaceY >= CHUNK_HEIGHT - 10) continue;
 
-        // Keep immediate spawn clearing open (radius 5 around 0,0) so player never spawns in a tree
-        const distOrigin = Math.hypot(wx, wz);
+        // Keep immediate spawn clearing open (radius 5.5 around 0,0) so player never spawns in a tree
+        const distOriginSq = wx * wx + wz * wz;
         const topBlock = blocks[blockIndex(lx, surfaceY, lz)] as BlockId;
         const h = this.detailNoise.coordHash(wx, 77, wz);
 
@@ -552,17 +587,9 @@ export class VoxelWorld {
 
         if (topBlock !== BlockId.Grass) continue;
 
-        // Keep trees inside interior of chunk (margin 2) and outside dedicated surface landmark chunks
-        const isLandmarkChunk =
-          (cx === -1 && cz === -1) ||
-          (cx === 1 && cz === -1) ||
-          (cx === 0 && cz === -2) ||
-          (cx === 2 && cz === 2) ||
-          (cx === 2 && cz === -3) ||
-          (cx === worldToChunk(STRONGHOLD_PORTAL_X) && cz === worldToChunk(STRONGHOLD_PORTAL_Z));
         const canTree =
           !isLandmarkChunk &&
-          distOrigin > 5.5 &&
+          distOriginSq > 30.25 &&
           lx >= 2 &&
           lx <= CHUNK_SIZE - 3 &&
           lz >= 2 &&
@@ -588,7 +615,7 @@ export class VoxelWorld {
             const isBirch = biome === 'Birch Forest' || (biome === 'Oak Forest' && h > 0.99);
             this.placeTreeInChunk(blocks, lx, surfaceY + 1, lz, wx, wz, isBirch);
           }
-        } else if (distOrigin > 2.5 && blocks[blockIndex(lx, surfaceY + 1, lz)] === BlockId.Air) {
+        } else if (distOriginSq > 6.25 && blocks[blockIndex(lx, surfaceY + 1, lz)] === BlockId.Air) {
           if (h < 0.085) {
             blocks[blockIndex(lx, surfaceY + 1, lz)] = BlockId.TallGrass;
           } else if (h >= 0.085 && h < 0.102) {
@@ -637,13 +664,13 @@ export class VoxelWorld {
       }
     };
 
-    // 1. Pave Google Maps Routes API road & bridges inside this chunk
-    if (this.geoRoadSet.size > 0) {
+    // 1. Pave Google Maps Routes API road & bridges inside this chunk (zero-allocation numeric key lookups)
+    if (this.geoRoadSet.size > 0 || this.geoLampSet.size > 0) {
       for (let lz = 0; lz < CHUNK_SIZE; lz++) {
         for (let lx = 0; lx < CHUNK_SIZE; lx++) {
           const wx = startX + lx;
           const wz = startZ + lz;
-          const key = `${wx},${wz}`;
+          const key = fastChunkKey(wx, wz);
           if (this.geoRoadSet.has(key)) {
             const surfY = this.getSurfaceHeightAt(wx, wz);
             const roadY = Math.max(SEA_LEVEL + 1, surfY);
@@ -2202,6 +2229,10 @@ export class VoxelWorld {
       if (iy > chunk.maxNonAirY) chunk.maxNonAirY = iy;
       if (iy < 32) chunk.nonEmptySliceLo |= 1 << iy;
       else chunk.nonEmptySliceHi |= 1 << (iy - 32);
+      if (BLOCK_EMISSION_LUT[id] > 0) {
+        if (iy < chunk.minEmissiveY) chunk.minEmissiveY = iy;
+        if (iy > chunk.maxEmissiveY) chunk.maxEmissiveY = iy;
+      }
     }
 
     // Incrementally update O(1) column heightMap

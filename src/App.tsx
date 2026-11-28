@@ -3,28 +3,47 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AnvilModal } from './components/AnvilModal';
-import { BeaconModal } from './components/BeaconModal';
-import { ChatConsole } from './components/ChatConsole';
-import { ChestModal } from './components/ChestModal';
-import { EnchantModal } from './components/EnchantModal';
-import { FurnaceModal } from './components/FurnaceModal';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
-import { GameOverModal } from './components/GameOverModal';
-import { GmailModal } from './components/GmailModal';
-import { GoogleDriveModal } from './components/GoogleDriveModal';
-import { GoogleMapsModal } from './components/GoogleMapsModal';
-import { GoogleSheetsModal } from './components/GoogleSheetsModal';
-import { GoogleWorkspaceModal } from './components/GoogleWorkspaceModal';
-import { InventoryModal } from './components/InventoryModal';
-import { MobileControls } from './components/MobileControls';
-import { MultiplayerModal } from './components/MultiplayerModal';
-import { PauseModal } from './components/PauseModal';
-import { SmithingModal } from './components/SmithingModal';
 import { TitleScreen } from './components/TitleScreen';
-import { TradeModal } from './components/TradeModal';
-import { WorldMapModal } from './components/WorldMapModal';
+
+const AnvilModal = lazy(() => import('./components/AnvilModal').then((m) => ({ default: m.AnvilModal })));
+const BeaconModal = lazy(() => import('./components/BeaconModal').then((m) => ({ default: m.BeaconModal })));
+const ChatConsole = lazy(() => import('./components/ChatConsole').then((m) => ({ default: m.ChatConsole })));
+const ChestModal = lazy(() => import('./components/ChestModal').then((m) => ({ default: m.ChestModal })));
+const EnchantModal = lazy(() => import('./components/EnchantModal').then((m) => ({ default: m.EnchantModal })));
+const FurnaceModal = lazy(() => import('./components/FurnaceModal').then((m) => ({ default: m.FurnaceModal })));
+const GameOverModal = lazy(() => import('./components/GameOverModal').then((m) => ({ default: m.GameOverModal })));
+const GmailModal = lazy(() => import('./components/GmailModal').then((m) => ({ default: m.GmailModal })));
+const GoogleDriveModal = lazy(() =>
+  import('./components/GoogleDriveModal').then((m) => ({ default: m.GoogleDriveModal })),
+);
+const GoogleMapsModal = lazy(() =>
+  import('./components/GoogleMapsModal').then((m) => ({ default: m.GoogleMapsModal })),
+);
+const GoogleSheetsModal = lazy(() =>
+  import('./components/GoogleSheetsModal').then((m) => ({ default: m.GoogleSheetsModal })),
+);
+const GoogleWorkspaceModal = lazy(() =>
+  import('./components/GoogleWorkspaceModal').then((m) => ({ default: m.GoogleWorkspaceModal })),
+);
+const InventoryModal = lazy(() =>
+  import('./components/InventoryModal').then((m) => ({ default: m.InventoryModal })),
+);
+const MobileControls = lazy(() =>
+  import('./components/MobileControls').then((m) => ({ default: m.MobileControls })),
+);
+const MultiplayerModal = lazy(() =>
+  import('./components/MultiplayerModal').then((m) => ({ default: m.MultiplayerModal })),
+);
+const PauseModal = lazy(() => import('./components/PauseModal').then((m) => ({ default: m.PauseModal })));
+const SmithingModal = lazy(() =>
+  import('./components/SmithingModal').then((m) => ({ default: m.SmithingModal })),
+);
+const TradeModal = lazy(() => import('./components/TradeModal').then((m) => ({ default: m.TradeModal })));
+const WorldMapModal = lazy(() =>
+  import('./components/WorldMapModal').then((m) => ({ default: m.WorldMapModal })),
+);
 import {
   GameMode,
   hasSavedWorld,
@@ -46,6 +65,7 @@ import { BeaconEffectId } from './game/beacon';
 import { BlockId } from './game/blocks';
 import { createStarterInventory, InventorySlot, SmeltRecipe } from './game/crafting';
 import { GraphicsQuality } from './game/dimensions';
+import type { ShaderMode } from './game/shaderPack';
 import { EnchantOption } from './game/enchanting';
 import { createRaidState } from './game/expansions';
 import {
@@ -81,6 +101,7 @@ const INITIAL_HUD: HudSnapshot = {
   dimension: 'overworld',
   graphicsQuality: 'high',
   shaderPackEnabled: true,
+  shaderMode: 'vibrant',
   seed: 'MINECRAFT-42',
   hp: 20,
   maxHp: 20,
@@ -118,6 +139,7 @@ const INITIAL_HUD: HudSnapshot = {
   ridingMinecart: false,
   horseJumpCharge: 0,
   spyglassZooming: false,
+  quickZooming: false,
   nowPlayingDisc: null,
   activeBeacon: null,
   beaconEffect: null,
@@ -125,6 +147,9 @@ const INITIAL_HUD: HudSnapshot = {
   attackCharge: 1,
   portalOverlay: 0,
   activeBoss: null,
+  targetMob: null,
+  hitMarker: 0,
+  hitMarkerCrit: false,
   statusEffects: [],
   activeChestSlots: null,
   activeEnchantBookshelves: 0,
@@ -270,11 +295,30 @@ export default function App() {
     engineRef.current = engine;
 
     const params = new URLSearchParams(window.location.search);
+    const qualityParam = params.get('quality');
+    if (
+      qualityParam === 'ultra_lite' ||
+      qualityParam === 'low' ||
+      qualityParam === 'medium' ||
+      qualityParam === 'high' ||
+      qualityParam === 'ultra'
+    ) {
+      engine.setGraphicsQuality(qualityParam);
+    }
+    const rdParam = params.get('renderDistance');
+    if (rdParam !== null) {
+      const parsedRd = Number(rdParam);
+      if (Number.isFinite(parsedRd)) {
+        engine.setRenderDistance(parsedRd);
+      }
+    }
     const shadersParam = params.get('shaders');
-    if (shadersParam === '0' || shadersParam === 'false') {
-      engine.setShaderPackEnabled(false, false);
-    } else if (shadersParam === '1' || shadersParam === 'true') {
-      engine.setShaderPackEnabled(true, false);
+    if (shadersParam === '0' || shadersParam === 'false' || shadersParam === 'off') {
+      engine.setShaderMode('off', false);
+    } else if (shadersParam === 'bsl' || shadersParam === 'standard') {
+      engine.setShaderMode('standard', false);
+    } else if (shadersParam === '1' || shadersParam === 'true' || shadersParam === 'vibrant' || shadersParam === 'plus') {
+      engine.setShaderMode('vibrant', false);
     }
     const weatherParam = params.get('weather');
     if (weatherParam === 'rain' || weatherParam === 'snow') {
@@ -360,9 +404,9 @@ export default function App() {
   }, []);
 
   const handleOpenMultiplayerFromTitle = useCallback(() => {
-    engineRef.current?.startGame(hud.mode, hud.seed);
+    engineRef.current?.startGame(hudRef.current.mode, hudRef.current.seed);
     engineRef.current?.openMultiplayer();
-  }, [hud.mode, hud.seed]);
+  }, []);
 
   const handleOpenGoogleDrive = useCallback(() => {
     engineRef.current?.openGoogleDrive();
@@ -495,8 +539,8 @@ export default function App() {
     engineRef.current?.setGraphicsQuality(quality);
   }, []);
 
-  const handleToggleShaderPack = useCallback(() => {
-    engineRef.current?.toggleShaderPack();
+  const handleChangeShaderMode = useCallback((mode: ShaderMode) => {
+    engineRef.current?.setShaderMode(mode);
   }, []);
 
   const handleVillagerTrade = useCallback((offer: TradeOffer) => {
@@ -548,25 +592,28 @@ export default function App() {
     engineRef.current?.triggerVirtualUse();
   }, []);
 
-  const handleUpdateArmor = (next: ArmorLoadout) => {
+  const handleUpdateArmor = useCallback((next: ArmorLoadout) => {
     engineRef.current?.setArmor(next);
-  };
+  }, []);
 
-  const handleUpdateChest = (nextChest: InventorySlot[], nextInventory: InventorySlot[]) => {
+  const handleUpdateChest = useCallback((nextChest: InventorySlot[], nextInventory: InventorySlot[]) => {
     engineRef.current?.updateActiveChest(nextChest, nextInventory);
-  };
+  }, []);
 
-  const handleEnchantSlot = (slotIndex: number, option: EnchantOption) => {
+  const handleEnchantSlot = useCallback((slotIndex: number, option: EnchantOption) => {
     engineRef.current?.enchantInventorySlot(slotIndex, option);
-  };
+  }, []);
 
-  const handleAnvilForge = (primaryIdx: number, secondaryIdx: number | null, customName: string) => {
-    engineRef.current?.applyAnvilForge(primaryIdx, secondaryIdx, customName);
-  };
+  const handleAnvilForge = useCallback(
+    (primaryIdx: number, secondaryIdx: number | null, customName: string) => {
+      engineRef.current?.applyAnvilForge(primaryIdx, secondaryIdx, customName);
+    },
+    [],
+  );
 
-  const handleBeaconEffect = (effect: BeaconEffectId | null) => {
+  const handleBeaconEffect = useCallback((effect: BeaconEffectId | null) => {
     engineRef.current?.setBeaconEffect(effect);
-  };
+  }, []);
 
   const handleSmithingUpgrade = useCallback((slotIdx: number) => {
     engineRef.current?.applySmithingUpgrade(slotIdx);
@@ -620,13 +667,13 @@ export default function App() {
     engineRef.current?.teleportToPlayer(x, y, z, dimension);
   }, []);
 
-  const handleGiveCreativeItem = (id: BlockId) => {
+  const handleGiveCreativeItem = useCallback((id: BlockId) => {
     engineRef.current?.giveCreativeItem(id);
-  };
+  }, []);
 
-  const handleRespawn = () => {
+  const handleRespawn = useCallback(() => {
     engineRef.current?.respawnPlayer();
-  };
+  }, []);
 
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#7db5ff] touch-game-surface">
@@ -707,14 +754,15 @@ export default function App() {
         />
       )}
 
-      {hud.appState === 'playing' && (
-        <ChatConsole
-          open={hud.chatOpen}
-          messages={hud.chatMessages}
-          onSubmit={handleSendChat}
-          onClose={handleCloseChat}
-        />
-      )}
+      <Suspense fallback={null}>
+        {hud.appState === 'playing' && (
+          <ChatConsole
+            open={hud.chatOpen}
+            messages={hud.chatMessages}
+            onSubmit={handleSendChat}
+            onClose={handleCloseChat}
+          />
+        )}
 
       {hud.appState === 'playing' && touchControlsEnabled && (
         <MobileControls
@@ -994,19 +1042,20 @@ export default function App() {
           onChangeMode={handleChangeMode}
           onSetTime={handleSetTime}
           onChangeGraphicsQuality={handleChangeGraphicsQuality}
-          onToggleShaderPack={handleToggleShaderPack}
+          onChangeShaderMode={handleChangeShaderMode}
           onChangeRenderDistance={handleChangeRenderDistance}
           onReturnToTitle={handleReturnToTitle}
         />
       )}
 
-      {hud.appState === 'gameover' && (
-        <GameOverModal
-          hud={hud}
-          onRespawn={handleRespawn}
-          onReturnToTitle={handleReturnToTitle}
-        />
-      )}
+        {hud.appState === 'gameover' && (
+          <GameOverModal
+            hud={hud}
+            onRespawn={handleRespawn}
+            onReturnToTitle={handleReturnToTitle}
+          />
+        )}
+      </Suspense>
     </main>
   );
 }

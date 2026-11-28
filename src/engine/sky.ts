@@ -52,20 +52,37 @@ const SKY_DOME_FRAG = /* glsl */ `
   uniform vec3 uSunGlowColor;
   uniform vec3 uSunDir;
   uniform float uGlowStrength;
+  uniform float uVibrantStrength;
+  uniform float uNightFactor;
+  uniform float uTime;
   varying vec3 vLocalDir;
 
   void main() {
     vec3 dir = normalize(vLocalDir);
-    // Smooth Rayleigh vertical gradient from horizon haze up to deep zenith blue
+    // Smooth Rayleigh vertical gradient from warm/luminous horizon up to rich deep zenith azure
     float up = clamp(dir.y, 0.0, 1.0);
-    float horizonCurve = pow(1.0 - up, 2.35);
-    vec3 sky = mix(uZenithColor, uHorizonColor, horizonCurve);
+    float horizonCurve = pow(1.0 - up, mix(2.35, 2.85, uVibrantStrength));
+    vec3 richZenith = mix(uZenithColor, uZenithColor * vec3(0.72, 0.90, 1.18), uVibrantStrength);
+    vec3 sky = mix(richZenith, uHorizonColor * mix(1.0, 0.94, uVibrantStrength), horizonCurve);
 
-    // Subtle Mie atmospheric scatter halo around the sun disk
-    float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
-    float broadHalo = pow(sunAmt, 7.0) * 0.42;
-    float tightHalo = pow(sunAmt, 36.0) * 0.55;
+    // Subtle atmospheric horizon warmth without pushing luminance into bloom blowout
+    float horizonBand = exp(-abs(dir.y) * 10.5) * uVibrantStrength;
+    sky = mix(sky, mix(uHorizonColor, uSunGlowColor, 0.24), horizonBand * 0.28);
+
+    // Calibrated double-lobe Mie atmospheric forward-scatter halo around the sun disk
+    vec3 sunN = normalize(uSunDir);
+    float sunAmt = max(dot(dir, sunN), 0.0);
+    float broadHalo = pow(sunAmt, 6.5) * (0.24 + uVibrantStrength * 0.08);
+    float tightHalo = pow(sunAmt, 44.0) * (0.42 + uVibrantStrength * 0.14);
     sky += uSunGlowColor * (broadHalo + tightHalo) * uGlowStrength;
+
+    // Subtle high-altitude aurora ribbon at clear night in Шейдеры+
+    if (uVibrantStrength > 0.4 && uNightFactor > 0.2 && dir.y > 0.12) {
+      float ribbon = sin(dir.x * 5.2 + dir.z * 3.8 + uTime * 0.14 + sin(dir.z * 7.0 - uTime * 0.11));
+      float auroraMask = smoothstep(0.55, 0.98, ribbon) * smoothstep(0.12, 0.42, dir.y) * smoothstep(0.85, 0.35, dir.y);
+      vec3 auroraCol = mix(vec3(0.08, 0.55, 0.48), vec3(0.24, 0.36, 0.78), 0.5 + 0.5 * sin(dir.x * 3.0 + uTime * 0.09));
+      sky += auroraCol * auroraMask * uNightFactor * uVibrantStrength * 0.14;
+    }
 
     // Gentle band smoothing below horizon so terrain fog blends invisibly
     if (dir.y < 0.0) {
@@ -92,8 +109,8 @@ export class SkySystem {
   private readonly fog: THREE.Fog;
   private readonly bgColor = new THREE.Color('#7db5ff');
   private shadowsEnabled: boolean;
-  private readonly shadowHalfExtent = 44;
-  private readonly shadowMapSize = 2048;
+  private readonly shadowHalfExtent = 38;
+  private readonly shadowMapSize = 1536;
   private baseFogFar = 58;
   private activeCloudCount = 34;
 
@@ -103,7 +120,13 @@ export class SkySystem {
   daylight = 1;
   twilight = 0;
   private shaderPackEnabled = true;
+  private vibrantStrength = 1.0;
   private sunDiskHdrScale = 2.6;
+  private skyElapsedTime = 0;
+  private cloudUploadAccum = 0;
+  private readonly cloudVibrantUniform = { value: 1.0 };
+  private readonly cloudSunColorUniform = { value: new THREE.Color('#fff5dc') };
+  private readonly cloudUnderColorUniform = { value: new THREE.Color('#9ec4f5') };
   private weatherTimer = 140;
   private lastSunTargetX = NaN;
   private lastSunTargetY = NaN;
@@ -144,8 +167,8 @@ export class SkySystem {
     this.hemiLight = new THREE.HemisphereLight(0xbcdbff, 0x5c5346, 0.85);
     scene.add(this.hemiLight);
 
-    // Procedural Atmospheric Gradient Sky Dome (Rayleigh gradient + Mie sun halo)
-    const domeGeo = new THREE.SphereGeometry(175, 24, 16);
+    // Procedural Atmospheric Gradient Sky Dome (620m radius so 32-chunk / 512m mountains never clip!)
+    const domeGeo = new THREE.SphereGeometry(620, 24, 16);
     this.skyDomeMat = new THREE.ShaderMaterial({
       vertexShader: SKY_DOME_VERT,
       fragmentShader: SKY_DOME_FRAG,
@@ -155,6 +178,9 @@ export class SkySystem {
         uSunGlowColor: { value: new THREE.Color('#fff2cc') },
         uSunDir: { value: new THREE.Vector3(0.2, 0.9, -0.2).normalize() },
         uGlowStrength: { value: 0.35 },
+        uVibrantStrength: { value: 1.0 },
+        uNightFactor: { value: 0.0 },
+        uTime: { value: 0.0 },
       },
       side: THREE.BackSide,
       depthWrite: false,
@@ -164,8 +190,8 @@ export class SkySystem {
     this.skyDome.renderOrder = -2;
     this.group.add(this.skyDome);
 
-    // Blocky Sun (toneMapped: false allows HDR color > 1.0 to drive selective Bloom & God Rays)
-    const sunGeo = new THREE.PlaneGeometry(15, 15);
+    // Blocky Sun scaled proportionally to 460m orbit (exact iconic angular size, behind 32-chunk horizon)
+    const sunGeo = new THREE.PlaneGeometry(60, 60);
     const sunMat = new THREE.MeshBasicMaterial({
       color: 0xfff5bd,
       fog: false,
@@ -177,8 +203,8 @@ export class SkySystem {
     this.sunMesh.renderOrder = -1;
     this.group.add(this.sunMesh);
 
-    // Blocky Moon
-    const moonGeo = new THREE.PlaneGeometry(11, 11);
+    // Blocky Moon scaled proportionally to 460m orbit
+    const moonGeo = new THREE.PlaneGeometry(44, 44);
     const moonMat = new THREE.MeshBasicMaterial({
       color: 0xdbe6ff,
       fog: false,
@@ -189,22 +215,23 @@ export class SkySystem {
     this.moonMesh.renderOrder = -1;
     this.group.add(this.moonMesh);
 
-    // Starfield
+    // Starfield at 520m radius (sizeAttenuation: false keeps crisp 2px stars at any render distance)
     const starCount = 260;
     const starPos = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
-      const r = 135;
+      const r = 520;
       starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      starPos[i * 3 + 1] = Math.abs(r * Math.cos(phi)) + 6;
+      starPos[i * 3 + 1] = Math.abs(r * Math.cos(phi)) + 20;
       starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
     }
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
     const starMat = new THREE.PointsMaterial({
       color: 0xffffff,
-      size: 1.5,
+      size: 2.6,
+      sizeAttenuation: false,
       transparent: true,
       opacity: 0,
       fog: false,
@@ -214,11 +241,47 @@ export class SkySystem {
     this.group.add(this.stars);
 
     // Single InstancedMesh for up to 54 multi-tier drifting blocky clouds (1 draw call!)
+    // Extended with Vibrant Visuals sunlit tops & cool/golden-hour backlit undersides
     this.cloudMat = new THREE.MeshLambertMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.9,
     });
+    this.cloudMat.customProgramCacheKey = () => 'vibrant-volumetric-clouds-v1';
+    this.cloudMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uCloudVibrant = this.cloudVibrantUniform;
+      shader.uniforms.uCloudSunColor = this.cloudSunColorUniform;
+      shader.uniforms.uCloudUnderColor = this.cloudUnderColorUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          varying float vCloudNormalY;`,
+        )
+        .replace(
+          '#include <beginnormal_vertex>',
+          `#include <beginnormal_vertex>
+          vCloudNormalY = normal.y;`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uCloudVibrant;
+          uniform vec3 uCloudSunColor;
+          uniform vec3 uCloudUnderColor;
+          varying float vCloudNormalY;`,
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          if (uCloudVibrant > 0.01) {
+            float topMask = smoothstep(-0.35, 0.65, vCloudNormalY);
+            vec3 cloudGrad = mix(uCloudUnderColor, uCloudSunColor, topMask);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * cloudGrad, uCloudVibrant * 0.85);
+          }`,
+        );
+    };
     const unitCloudGeo = new THREE.BoxGeometry(1, 1, 1);
     this.cloudsInstanced = new THREE.InstancedMesh(unitCloudGeo, this.cloudMat, CLOUD_MAX);
     this.cloudsInstanced.count = this.activeCloudCount;
@@ -248,15 +311,16 @@ export class SkySystem {
   }
 
   setGraphicsQuality(cfg: GraphicsPresetConfig, isSoftwareGl: boolean): void {
-    this.activeCloudCount = Math.max(8, Math.min(CLOUD_MAX, cfg.cloudCount));
+    this.activeCloudCount = Math.max(0, Math.min(CLOUD_MAX, cfg.cloudCount));
     this.cloudsInstanced.count = this.activeCloudCount;
+    this.cloudsGroup.visible = this.activeCloudCount > 0;
     const allowShadows = !isSoftwareGl && cfg.shadows;
     this.shadowsEnabled = allowShadows;
     this.sunLight.castShadow = allowShadows;
   }
 
   setFogDistance(renderChunks: number): void {
-    this.baseFogFar = Math.max(46, renderChunks * 16 + 10);
+    this.baseFogFar = Math.max(48, renderChunks * 16 + 18);
     this.fog.near = this.baseFogFar * 0.48;
     this.fog.far = this.baseFogFar;
   }
@@ -282,13 +346,21 @@ export class SkySystem {
     return this.timeOfDay > 0.54 && this.timeOfDay < 0.96;
   }
 
-  setShaderPackState(enabled: boolean, sunDiskHdrScale: number): void {
+  setShaderPackState(enabled: boolean, sunDiskHdrScale: number, vibrantStrength = 0): void {
     this.shaderPackEnabled = enabled;
     this.sunDiskHdrScale = sunDiskHdrScale;
+    this.vibrantStrength = enabled ? vibrantStrength : 0;
+    this.cloudVibrantUniform.value = this.vibrantStrength;
   }
 
   getSunDirection(out: THREE.Vector3): THREE.Vector3 {
     return out.copy(_sunDir);
+  }
+
+  getSkyColors(outZenith: THREE.Color, outHorizon: THREE.Color, outSunGlow: THREE.Color): void {
+    outZenith.copy(this.skyDomeMat.uniforms.uZenithColor.value as THREE.Color);
+    outHorizon.copy(this.skyDomeMat.uniforms.uHorizonColor.value as THREE.Color);
+    outSunGlow.copy(this.skyDomeMat.uniforms.uSunGlowColor.value as THREE.Color);
   }
 
   update(
@@ -405,12 +477,12 @@ export class SkySystem {
 
     this.group.position.set(anchorX, anchorY, anchorZ);
 
-    const orbitR = 115;
-    this.sunMesh.position.set(sunCos * orbitR, sunSin * orbitR, -28);
+    const orbitR = 460;
+    this.sunMesh.position.set(sunCos * orbitR, sunSin * orbitR, -112);
     this.sunMesh.lookAt(anchorX, anchorY, anchorZ);
     this.sunMesh.visible = this.weatherBlend < 0.7 && !underwater;
 
-    this.moonMesh.position.set(-sunCos * orbitR, -sunSin * orbitR, 28);
+    this.moonMesh.position.set(-sunCos * orbitR, -sunSin * orbitR, 112);
     this.moonMesh.lookAt(anchorX, anchorY, anchorZ);
     this.moonMesh.visible = this.weatherBlend < 0.7 && !underwater;
 
@@ -426,14 +498,18 @@ export class SkySystem {
     const hdrScale = this.shaderPackEnabled ? this.sunDiskHdrScale : 1.0;
     sunMat.color.setRGB(_tmpSunColor.r * hdrScale, _tmpSunColor.g * hdrScale, _tmpSunColor.b * hdrScale);
 
+    this.skyElapsedTime += dt;
     const atmo = computeSkyAtmosphere(sunSin, this.weatherBlend, this.snowMoodBlend);
     (this.skyDomeMat.uniforms.uZenithColor.value as THREE.Color).setRGB(atmo.zenith.r, atmo.zenith.g, atmo.zenith.b);
     (this.skyDomeMat.uniforms.uHorizonColor.value as THREE.Color).setRGB(atmo.horizon.r, atmo.horizon.g, atmo.horizon.b);
     (this.skyDomeMat.uniforms.uSunGlowColor.value as THREE.Color).setRGB(atmo.sunGlow.r, atmo.sunGlow.g, atmo.sunGlow.b);
-    _sunDir.set(sunCos * orbitR, sunSin * orbitR, -28).normalize();
+    _sunDir.set(sunCos * orbitR, sunSin * orbitR, -112).normalize();
     (this.skyDomeMat.uniforms.uSunDir.value as THREE.Vector3).copy(_sunDir);
     this.skyDomeMat.uniforms.uGlowStrength.value =
-      atmo.glowStrength * (this.shaderPackEnabled ? 1.38 + twilight * 0.45 : 1.0);
+      atmo.glowStrength * (this.shaderPackEnabled ? 1.08 + twilight * 0.24 + this.vibrantStrength * 0.10 : 1.0);
+    this.skyDomeMat.uniforms.uVibrantStrength.value = this.vibrantStrength;
+    this.skyDomeMat.uniforms.uNightFactor.value = THREE.MathUtils.clamp(1 - daylight * 1.45, 0, 1) * (1 - this.weatherBlend);
+    this.skyDomeMat.uniforms.uTime.value = this.skyElapsedTime;
     this.skyDome.visible = !underwater;
 
     if (underwater) {
@@ -446,8 +522,8 @@ export class SkySystem {
       this.bgColor.setRGB(atmo.fog.r, atmo.fog.g, atmo.fog.b);
       this.fog.color.setRGB(atmo.fog.r, atmo.fog.g, atmo.fog.b);
       const weatherFogScale = 1 - this.weatherBlend * (0.24 + this.snowMoodBlend * 0.06);
-      this.fog.near = this.baseFogFar * 0.46 * weatherFogScale;
-      this.fog.far = this.baseFogFar * weatherFogScale;
+      this.fog.near = this.baseFogFar * (this.vibrantStrength > 0.5 ? 0.52 : 0.46) * weatherFogScale;
+      this.fog.far = this.baseFogFar * (this.vibrantStrength > 0.5 ? 1.08 : 1.0) * weatherFogScale;
     }
 
     // Directional light follows sun by day, moon by night (texel-snapped on GPU to stop shadow edge shimmer)
@@ -465,17 +541,40 @@ export class SkySystem {
     const weatherDim = 1 - this.weatherBlend * (0.36 - this.snowMoodBlend * 0.12);
     if (sunSin >= -0.05) {
       this.sunLight.position.set(targetX + sunCos * 65, targetY + Math.max(12, sunSin * 65), targetZ - 22);
-      _tmpSunColor.copy(DAY_SUN).lerp(SUNSET_SUN, twilight * 0.8);
+      _tmpSunColor.copy(DAY_SUN).lerp(SUNSET_SUN, twilight * (0.8 + this.vibrantStrength * 0.14));
       this.sunLight.color.copy(_tmpSunColor);
-      this.sunLight.intensity = (0.45 + daylight * 1.48) * weatherDim;
+      this.sunLight.intensity = (0.48 + daylight * (1.48 + this.vibrantStrength * 0.24)) * weatherDim;
     } else {
       this.sunLight.position.set(targetX - sunCos * 65, targetY + Math.max(12, -sunSin * 65), targetZ + 22);
       this.sunLight.color.copy(MOON_LIGHT);
-      this.sunLight.intensity = 0.38 * weatherDim;
+      this.sunLight.intensity = (0.38 + this.vibrantStrength * 0.1) * weatherDim;
     }
     this.syncSunTarget(targetX, targetY, targetZ);
 
-    this.hemiLight.intensity = (0.36 + daylight * 0.58) * (1 - this.weatherBlend * (0.16 - this.snowMoodBlend * 0.08));
+    // Vibrant Visuals cool azure sky / warm meadow ground hemisphere fill
+    if (this.vibrantStrength > 0.5) {
+      this.hemiLight.color.setRGB(
+        THREE.MathUtils.lerp(0.55, 0.72, daylight) + twilight * 0.18,
+        THREE.MathUtils.lerp(0.68, 0.85, daylight) - twilight * 0.04,
+        THREE.MathUtils.lerp(0.95, 1.0, daylight) - twilight * 0.12,
+      );
+      this.hemiLight.groundColor.setRGB(
+        0.38 + twilight * 0.12,
+        0.34 + daylight * 0.06,
+        0.26 + (1 - daylight) * 0.08,
+      );
+    } else {
+      this.hemiLight.color.setHex(0xbcdbff);
+      this.hemiLight.groundColor.setHex(0x5c5346);
+    }
+    this.hemiLight.intensity =
+      (0.36 + daylight * (0.58 + this.vibrantStrength * 0.1)) * (1 - this.weatherBlend * (0.16 - this.snowMoodBlend * 0.08));
+
+    // Sunlit volumetric cloud top & underlit colors
+    this.cloudSunColorUniform.value.copy(DAY_SUN).lerp(SUNSET_SUN, twilight * 0.72);
+    this.cloudUnderColorUniform.value
+      .setRGB(0.68 + twilight * 0.28, 0.79 - twilight * 0.12, 0.96 - twilight * 0.22)
+      .lerp(CLOUD_RAIN, this.weatherBlend * 0.7);
     _tmpWeatherCloud.copy(CLOUD_RAIN).lerp(CLOUD_SNOW, this.snowMoodBlend);
     this.cloudMat.color.copy(CLOUD_CLEAR).lerp(_tmpWeatherCloud, this.weatherBlend * 0.85);
 
@@ -488,27 +587,32 @@ export class SkySystem {
       (this.stars.material as THREE.PointsMaterial).opacity = starOpacity;
     }
 
-    // Drift instanced clouds via direct matrix[12] translation write (zero Matrix4.compose overhead!)
-    this.cloudsGroup.visible = !underwater;
+    // Drift instanced clouds via 30Hz-throttled direct matrix[12] write (halves GPU uploads with zero stutter!)
+    this.cloudsGroup.visible = !underwater && this.activeCloudCount > 0;
     if (this.cloudsGroup.visible && dt > 0) {
-      this.cloudsGroup.position.z = anchorZ;
-      const cloudStep = dt * (1.1 + this.weatherBlend * (1.6 - this.snowMoodBlend * 0.5));
-      const matArr = this.cloudsInstanced.instanceMatrix.array as Float32Array;
-      const count = this.activeCloudCount;
-      for (let i = 0; i < count; i++) {
-        const c = this.cloudData[i];
-        c.x += cloudStep;
-        const rel = c.x - anchorX;
-        if (rel > 110) {
-          c.x -= 220;
-        } else if (rel < -110) {
-          c.x += 220;
+      this.cloudUploadAccum += dt;
+      if (this.cloudUploadAccum >= 0.033) {
+        const stepDt = this.cloudUploadAccum;
+        this.cloudUploadAccum = 0;
+        this.cloudsGroup.position.z = anchorZ;
+        const cloudStep = stepDt * (1.1 + this.weatherBlend * (1.6 - this.snowMoodBlend * 0.5));
+        const matArr = this.cloudsInstanced.instanceMatrix.array as Float32Array;
+        const count = this.activeCloudCount;
+        for (let i = 0; i < count; i++) {
+          const c = this.cloudData[i];
+          c.x += cloudStep;
+          const rel = c.x - anchorX;
+          if (rel > 110) {
+            c.x -= 220;
+          } else if (rel < -110) {
+            c.x += 220;
+          }
+          matArr[(i << 4) + 12] = c.x;
         }
-        matArr[(i << 4) + 12] = c.x;
+        this.cloudsInstanced.instanceMatrix.clearUpdateRanges();
+        this.cloudsInstanced.instanceMatrix.addUpdateRange(0, count * 16);
+        this.cloudsInstanced.instanceMatrix.needsUpdate = true;
       }
-      this.cloudsInstanced.instanceMatrix.clearUpdateRanges();
-      this.cloudsInstanced.instanceMatrix.addUpdateRange(0, count * 16);
-      this.cloudsInstanced.instanceMatrix.needsUpdate = true;
     }
   }
 

@@ -3,6 +3,7 @@ import { WeatherType } from '../engine/sky';
 import { AudioChannel } from '../game/audioMixer';
 import { GraphicsQuality } from '../game/dimensions';
 import { tTime } from '../game/i18n';
+import type { ShaderMode } from '../game/shaderPack';
 
 interface PauseModalProps {
   hud: HudSnapshot;
@@ -25,7 +26,7 @@ interface PauseModalProps {
   onChangeMode: (mode: GameMode) => void;
   onSetTime: (preset: 'dawn' | 'day' | 'sunset' | 'night') => void;
   onChangeGraphicsQuality: (quality: GraphicsQuality) => void;
-  onToggleShaderPack: () => void;
+  onChangeShaderMode: (mode: ShaderMode) => void;
   onChangeRenderDistance: (chunks: number) => void;
   onReturnToTitle: () => void;
 }
@@ -51,7 +52,7 @@ export function PauseModal({
   onChangeMode,
   onSetTime,
   onChangeGraphicsQuality,
-  onToggleShaderPack,
+  onChangeShaderMode,
   onChangeRenderDistance,
   onReturnToTitle,
 }: PauseModalProps) {
@@ -63,7 +64,7 @@ export function PauseModal({
       aria-modal="true"
       aria-label="Пауза"
     >
-      <div className="mc-panel w-full max-w-[440px] p-4 sm:p-5 flex flex-col gap-3 max-h-[92vh] overflow-y-auto">
+      <div className="mc-panel w-full max-w-[440px] p-3.5 sm:p-4 flex flex-col gap-2 max-h-[94vh] overflow-y-auto">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-pixel text-base sm:text-lg text-[#242424]">Пауза</h2>
           <span className="font-mono-num text-xs font-semibold text-[#4a4a4a] truncate">
@@ -96,16 +97,16 @@ export function PauseModal({
         <button
           type="button"
           onClick={onResume}
-          className="mc-btn-primary w-full py-3 font-pixel text-sm cursor-pointer whitespace-nowrap"
+          className="mc-btn-primary w-full py-2 font-pixel text-sm cursor-pointer whitespace-nowrap"
         >
           Вернуться в игру
         </button>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={onOpenWorldMap}
-            className="mc-btn py-2.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
+            className="mc-btn py-1.5 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap"
           >
             Карта мира [M]
           </button>
@@ -113,7 +114,7 @@ export function PauseModal({
           <button
             type="button"
             onClick={onOpenMultiplayer}
-            className={`${hud.multiplayer.connected ? 'mc-btn-primary' : 'mc-btn'} py-2.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap`}
+            className={`${hud.multiplayer.connected ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap`}
           >
             {hud.multiplayer.connected ? `Кооп (${hud.multiplayer.players.length + 1})` : 'Сетевая игра'}
           </button>
@@ -122,17 +123,17 @@ export function PauseModal({
         <button
           type="button"
           onClick={onSave}
-          className="mc-btn w-full py-2.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
+          className="mc-btn w-full py-1.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
         >
           Сохранить мир (локально)
         </button>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             data-testid="pause-gdrive-btn"
             onClick={onOpenGoogleDrive}
-            className="mc-btn py-2.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
+            className="mc-btn py-1.5 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap"
           >
             Google Диск
           </button>
@@ -141,7 +142,7 @@ export function PauseModal({
             type="button"
             data-testid="pause-integrations-btn"
             onClick={onOpenIntegrations}
-            className="mc-btn py-2.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
+            className="mc-btn py-1.5 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap"
           >
             Интеграции
           </button>
@@ -150,18 +151,18 @@ export function PauseModal({
         <button
           type="button"
           onClick={() => onChangeMode(hud.mode === 'survival' ? 'creative' : 'survival')}
-          className="mc-btn w-full py-2 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
+          className="mc-btn w-full py-1.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
         >
           Режим: {hud.mode === 'survival' ? 'Выживание' : 'Творческий'}
         </button>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
             onClick={onToggleCoords}
             aria-pressed={coordsVisible}
             data-testid="toggle-coords-btn"
-            className={`${coordsVisible ? 'mc-btn-primary' : 'mc-btn'} py-2.5 px-2.5 font-pixel text-[11px] cursor-pointer whitespace-nowrap`}
+            className={`${coordsVisible ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap`}
           >
             Коорд.: {coordsVisible ? 'ВКЛ' : 'ВЫКЛ'}
           </button>
@@ -170,7 +171,7 @@ export function PauseModal({
             type="button"
             onClick={onToggleMinimap}
             aria-pressed={minimapVisible}
-            className="mc-btn py-2.5 px-2.5 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
+            className="mc-btn py-1.5 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
           >
             Миникарта: {minimapVisible ? 'ВКЛ' : 'ВЫКЛ'}
           </button>
@@ -178,7 +179,7 @@ export function PauseModal({
           <button
             type="button"
             onClick={onToggleCameraView}
-            className="mc-btn py-2.5 px-2.5 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
+            className="mc-btn py-1.5 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
           >
             Вид: {hud.cameraView === 'third' ? '3-е лицо' : '1-е лицо'}
           </button>
@@ -187,7 +188,7 @@ export function PauseModal({
             type="button"
             onClick={onToggleTouchControls}
             aria-pressed={touchControlsEnabled}
-            className="mc-btn py-2.5 px-2.5 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
+            className="mc-btn py-1.5 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
           >
             Сенсор: {touchControlsEnabled ? 'ВКЛ' : 'ВЫКЛ'}
           </button>
@@ -298,57 +299,103 @@ export function PauseModal({
           </div>
         </div>
 
-        {/* Graphics Quality Preset & BSL Shaderpack */}
+        {/* Graphics Quality Preset & Shaders (ВЫКЛ / BSL / Шейдеры+ Vibrant Visuals) */}
         <div className="flex flex-col gap-1.5 pt-1 border-t border-[#8a8a8a]/50">
           <div className="flex items-center justify-between gap-2">
             <span className="font-pixel text-[11px] text-[#3b3b3b]">Графика и шейдеры</span>
-            <button
-              type="button"
-              onClick={onToggleShaderPack}
-              aria-pressed={hud.shaderPackEnabled}
-              data-testid="toggle-shaders-btn"
-              className={`${hud.shaderPackEnabled ? 'mc-btn-primary' : 'mc-btn'} py-1 px-2.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
-            >
-              Шейдеры: {hud.shaderPackEnabled ? 'BSL ВКЛ' : 'ВЫКЛ'}
-            </button>
+            <span className="text-[10px] font-medium text-[#4a4a4a]">
+              {hud.shaderMode === 'vibrant'
+                ? 'Vibrant Visuals'
+                : hud.shaderMode === 'standard'
+                  ? 'BSL Classic'
+                  : 'Без шейдеров'}
+            </span>
           </div>
-          <div className="grid grid-cols-4 gap-1.5" data-testid="graphics-quality-presets">
+          <div className="grid grid-cols-3 gap-1.5" data-testid="shader-mode-selector">
             {(
               [
-                ['low', 'Низк.'],
-                ['medium', 'Средн.'],
-                ['high', 'Высок.'],
-                ['ultra', 'Ультра'],
+                ['off', 'ВЫКЛ'],
+                ['standard', 'BSL'],
+                ['vibrant', 'Шейдеры+'],
               ] as const
-            ).map(([q, label]) => (
+            ).map(([m, label]) => (
               <button
-                key={q}
+                key={m}
                 type="button"
-                onClick={() => onChangeGraphicsQuality(q)}
-                aria-pressed={hud.graphicsQuality === q}
-                className={`${hud.graphicsQuality === q ? 'mc-btn-primary' : 'mc-btn'} py-1.5 font-pixel text-[10px] cursor-pointer`}
+                onClick={() => onChangeShaderMode(m)}
+                aria-pressed={hud.shaderMode === m}
+                data-testid={`shader-mode-${m}`}
+                className={`${hud.shaderMode === m ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-2 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
               >
                 {label}
               </button>
             ))}
           </div>
+          <div className="flex flex-col gap-1.5" data-testid="graphics-quality-presets">
+            <button
+              type="button"
+              onClick={() => onChangeGraphicsQuality('ultra_lite')}
+              aria-pressed={hud.graphicsQuality === 'ultra_lite'}
+              data-testid="graphics-preset-ultra_lite"
+              className={`${hud.graphicsQuality === 'ultra_lite' ? 'mc-btn-primary' : 'mc-btn'} w-full py-1.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+            >
+              Ультра лайт (макс. FPS)
+            </button>
+            <div className="grid grid-cols-4 gap-1.5">
+              {(
+                [
+                  ['low', 'Низк.'],
+                  ['medium', 'Средн.'],
+                  ['high', 'Высок.'],
+                  ['ultra', 'Ультра'],
+                ] as const
+              ).map(([q, label]) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => onChangeGraphicsQuality(q)}
+                  aria-pressed={hud.graphicsQuality === q}
+                  data-testid={`graphics-preset-${q}`}
+                  className={`${hud.graphicsQuality === q ? 'mc-btn-primary' : 'mc-btn'} py-1.5 font-pixel text-[10px] cursor-pointer`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
-        {/* Render Distance */}
-        <div className="flex items-center justify-between gap-3 pt-1">
-          <label htmlFor="render-dist" className="font-pixel text-[11px] text-[#3b3b3b]">
-            Дальность: {hud.renderDistance} чанк.
-          </label>
-          <input
-            id="render-dist"
-            type="range"
-            min={2}
-            max={6}
-            step={1}
-            value={hud.renderDistance}
-            onChange={(e) => onChangeRenderDistance(Number(e.target.value))}
-            className="w-32 accent-[#4c8c38] cursor-pointer"
-          />
+        {/* Render Distance (2..32 chunks with Distant Horizons LOD) */}
+        <div className="flex flex-col gap-1.5 pt-1">
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor="render-dist" className="font-pixel text-[11px] text-[#3b3b3b]">
+              Дальность: {hud.renderDistance} чанк.
+            </label>
+            <input
+              id="render-dist"
+              type="range"
+              min={2}
+              max={32}
+              step={1}
+              value={hud.renderDistance}
+              onChange={(e) => onChangeRenderDistance(Number(e.target.value))}
+              className="w-36 accent-[#4c8c38] cursor-pointer"
+            />
+          </div>
+          <div className="grid grid-cols-4 gap-1.5" data-testid="render-distance-presets">
+            {([4, 12, 20, 32] as const).map((chunks) => (
+              <button
+                key={chunks}
+                type="button"
+                onClick={() => onChangeRenderDistance(chunks)}
+                aria-pressed={hud.renderDistance === chunks}
+                data-testid={`render-dist-${chunks}`}
+                className={`${hud.renderDistance === chunks ? 'mc-btn-primary' : 'mc-btn'} py-1 font-pixel text-[10px] cursor-pointer`}
+              >
+                {chunks} ч.
+              </button>
+            ))}
+          </div>
         </div>
 
         <button

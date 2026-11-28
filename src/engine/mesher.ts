@@ -220,6 +220,7 @@ const GREEDY_LIGHT = new Uint8Array(CHUNK_SIZE * CHUNK_HEIGHT);
 const GREEDY_SKY = new Uint8Array(CHUNK_SIZE * CHUNK_HEIGHT);
 const GREEDY_AO = new Uint8Array(CHUNK_SIZE * CHUNK_HEIGHT);
 const GREEDY_EMISSIVE = new Uint8Array(CHUNK_SIZE * CHUNK_HEIGHT);
+const GREEDY_FOLIAGE = new Uint8Array(CHUNK_SIZE * CHUNK_HEIGHT);
 
 export function buildChunkGeometry(
   world: VoxelWorld,
@@ -399,6 +400,9 @@ export function buildChunkGeometry(
   };
 
   // PASS 1: Non-full shapes, cross plants, torches, lanterns, portals, cutout blocks, and liquids
+  let hasFlatWater = false;
+  let flatWaterMinY = CHUNK_HEIGHT;
+  let flatWaterMaxY = -1;
   for (let y = 0; y <= maxY; y++) {
     // 64-bit Y-slice occupancy bitmask skip for empty layers!
     const sliceBit = y < 32 ? sliceLo & (1 << y) : sliceHi & (1 << (y - 32));
@@ -724,6 +728,13 @@ export function buildChunkGeometry(
               const nTopY = nAboveSame ? 1.0 : extra?.getFluidHeight?.(nwx, nly, nwz) ?? 0.88;
               if (liquidTopY <= nTopY + 0.02) continue;
             }
+            if (isWater && fi === 0 && !aboveSameLiquid && Math.abs(liquidTopY - 0.88) < 0.005) {
+              // Deferred to Pass 2B for 4x4 capped greedy water meshing (~93% fewer water surface triangles)
+              hasFlatWater = true;
+              if (y < flatWaterMinY) flatWaterMinY = y;
+              if (y > flatWaterMaxY) flatWaterMaxY = y;
+              continue;
+            }
           } else {
             if (id === BlockId.Glass && neighbor === BlockId.Glass) continue;
             if (id === BlockId.Ice && neighbor === BlockId.Ice) continue;
@@ -842,7 +853,7 @@ export function buildChunkGeometry(
               aoIndices[3] === uniformAoIdx;
           }
 
-          if (!isUniformAo || foliageTint) {
+          if (!isUniformAo) {
             emitSingleFace(
               opaque,
               true,
@@ -866,9 +877,14 @@ export function buildChunkGeometry(
             continue;
           }
 
+          // Grass tops merge cleanly inside each 4x4 organic foliage patch (16x fewer meadow triangles)
+          const foliagePatchBits = foliageTint
+            ? (1 << 20) | ((((lx >> 2) & 3) | (((lz >> 2) & 3) << 2)) << 21)
+            : 0;
           const cell = rowOff + u;
           GREEDY_MASK[cell] =
-            ((tile & 0x3ff) << 12) |
+            foliagePatchBits |
+            ((tile & 0xff) << 12) |
             ((faceLight & 0xf) << 8) |
             ((faceSky & 0xf) << 4) |
             ((uniformAoIdx & 0x3) << 2) |
@@ -879,6 +895,7 @@ export function buildChunkGeometry(
           GREEDY_SKY[cell] = faceSky;
           GREEDY_AO[cell] = uniformAoIdx;
           GREEDY_EMISSIVE[cell] = isEmissive ? 1 : 0;
+          GREEDY_FOLIAGE[cell] = foliageTint ? 1 : 0;
           anyFaceInSlice = true;
         }
       }
@@ -924,6 +941,7 @@ export function buildChunkGeometry(
           const faceSky = GREEDY_SKY[cell];
           const ao = AO_CURVE[GREEDY_AO[cell]];
           const isEmissive = GREEDY_EMISSIVE[cell] === 1;
+          const isFoliage = GREEDY_FOLIAGE[cell] === 1;
           const u0 = TILE_U0[tile];
           const v0 = TILE_V0[tile];
           const uSpan = TILE_USPAN[tile];
@@ -941,7 +959,7 @@ export function buildChunkGeometry(
             isBottom,
             baseX,
             baseZ,
-            false,
+            isFoliage,
             isEmissive,
             faceSky,
             isNether,
@@ -1000,6 +1018,122 @@ export function buildChunkGeometry(
           opaque.pushQuadIndices(baseVertex, false);
 
           u += w;
+        }
+      }
+    }
+  }
+
+  // PASS 2B: Capped 4x4 Greedy Meshing for flat water surfaces (preserves vertex wave ripples while slashing ocean triangles ~93%)
+  if (hasFlatWater) {
+    const MAX_WATER_MERGE = 4;
+    const waterTile = TILE.WATER & 255;
+    const wu0 = TILE_U0[waterTile];
+    const wv0 = TILE_V0[waterTile];
+    const wu1 = TILE_U1[waterTile];
+    const wv1 = TILE_V1[waterTile];
+    const wuSpan = TILE_USPAN[waterTile];
+    const wvSpan = TILE_VSPAN[waterTile];
+    const topShade = FACES[0].shade;
+
+    for (let y = flatWaterMinY; y <= flatWaterMaxY; y++) {
+      const yBit = y < 32 ? sliceLo & (1 << y) : sliceHi & (1 << (y - 32));
+      if (yBit === 0) continue;
+
+      GREEDY_MASK.fill(0, 0, CHUNK_SIZE * CHUNK_SIZE);
+      let anyWaterInSlice = false;
+      const yOffset = y << 8;
+
+      for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+        const zOffset = yOffset | (lz << 4);
+        const rowOff = lz << 4;
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          if (centerBlocks[zOffset | lx] !== BlockId.Water) continue;
+          const above = sampleLocal(lx, y + 1, lz);
+          if (above === BlockId.Water || BLOCK_OPAQUE_LUT[above] === 1) continue;
+          if (extra?.getFluidHeight) {
+            const lh = extra.getFluidHeight(startX + lx, y, startZ + lz);
+            if (Math.abs(lh - 0.88) >= 0.005) continue;
+          }
+          const faceLight = sampleLightFromGrid(lightGrid, lx, y + 1, lz);
+          const faceSky = sampleSkyFromGrid(lightGrid, lx, y + 1, lz);
+          const cell = rowOff + lx;
+          GREEDY_MASK[cell] = ((faceLight & 0xf) << 5) | ((faceSky & 0xf) << 1) | 1;
+          GREEDY_LIGHT[cell] = faceLight;
+          GREEDY_SKY[cell] = faceSky;
+          anyWaterInSlice = true;
+        }
+      }
+
+      if (!anyWaterInSlice) continue;
+
+      const py = y + 0.88;
+      for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+        const vRow = lz << 4;
+        for (let lx = 0; lx < CHUNK_SIZE; ) {
+          const cell = vRow + lx;
+          const key = GREEDY_MASK[cell];
+          if (key === 0) {
+            lx++;
+            continue;
+          }
+
+          let w = 1;
+          while (w < MAX_WATER_MERGE && lx + w < CHUNK_SIZE && GREEDY_MASK[cell + w] === key) {
+            w++;
+          }
+
+          let h = 1;
+          outerWaterH: while (h < MAX_WATER_MERGE && lz + h < CHUNK_SIZE) {
+            const nextRow = ((lz + h) << 4) + lx;
+            for (let k = 0; k < w; k++) {
+              if (GREEDY_MASK[nextRow + k] !== key) {
+                break outerWaterH;
+              }
+            }
+            h++;
+          }
+
+          for (let dz = 0; dz < h; dz++) {
+            const clearRow = ((lz + dz) << 4) + lx;
+            for (let dx = 0; dx < w; dx++) {
+              GREEDY_MASK[clearRow + dx] = 0;
+            }
+          }
+
+          const faceLight = GREEDY_LIGHT[cell];
+          const faceSky = GREEDY_SKY[cell];
+          const baseX = startX + lx;
+          const baseZ = startZ + lz;
+
+          computeVoxelVertexTintInto(
+            TINT_RGB,
+            topShade,
+            1.0,
+            true,
+            false,
+            baseX,
+            baseZ,
+            false,
+            false,
+            faceSky,
+            isNether,
+          );
+          if (faceLight > 0) {
+            applyBlockLightTintInto(TINT_RGB, faceLight);
+          }
+          const cr = TINT_RGB[0];
+          const cg = TINT_RGB[1];
+          const cb = TINT_RGB[2];
+
+          water.ensureVertices(4);
+          const baseVertex = water.vertexCount;
+          water.pushVertex(baseX, py, baseZ + h, 0, 1, 0, wu0, wv0, wu0, wv0, wuSpan, wvSpan, cr, cg, cb, 0);
+          water.pushVertex(baseX + w, py, baseZ + h, 0, 1, 0, wu1, wv0, wu0, wv0, wuSpan, wvSpan, cr, cg, cb, 0);
+          water.pushVertex(baseX + w, py, baseZ, 0, 1, 0, wu1, wv1, wu0, wv0, wuSpan, wvSpan, cr, cg, cb, 0);
+          water.pushVertex(baseX, py, baseZ, 0, 1, 0, wu0, wv1, wu0, wv0, wuSpan, wvSpan, cr, cg, cb, 0);
+          water.pushQuadIndices(baseVertex, false);
+
+          lx += w;
         }
       }
     }

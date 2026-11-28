@@ -1,6 +1,8 @@
 import type { DimensionId, GraphicsQuality } from './dimensions';
 import type { BiomeType } from './world';
 
+export type ShaderMode = 'off' | 'standard' | 'vibrant';
+
 export type BiomeAtmosphereKind =
   | 'fireflies'
   | 'nether_ash'
@@ -11,6 +13,8 @@ export type BiomeAtmosphereKind =
 
 export interface ShaderPackInput {
   enabled: boolean;
+  /** Optional explicit tier: 'off' | 'standard' (BSL) | 'vibrant' (Шейдеры+ Vibrant Visuals) */
+  mode?: ShaderMode;
   quality: GraphicsQuality;
   dimension: DimensionId;
   /** 0 (night) .. 1 (full midday sun) */
@@ -24,6 +28,8 @@ export interface ShaderPackInput {
 
 export interface ShaderPackRuntimeParams {
   enabled: boolean;
+  mode: ShaderMode;
+  vibrantStrength: number;
   bloomStrength: number;
   bloomThreshold: number;
   bloomRadius: number;
@@ -38,6 +44,15 @@ export interface ShaderPackRuntimeParams {
   sunDiskHdrScale: number;
   exposure: number;
   warmthTint: [number, number, number];
+  vibrance: number;
+  contrast: number;
+  clarityStrength: number;
+  aerialScatter: number;
+  skyBounceStrength: number;
+  pixelSpecularStrength: number;
+  waterReflectionStrength: number;
+  shadowTint: [number, number, number];
+  highlightTint: [number, number, number];
 }
 
 export interface Vec3Like {
@@ -72,11 +87,18 @@ export interface AtmosphereParticle {
 }
 
 const QUALITY_BLOOM_SCALE: Record<GraphicsQuality, number> = {
+  ultra_lite: 0,
   low: 0.72,
   medium: 0.88,
   high: 1.0,
   ultra: 1.12,
 };
+
+export function cycleShaderMode(current: ShaderMode): ShaderMode {
+  if (current === 'off') return 'standard';
+  if (current === 'standard') return 'vibrant';
+  return 'off';
+}
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
@@ -87,13 +109,19 @@ function lerp(a: number, b: number, t: number): number {
 }
 
 /**
- * Computes calibrated BSL / Complementary-style shader parameters from world state.
+ * Computes calibrated BSL or Шейдеры+ (Minecraft Bedrock Vibrant Visuals) shader parameters.
  * Pure & deterministic so it can be unit-tested without WebGL.
  */
 export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRuntimeParams {
-  if (!input.enabled) {
+  const effectiveMode: ShaderMode = !input.enabled || input.mode === 'off'
+    ? 'off'
+    : input.mode ?? 'standard';
+
+  if (effectiveMode === 'off') {
     return {
       enabled: false,
+      mode: 'off',
+      vibrantStrength: 0,
       bloomStrength: 0,
       bloomThreshold: 1.0,
       bloomRadius: 0,
@@ -108,9 +136,20 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
       sunDiskHdrScale: 1.0,
       exposure: 1.08,
       warmthTint: [1, 1, 1],
+      vibrance: 0,
+      contrast: 1.0,
+      clarityStrength: 0,
+      aerialScatter: 0,
+      skyBounceStrength: 0,
+      pixelSpecularStrength: 0,
+      waterReflectionStrength: 0,
+      shadowTint: [1, 1, 1],
+      highlightTint: [1, 1, 1],
     };
   }
 
+  const isVibrant = effectiveMode === 'vibrant';
+  const vibrantStrength = isVibrant ? 1.0 : 0.0;
   const daylight = clamp01(input.daylight);
   const twilight = clamp01(input.twilight);
   const weather = clamp01(input.weatherBlend);
@@ -119,9 +158,11 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
   if (input.dimension === 'nether') {
     return {
       enabled: true,
-      bloomStrength: 0.62 * qScale,
-      bloomThreshold: 0.78,
-      bloomRadius: 0.64,
+      mode: effectiveMode,
+      vibrantStrength,
+      bloomStrength: (isVibrant ? 0.74 : 0.62) * qScale,
+      bloomThreshold: isVibrant ? 0.72 : 0.78,
+      bloomRadius: isVibrant ? 0.72 : 0.64,
       godRaysBaseStrength: 0,
       godRaysDecay: 0.93,
       godRaysDensity: 0.8,
@@ -129,19 +170,30 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
       godRaysColor: [1.0, 0.45, 0.16],
       causticsIntensity: 0,
       underwaterGrade: 0,
-      emissiveBoost: 2.15,
+      emissiveBoost: isVibrant ? 2.45 : 2.15,
       sunDiskHdrScale: 1.0,
-      exposure: 1.06,
-      warmthTint: [1.05, 0.96, 0.9],
+      exposure: isVibrant ? 1.08 : 1.06,
+      warmthTint: isVibrant ? [1.08, 0.94, 0.87] : [1.05, 0.96, 0.9],
+      vibrance: isVibrant ? 0.26 : 0.06,
+      contrast: isVibrant ? 1.09 : 1.02,
+      clarityStrength: isVibrant ? 0.22 : 0,
+      aerialScatter: isVibrant ? 0.52 : 0.12,
+      skyBounceStrength: isVibrant ? 0.28 : 0.08,
+      pixelSpecularStrength: isVibrant ? 0.82 : 0.22,
+      waterReflectionStrength: isVibrant ? 0.75 : 0.25,
+      shadowTint: isVibrant ? [1.04, 0.88, 0.94] : [1, 1, 1],
+      highlightTint: isVibrant ? [1.14, 0.96, 0.84] : [1, 1, 1],
     };
   }
 
   if (input.dimension === 'end') {
     return {
       enabled: true,
-      bloomStrength: 0.66 * qScale,
-      bloomThreshold: 0.76,
-      bloomRadius: 0.68,
+      mode: effectiveMode,
+      vibrantStrength,
+      bloomStrength: (isVibrant ? 0.78 : 0.66) * qScale,
+      bloomThreshold: isVibrant ? 0.70 : 0.76,
+      bloomRadius: isVibrant ? 0.74 : 0.68,
       godRaysBaseStrength: 0,
       godRaysDecay: 0.93,
       godRaysDensity: 0.8,
@@ -149,67 +201,116 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
       godRaysColor: [0.76, 0.46, 1.0],
       causticsIntensity: 0,
       underwaterGrade: 0,
-      emissiveBoost: 2.2,
+      emissiveBoost: isVibrant ? 2.5 : 2.2,
       sunDiskHdrScale: 1.0,
-      exposure: 1.08,
-      warmthTint: [0.98, 0.96, 1.05],
+      exposure: isVibrant ? 1.1 : 1.08,
+      warmthTint: isVibrant ? [0.98, 0.94, 1.09] : [0.98, 0.96, 1.05],
+      vibrance: isVibrant ? 0.28 : 0.06,
+      contrast: isVibrant ? 1.09 : 1.02,
+      clarityStrength: isVibrant ? 0.22 : 0,
+      aerialScatter: isVibrant ? 0.48 : 0.12,
+      skyBounceStrength: isVibrant ? 0.34 : 0.08,
+      pixelSpecularStrength: isVibrant ? 0.85 : 0.22,
+      waterReflectionStrength: isVibrant ? 0.8 : 0.25,
+      shadowTint: isVibrant ? [0.94, 0.9, 1.12] : [1, 1, 1],
+      highlightTint: isVibrant ? [1.08, 0.96, 1.12] : [1, 1, 1],
     };
   }
 
-  // Overworld BSL/Complementary calibration
+  // Overworld calibration: BSL standard vs Шейдеры+ (Minecraft Bedrock Vibrant Visuals)
   const nightFactor = clamp01(1 - daylight * 1.45);
   const clearSky = 1 - weather * 0.82;
 
-  // Selective bloom: stronger at dusk/night for cozy glowing lanterns, lava & fireflies
-  const baseBloom = lerp(0.46, 0.64, nightFactor) + twilight * 0.1;
-  const bloomThreshold = lerp(0.86, 0.76, nightFactor);
-  const bloomRadius = lerp(0.56, 0.66, Math.max(nightFactor, twilight));
+  // Selective HDR bloom: threshold 1.48 in bright daylight guarantees ONLY true HDR emitters
+  // (lanterns, torches, campfire, glowstone, lava, sun disk) bloom — never sunlit sand, snow, or water!
+  const baseBloom = (isVibrant ? lerp(0.28, 0.56, nightFactor) : lerp(0.32, 0.54, nightFactor)) + twilight * (isVibrant ? 0.10 : 0.08);
+  const bloomThreshold = isVibrant ? lerp(1.48, 0.96, nightFactor) : lerp(1.36, 0.88, nightFactor);
+  const bloomRadius = isVibrant
+    ? lerp(0.52, 0.68, Math.max(nightFactor, twilight))
+    : lerp(0.50, 0.64, Math.max(nightFactor, twilight));
 
-  // Volumetric God Rays peak dramatically at dawn & sunset, stay gentle during sunny day
+  // Volumetric God Rays: dramatic amber-gold shafts at dawn/sunset, crisp subtle sunbeams during clear day
   const godRaysBaseStrength = input.underwater
     ? 0
-    : (twilight * 0.78 + daylight * (1 - twilight) * 0.28) * clearSky;
+    : (twilight * (isVibrant ? 0.82 : 0.74) + daylight * (1 - twilight) * (isVibrant ? 0.24 : 0.22)) * clearSky;
 
-  // Golden-amber shafts at dawn/sunset, crisp warm sunlit rays at midday
-  const godRaysColor: [number, number, number] = [
-    1.0,
-    lerp(0.92, 0.68, twilight),
-    lerp(0.76, 0.34, twilight),
-  ];
+  // Rich amber-gold shafts at dawn/sunset, luminous warm sunlit shafts at midday
+  const godRaysColor: [number, number, number] = isVibrant
+    ? [1.0, lerp(0.90, 0.58, twilight), lerp(0.68, 0.22, twilight)]
+    : [1.0, lerp(0.92, 0.66, twilight), lerp(0.76, 0.32, twilight)];
 
-  // Animated underwater caustics: shimmer visibly on riverbeds from above, amplified when diving
-  const sunWaterLight = Math.max(0.22, daylight * 0.85 + twilight * 0.35) * (1 - weather * 0.45);
+  // Animated underwater sunlight caustics: richer vibrant turquoise refraction in Шейдеры+
+  const sunWaterLight = Math.max(0.24, daylight * 0.88 + twilight * 0.38) * (1 - weather * 0.42);
   const causticsIntensity = input.underwater
-    ? clamp01(0.95 * sunWaterLight + 0.22)
-    : clamp01(0.68 * sunWaterLight);
+    ? clamp01((isVibrant ? 1.0 : 0.95) * sunWaterLight + (isVibrant ? 0.28 : 0.22))
+    : clamp01((isVibrant ? 0.84 : 0.68) * sunWaterLight);
 
   const underwaterGrade = input.underwater ? 1.0 : 0.0;
 
-  // Warm golden-hour filmic tint at dawn/sunset, crisp cool moonlit clarity at night
+  // Vibrant Visuals split-toning: cool sky-blue shadows paired with warm sunlit golden highlights
   const warmthTint: [number, number, number] = input.underwater
-    ? [0.84, 1.02, 1.1]
+    ? isVibrant
+      ? [0.78, 1.04, 1.14]
+      : [0.84, 1.02, 1.1]
     : [
-        1.0 + twilight * 0.08 - nightFactor * 0.04,
-        1.0 + twilight * 0.02 - nightFactor * 0.01,
-        1.0 - twilight * 0.06 + nightFactor * 0.06,
+        1.0 + twilight * (isVibrant ? 0.10 : 0.07) - nightFactor * 0.04,
+        1.0 + twilight * (isVibrant ? 0.02 : 0.01) - nightFactor * 0.01,
+        1.0 - twilight * (isVibrant ? 0.08 : 0.06) + nightFactor * (isVibrant ? 0.08 : 0.06),
       ];
+
+  const shadowTint: [number, number, number] = isVibrant
+    ? input.underwater
+      ? [0.76, 0.96, 1.12]
+      : [
+          lerp(0.90, 0.86, nightFactor) + twilight * 0.08,
+          lerp(0.96, 0.93, nightFactor) - twilight * 0.03,
+          lerp(1.10, 1.15, nightFactor) - twilight * 0.03,
+        ]
+    : [1, 1, 1];
+
+  const highlightTint: [number, number, number] = isVibrant
+    ? input.underwater
+      ? [0.88, 1.08, 1.12]
+      : [
+          lerp(1.06, 0.96, nightFactor) + twilight * 0.10,
+          lerp(1.02, 0.99, nightFactor) - twilight * 0.03,
+          lerp(0.93, 1.08, nightFactor) - twilight * 0.10,
+        ]
+    : [1, 1, 1];
 
   return {
     enabled: true,
+    mode: effectiveMode,
+    vibrantStrength,
     bloomStrength: baseBloom * qScale,
     bloomThreshold,
     bloomRadius,
     godRaysBaseStrength,
-    godRaysDecay: lerp(0.945, 0.962, twilight),
-    godRaysDensity: lerp(0.88, 0.96, twilight),
-    godRaysWeight: lerp(0.28, 0.4, twilight),
+    godRaysDecay: lerp(0.942, 0.958, twilight),
+    godRaysDensity: lerp(0.86, 0.94, twilight),
+    godRaysWeight: lerp(isVibrant ? 0.24 : 0.22, isVibrant ? 0.34 : 0.30, twilight),
     godRaysColor,
     causticsIntensity,
     underwaterGrade,
-    emissiveBoost: lerp(1.9, 2.25, nightFactor),
-    sunDiskHdrScale: lerp(2.55, 3.1, twilight),
-    exposure: input.underwater ? 1.04 : lerp(1.1, 1.05, nightFactor),
+    emissiveBoost: isVibrant ? lerp(2.1, 2.55, nightFactor) : lerp(1.9, 2.25, nightFactor),
+    sunDiskHdrScale: isVibrant ? lerp(2.35, 2.85, twilight) : lerp(2.25, 2.75, twilight),
+    exposure: input.underwater
+      ? isVibrant
+        ? 1.04
+        : 1.02
+      : isVibrant
+        ? lerp(1.03, 1.01, nightFactor)
+        : lerp(1.05, 1.02, nightFactor),
     warmthTint,
+    vibrance: isVibrant ? (input.underwater ? 0.28 : lerp(0.36, 0.24, weather)) : 0.06,
+    contrast: isVibrant ? lerp(1.11, 1.05, weather) : 1.02,
+    clarityStrength: isVibrant ? 0.24 : 0,
+    aerialScatter: isVibrant ? lerp(0.46, 0.34, nightFactor) * (1 - weather * 0.3) : 0.12,
+    skyBounceStrength: isVibrant ? lerp(0.44, 0.28, nightFactor) : 0.12,
+    pixelSpecularStrength: isVibrant ? lerp(0.88, 0.52, nightFactor) : 0.22,
+    waterReflectionStrength: isVibrant ? lerp(0.92, 0.68, weather) : 0.28,
+    shadowTint,
+    highlightTint,
   };
 }
 

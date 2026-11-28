@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { BEACON_EFFECTS } from '../game/beacon';
 import { BlockId } from '../game/blocks';
 import { HOTBAR_SIZE } from '../game/crafting';
+import { computeLowHealthUrgency } from '../game/gameplayPolish';
 import { formatCoordinates } from '../game/hudPrefs';
 import { tBeaconEffect, tBiome, tDimension, tEffect, tItemName, tTime } from '../game/i18n';
 import { HudSnapshot, MinimapData } from '../engine/MinecraftEngine';
@@ -167,6 +168,7 @@ export const GameHud = memo(function GameHud({
   const rx = Math.round(hud.x) || 0;
   const ry = Math.round(hud.y) || 0;
   const rz = Math.round(hud.z) || 0;
+  const lowHealthUrgency = computeLowHealthUrgency(hud.hp, hud.maxHp, hud.mode);
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none select-none">
@@ -276,6 +278,17 @@ export const GameHud = memo(function GameHud({
         />
       )}
 
+      {/* Critical Low-HP Survival Heartbeat Vignette (<= 3 hearts) */}
+      {lowHealthUrgency > 0.01 && hud.appState === 'playing' && (
+        <div
+          className="fixed inset-0 pointer-events-none mc-low-hp-pulse"
+          style={{
+            boxShadow: `inset 0 0 130px rgba(185, 28, 28, ${0.28 + lowHealthUrgency * 0.42})`,
+          }}
+          data-testid="low-hp-vignette"
+        />
+      )}
+
       {/* Top-Center Boss Health Bar (Ender Dragon / Warden / Elder Guardian / Nether Guardian) */}
       {hud.activeBoss && hud.appState === 'playing' && (() => {
         const isDragon = hud.activeBoss.name.includes('Дракон') || hud.activeBoss.name === 'Ender Dragon';
@@ -342,6 +355,58 @@ export const GameHud = memo(function GameHud({
               className="h-full bg-gradient-to-r from-[#991b1b] via-[#dc2626] to-[#f87171]"
               style={{
                 width: `${Math.max(5, Math.min(100, (hud.raid.remainingInWave / Math.max(1, hud.raid.totalInWave)) * 100))}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Top-Center Live Target Mob Inspector Bar */}
+      {hud.targetMob && !hud.activeBoss && hud.appState === 'playing' && (
+        <div
+          className={`fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 w-[210px] sm:w-[248px] px-2.5 py-1.5 pointer-events-none ${
+            hud.raid.active ? 'top-14' : 'top-3'
+          }`}
+          style={{
+            backgroundColor: 'rgba(18, 22, 28, 0.78)',
+            border: `2px solid ${
+              hud.targetMob.hostile
+                ? 'rgba(239, 68, 68, 0.72)'
+                : hud.targetMob.tamed
+                  ? 'rgba(56, 189, 248, 0.72)'
+                  : 'rgba(134, 239, 172, 0.62)'
+            }`,
+          }}
+          data-testid="target-mob-bar"
+        >
+          <div className="flex items-center justify-between w-full gap-2">
+            <span
+              className={`font-pixel text-[11px] mc-text-shadow truncate ${
+                hud.targetMob.hostile
+                  ? 'text-[#fca5a5]'
+                  : hud.targetMob.tamed
+                    ? 'text-[#7dd3fc]'
+                    : 'text-[#dcfce7]'
+              }`}
+            >
+              {hud.targetMob.name}
+              {hud.targetMob.isBaby ? ' (дет.)' : ''}
+              {hud.targetMob.tamed ? ' ★' : ''}
+            </span>
+            <span className="font-mono-num text-[10px] text-white/90 mc-text-shadow whitespace-nowrap">
+              {hud.targetMob.hp}/{hud.targetMob.maxHp} HP
+            </span>
+          </div>
+          <div className="w-full h-2 bg-[#14171d] border border-black/80 p-px">
+            <div
+              className="h-full transition-[width] duration-100"
+              style={{
+                width: `${Math.max(0, Math.min(100, (hud.targetMob.hp / Math.max(1, hud.targetMob.maxHp)) * 100))}%`,
+                backgroundColor: hud.targetMob.hostile
+                  ? '#ef4444'
+                  : hud.targetMob.tamed
+                    ? '#38bdf8'
+                    : '#4ade80',
               }}
             />
           </div>
@@ -747,17 +812,64 @@ export const GameHud = memo(function GameHud({
         </button>
       </div>
 
-      {/* Exact Center Crosshair */}
+      {/* Exact Center Crosshair + Combat Hit-Confirm Marker + Quick-Zoom Badge */}
       <div
         className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center"
         aria-hidden="true"
       >
-        <svg viewBox="0 0 20 20" className="w-5 h-5">
-          <rect x="9" y="2" width="2" height="16" fill="#000000" opacity="0.55" />
-          <rect x="2" y="9" width="16" height="2" fill="#000000" opacity="0.55" />
-          <rect x="9.35" y="3" width="1.3" height="14" fill={hud.targetBlockName ? '#fff7b0' : '#ffffff'} />
-          <rect x="3" y="9.35" width="14" height="1.3" fill={hud.targetBlockName ? '#fff7b0' : '#ffffff'} />
-        </svg>
+        <div className="relative flex items-center justify-center">
+          <svg viewBox="0 0 20 20" className="w-5 h-5">
+            <rect x="9" y="2" width="2" height="16" fill="#000000" opacity="0.55" />
+            <rect x="2" y="9" width="16" height="2" fill="#000000" opacity="0.55" />
+            <rect
+              x="9.35"
+              y="3"
+              width="1.3"
+              height="14"
+              fill={hud.targetMob ? '#ff7b7b' : hud.targetBlockName ? '#fff7b0' : '#ffffff'}
+            />
+            <rect
+              x="3"
+              y="9.35"
+              width="14"
+              height="1.3"
+              fill={hud.targetMob ? '#ff7b7b' : hud.targetBlockName ? '#fff7b0' : '#ffffff'}
+            />
+          </svg>
+
+          {hud.hitMarker > 0.02 && (
+            <svg
+              viewBox="0 0 24 24"
+              className="absolute w-6 h-6 pointer-events-none"
+              style={{
+                opacity: hud.hitMarker,
+                transform: `scale(${0.85 + (1 - hud.hitMarker) * 0.35})`,
+              }}
+              data-testid="hit-marker"
+            >
+              <g
+                stroke={hud.hitMarkerCrit ? '#fde047' : '#ffffff'}
+                strokeWidth={hud.hitMarkerCrit ? '2.4' : '1.9'}
+                strokeLinecap="square"
+              >
+                <line x1="4" y1="4" x2="8.5" y2="8.5" />
+                <line x1="20" y1="4" x2="15.5" y2="8.5" />
+                <line x1="4" y1="20" x2="8.5" y2="15.5" />
+                <line x1="20" y1="20" x2="15.5" y2="15.5" />
+              </g>
+            </svg>
+          )}
+        </div>
+
+        {hud.quickZooming && (
+          <span
+            className="mt-2 px-1.5 py-0.5 font-pixel text-[9px] text-[#e0f2fe] mc-text-shadow"
+            style={{ backgroundColor: 'rgba(18, 22, 28, 0.72)', border: '1px solid rgba(125,211,252,0.45)' }}
+            data-testid="quick-zoom-badge"
+          >
+            Зум 2× [Z]
+          </span>
+        )}
 
         {hud.miningProgress > 0.04 ? (
           <div className="mt-2 w-14 h-1.5 bg-black/75 border border-white/30">
@@ -1000,7 +1112,10 @@ export const GameHud = memo(function GameHud({
             </div>
 
             <div className="flex items-center justify-between px-0.5 gap-2">
-              <div className="flex items-center gap-px sm:gap-0.5" aria-label={`Здоровье ${hud.hp} из ${hud.maxHp}`}>
+              <div
+                className={`flex items-center gap-px sm:gap-0.5 ${lowHealthUrgency > 0.01 ? 'mc-heart-low' : ''}`}
+                aria-label={`Здоровье ${hud.hp} из ${hud.maxHp}`}
+              >
                 {STAT_INDICES.map((i) => {
                   const val = hud.hp - i * 2;
                   const state = val >= 2 ? 'full' : val === 1 ? 'half' : 'empty';
