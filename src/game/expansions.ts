@@ -366,6 +366,10 @@ export function applyHeroDiscount(baseCost: number, hasHeroEffect: boolean): num
 
 export type ParsedCommand =
   | { type: 'help' }
+  | { type: 'seed' }
+  | { type: 'heal' }
+  | { type: 'spawn' }
+  | { type: 'clear' }
   | { type: 'tp'; x: number; y: number; z: number }
   | { type: 'give'; itemId: BlockId; count: number }
   | { type: 'time'; preset: 'day' | 'sunset' | 'night' | 'dawn' }
@@ -425,6 +429,30 @@ export function parseChatCommand(raw: string): ParsedCommand | null {
     case 'help':
     case '?':
       return { type: 'help' };
+
+    case 'seed':
+    case 'сид':
+      return { type: 'seed' };
+
+    case 'heal':
+    case 'лечение':
+      return { type: 'heal' };
+
+    case 'spawn':
+    case 'спавн':
+      return { type: 'spawn' };
+
+    case 'clear':
+    case 'очистить':
+      return { type: 'clear' };
+
+    case 'day':
+    case 'день':
+      return { type: 'time', preset: 'day' };
+
+    case 'night':
+    case 'ночь':
+      return { type: 'time', preset: 'night' };
 
     case 'tp':
     case 'teleport': {

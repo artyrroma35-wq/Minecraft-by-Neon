@@ -15,6 +15,7 @@ interface PauseModalProps {
   onToggleMinimap: () => void;
   onToggleCoords: () => void;
   onOpenWorldMap: () => void;
+  onOpenAdvancements: () => void;
   onOpenMultiplayer: () => void;
   onOpenGoogleDrive: () => void;
   onOpenIntegrations: () => void;
@@ -41,6 +42,7 @@ export function PauseModal({
   onToggleMinimap,
   onToggleCoords,
   onOpenWorldMap,
+  onOpenAdvancements,
   onOpenMultiplayer,
   onOpenGoogleDrive,
   onOpenIntegrations,
@@ -86,12 +88,18 @@ export function PauseModal({
             <div className="font-pixel text-sm text-[#1e1e1e] font-mono-num">День {hud.dayCount}</div>
             <div className="text-[10px] font-medium text-[#4a4a4a]">{tTime(hud.timeLabel)}</div>
           </div>
-          <div>
+          <button
+            type="button"
+            onClick={onOpenAdvancements}
+            data-testid="pause-advancements-btn"
+            className="hover:bg-black/10 transition-colors cursor-pointer rounded-xs"
+            title="Открыть журнал достижений (L)"
+          >
             <div className="font-pixel text-sm text-[#1e1e1e] font-mono-num">
               {hud.advancementsUnlocked}/{hud.advancementsTotal}
             </div>
-            <div className="text-[10px] font-medium text-[#4a4a4a]">Цели</div>
-          </div>
+            <div className="text-[10px] font-medium text-[#2d6a32] underline">Цели [L]</div>
+          </button>
         </div>
 
         <button

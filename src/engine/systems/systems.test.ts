@@ -5,6 +5,7 @@ import { BlockId } from '../../game/blocks';
 import { createInitialEndDragonState, END_ISLAND_BASE_Y } from '../../game/endDimension';
 import { VoxelWorld } from '../../game/world';
 import { CampfireJukeboxSystem } from './campfireJukeboxSystem';
+import { ChatCommandSystem } from './chatCommandSystem';
 import { EndDimensionSystem, type EndBossSceneController } from './endDimensionSystem';
 import { ExplosionLightSystem } from './explosionLightSystem';
 import { HorseRidingSystem } from './horseSystem';
@@ -385,3 +386,74 @@ test('ExplosionLightSystem carves craters, preserves obsidian/bedrock, chains TN
   assert.ok(torchLight.intensity > 2.0);
   assert.equal(torchLight.position.x, 5.5);
 });
+
+test('ChatCommandSystem routes slash commands (/seed, /heal, /spawn, /clear, /give, /day) and local/multiplayer chat', () => {
+  const sys = new ChatCommandSystem();
+  const sysLogs: string[] = [];
+  const chatLogs: string[] = [];
+  const mpLogs: string[] = [];
+  let healed = 0;
+  let spawned = 0;
+  let cleared = 0;
+  let lastTime: string | null = null;
+  const given: Array<{ id: BlockId; count: number }> = [];
+
+  const makeCtx = (mpConnected = false) => ({
+    seed: 'NEON-130',
+    dimension: 'overworld' as const,
+    playerName: 'Стив',
+    mpConnected,
+    sendMultiplayerChat: (t: string) => mpLogs.push(t),
+    pushChatMessage: (m: { text: string }) => chatLogs.push(m.text),
+    pushSystemChat: (t: string) => sysLogs.push(t),
+    clearChatMessages: () => {
+      cleared++;
+      sysLogs.length = 0;
+    },
+    teleportTo: () => {},
+    teleportToSpawn: () => {
+      spawned++;
+    },
+    giveItem: (id: BlockId, count: number) => given.push({ id, count }),
+    setTimeOfDay: (p: 'dawn' | 'day' | 'sunset' | 'night') => {
+      lastTime = p;
+    },
+    setWeather: () => {},
+    setGameMode: () => {},
+    healPlayer: () => {
+      healed++;
+    },
+    summonMobAhead: () => {},
+    startPillagerRaid: () => {},
+    travelToDimension: () => {},
+    addWaypoint: () => {},
+  });
+
+  assert.equal(sys.execute('   ', makeCtx()), false);
+  assert.equal(sys.execute('Привет мир!', makeCtx(false)), true);
+  assert.deepEqual(chatLogs, ['Привет мир!']);
+
+  assert.equal(sys.execute('Онлайн тест', makeCtx(true)), true);
+  assert.deepEqual(mpLogs, ['Онлайн тест']);
+
+  sys.execute('/seed', makeCtx());
+  assert.ok(sysLogs.some((l) => l.includes('NEON-130')));
+
+  sys.execute('/heal', makeCtx());
+  assert.equal(healed, 1);
+
+  sys.execute('/spawn', makeCtx());
+  assert.equal(spawned, 1);
+
+  sys.execute('/day', makeCtx());
+  assert.equal(lastTime, 'day');
+
+  sys.execute('/give diamond 3', makeCtx());
+  assert.equal(given.length, 1);
+  assert.equal(given[0].count, 3);
+
+  sys.execute('/clear', makeCtx());
+  assert.equal(cleared, 1);
+  assert.equal(sysLogs.length, 1);
+});
+

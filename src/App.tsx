@@ -7,10 +7,16 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { GameHud } from './components/GameHud';
 import { TitleScreen } from './components/TitleScreen';
 
+const AdvancementsModal = lazy(() =>
+  import('./components/AdvancementsModal').then((m) => ({ default: m.AdvancementsModal })),
+);
 const AnvilModal = lazy(() => import('./components/AnvilModal').then((m) => ({ default: m.AnvilModal })));
 const BeaconModal = lazy(() => import('./components/BeaconModal').then((m) => ({ default: m.BeaconModal })));
 const ChatConsole = lazy(() => import('./components/ChatConsole').then((m) => ({ default: m.ChatConsole })));
 const ChestModal = lazy(() => import('./components/ChestModal').then((m) => ({ default: m.ChestModal })));
+const DebugOverlay = lazy(() =>
+  import('./components/DebugOverlay').then((m) => ({ default: m.DebugOverlay })),
+);
 const EnchantModal = lazy(() => import('./components/EnchantModal').then((m) => ({ default: m.EnchantModal })));
 const FurnaceModal = lazy(() => import('./components/FurnaceModal').then((m) => ({ default: m.FurnaceModal })));
 const GameOverModal = lazy(() => import('./components/GameOverModal').then((m) => ({ default: m.GameOverModal })));
@@ -68,6 +74,7 @@ import { GraphicsQuality } from './game/dimensions';
 import type { ShaderMode } from './game/shaderPack';
 import { EnchantOption } from './game/enchanting';
 import { createRaidState } from './game/expansions';
+import { formatScreenshotFilename } from './game/debugHud';
 import {
   COORDS_PREF_STORAGE_KEY,
   parseCoordsVisiblePref,
@@ -152,6 +159,7 @@ const INITIAL_HUD: HudSnapshot = {
   damageFlash: 0,
   pointerLocked: false,
   targetBlockName: null,
+  targetBlockPos: null,
   targetInteractionHint: null,
   arrowCount: 0,
   miningProgress: 0,
@@ -167,6 +175,7 @@ const INITIAL_HUD: HudSnapshot = {
   advancementBanner: null,
   advancementsUnlocked: 0,
   advancementsTotal: TOTAL_ADVANCEMENTS,
+  unlockedAdvancementIds: [],
   pickupFeed: [],
   hotbarPulseTokens: [0, 0, 0, 0, 0, 0, 0, 0, 0],
   backpackPulseToken: 0,
@@ -210,6 +219,9 @@ export default function App() {
     detectMobileDevice(),
   );
   const [minimapVisible, setMinimapVisible] = useState<boolean>(() => !detectMobileDevice());
+  const [debugOverlayVisible, setDebugOverlayVisible] = useState<boolean>(false);
+  const [cinematicHudHidden, setCinematicHudHidden] = useState<boolean>(false);
+  const [screenshotFlash, setScreenshotFlash] = useState<boolean>(false);
   const [coordsVisible, setCoordsVisible] = useState<boolean>(() => {
     try {
       return parseCoordsVisiblePref(window.localStorage.getItem(COORDS_PREF_STORAGE_KEY), true);
@@ -288,6 +300,29 @@ export default function App() {
     });
   }, []);
 
+  const handleQuickScreenshot = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setScreenshotFlash(true);
+    window.setTimeout(() => setScreenshotFlash(false), 160);
+    const blob = await engine.captureScreenshotBlob();
+    if (!blob) return;
+    const filename = formatScreenshotFilename();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    engine.notifyScreenshotSaved(filename);
+  }, []);
+
+  const handleOpenAdvancements = useCallback(() => {
+    engineRef.current?.openAdvancements();
+  }, []);
+
   useEffect(() => {
     const onResize = () => {
       const mobile = detectMobileDevice();
@@ -303,9 +338,19 @@ export default function App() {
       if (e.code === 'KeyB') {
         manualMinimapPrefRef.current = true;
         setMinimapVisible((v) => !v);
+      } else if (e.code === 'F1') {
+        e.preventDefault();
+        setCinematicHudHidden((v) => !v);
+      } else if (e.code === 'F2') {
+        e.preventDefault();
+        if (hudRef.current.appState === 'playing') {
+          void handleQuickScreenshot();
+        }
       } else if (e.code === 'F3') {
         e.preventDefault();
-        handleToggleCoords();
+        setDebugOverlayVisible((v) => !v);
+      } else if (e.code === 'Escape' && cinematicHudHidden) {
+        setCinematicHudHidden(false);
       }
     };
     window.addEventListener('resize', onResize);
@@ -314,7 +359,7 @@ export default function App() {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [handleToggleCoords]);
+  }, [handleQuickScreenshot, cinematicHudHidden]);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -750,44 +795,56 @@ export default function App() {
         />
       )}
 
-      {(hud.appState === 'playing' ||
-        hud.appState === 'inventory' ||
-        hud.appState === 'furnace' ||
-        hud.appState === 'chest' ||
-        hud.appState === 'enchant' ||
-        hud.appState === 'trade' ||
-        hud.appState === 'anvil' ||
-        hud.appState === 'beacon' ||
-        hud.appState === 'smithing' ||
-        hud.appState === 'multiplayer' ||
-        hud.appState === 'gdrive' ||
-        hud.appState === 'gsheets' ||
-        hud.appState === 'gmail' ||
-        hud.appState === 'gmaps' ||
-        hud.appState === 'workspace') && (
-        <GameHud
-          hud={hud}
-          touchControlsEnabled={touchControlsEnabled}
-          minimapVisible={minimapVisible}
-          coordsVisible={coordsVisible}
-          getMinimapData={getMinimapData}
-          onToggleTouchControls={handleToggleTouchControls}
-          onToggleCameraView={handleToggleCameraView}
-          onSelectSlot={handleSelectSlot}
-          onSwapOffhand={handleSwapOffhand}
-          onOpenInventory={handleOpenInventory}
-          onOpenWorldMap={handleOpenWorldMap}
-          onOpenMultiplayer={handleOpenMultiplayer}
-          onOpenGoogleDrive={handleOpenGoogleDrive}
-          onOpenIntegrations={handleOpenWorkspace}
-          onOpenChat={handleOpenChat}
-          onToggleMute={handleToggleMute}
-          onPause={handlePause}
+      {/* F2 Instant Screenshot Shutter Flash */}
+      {screenshotFlash && (
+        <div
+          className="fixed inset-0 z-50 pointer-events-none bg-white/70 transition-opacity duration-150"
+          aria-hidden="true"
         />
       )}
 
+      {!cinematicHudHidden &&
+        (hud.appState === 'playing' ||
+          hud.appState === 'inventory' ||
+          hud.appState === 'furnace' ||
+          hud.appState === 'chest' ||
+          hud.appState === 'enchant' ||
+          hud.appState === 'trade' ||
+          hud.appState === 'anvil' ||
+          hud.appState === 'beacon' ||
+          hud.appState === 'smithing' ||
+          hud.appState === 'advancements' ||
+          hud.appState === 'multiplayer' ||
+          hud.appState === 'gdrive' ||
+          hud.appState === 'gsheets' ||
+          hud.appState === 'gmail' ||
+          hud.appState === 'gmaps' ||
+          hud.appState === 'workspace') && (
+          <GameHud
+            hud={hud}
+            touchControlsEnabled={touchControlsEnabled}
+            minimapVisible={minimapVisible}
+            coordsVisible={coordsVisible}
+            getMinimapData={getMinimapData}
+            onToggleTouchControls={handleToggleTouchControls}
+            onToggleCameraView={handleToggleCameraView}
+            onSelectSlot={handleSelectSlot}
+            onSwapOffhand={handleSwapOffhand}
+            onOpenInventory={handleOpenInventory}
+            onOpenWorldMap={handleOpenWorldMap}
+            onOpenMultiplayer={handleOpenMultiplayer}
+            onOpenGoogleDrive={handleOpenGoogleDrive}
+            onOpenIntegrations={handleOpenWorkspace}
+            onOpenChat={handleOpenChat}
+            onToggleMute={handleToggleMute}
+            onPause={handlePause}
+          />
+        )}
+
       <Suspense fallback={null}>
-        {hud.appState === 'playing' && (
+        {debugOverlayVisible && hud.appState === 'playing' && <DebugOverlay hud={hud} />}
+
+        {!cinematicHudHidden && hud.appState === 'playing' && (
           <ChatConsole
             open={hud.chatOpen}
             messages={hud.chatMessages}
@@ -909,6 +966,16 @@ export default function App() {
           onTeleport={handleTeleport}
           geoPlaceName={hud.geoLocation?.placeName ?? null}
           onOpenGoogleMaps={handleOpenGoogleMaps}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'advancements' && (
+        <AdvancementsModal
+          unlockedIds={hud.unlockedAdvancementIds}
+          blocksMined={hud.blocksMined}
+          blocksPlaced={hud.blocksPlaced}
+          mobsDefeated={hud.mobsDefeated}
           onClose={handleResume}
         />
       )}
@@ -1063,6 +1130,7 @@ export default function App() {
           onToggleMinimap={handleToggleMinimap}
           onToggleCoords={handleToggleCoords}
           onOpenWorldMap={handleOpenWorldMap}
+          onOpenAdvancements={handleOpenAdvancements}
           onOpenMultiplayer={handleOpenMultiplayer}
           onOpenGoogleDrive={handleOpenGoogleDrive}
           onOpenIntegrations={handleOpenWorkspace}

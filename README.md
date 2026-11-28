@@ -74,7 +74,11 @@
 | Выбросить предмет | `Q` |
 | Инвентарь и крафт | `E` |
 | Карта мира и метки | `M` |
-| Чат и команды (`/help`, `/time`, `/gamemode`, `/tp`, `/locate`) | `T` или `/` |
+| Журнал достижений (29 целей) | `L` |
+| Чат и команды (`Tab` — автодополнение, `↑`/`↓` — история) | `T` или `/` |
+| Кинематографический режим (скрыть HUD) | `F1` |
+| Быстрый скриншот (PNG) | `F2` |
+| Экран отладки (FPS, чанки, воркеры, блок в прицеле) | `F3` |
 | Камера (1-е / 3-е лицо) | `F5` |
 | Приближение (Зум) | `Z` или `C` |
 | Переключить звук | `N` |
@@ -89,29 +93,31 @@
 Подробные Mermaid-диаграммы и описание пайплайна воркеров вынесены в **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ```text
-├── .github/workflows/               # CI (типы, правила Firestore, тесты, жёсткие бандл-бюджеты) + CodeQL
+├── .github/workflows/               # CI (типы, правила Firestore, тесты, бандл-бюджеты), CodeQL и авто-релизы
 ├── Dockerfile & docker-compose.yml  # Продакшен-образ (Node 22, non-root) + стек с PostgreSQL 16
 ├── server.ts                        # Express + WebSocket сервер (heartbeat, graceful shutdown, облачные сейвы)
 ├── firestore.rules                  # Строгие правила безопасности Firestore (default-deny)
 ├── src/
-│   ├── App.tsx                      # React UI, ленивая загрузка модалок и Firebase Auth
-│   ├── components/                  # HUD, инвентарь, карта, чаты, мультиплеер, модалки
+│   ├── App.tsx                      # React UI, ленивая загрузка модалок, F1/F2/F3 и Firebase Auth
+│   ├── components/                  # HUD, DebugOverlay (F3), AdvancementsModal (L), инвентарь, карта, чат
 │   ├── game/                        # Чистая игровая логика (0 зависимостей от Three.js)
 │   │   ├── chunkMesherCore.ts       # Greedy Meshing + буферы геометрии для Web Worker
 │   │   ├── lighting.ts              # 3D BFS-освещение (небесное + блочное)
+│   │   ├── debugHud.ts              # Координаты чанков F3, автодополнение чата, категории достижений
 │   │   └── world.ts / blocks.ts     # Генератор мира, биомы, структуры, каталог блоков
 │   ├── engine/                      # 3D-движок на Three.js
 │   │   ├── MinecraftEngine.ts       # Координатор сцены, ввода, физики и цикла кадра
-│   │   ├── chunkWorker.ts           # Выделенный Web Worker (~87 КБ, без Three.js)
+│   │   ├── chunkWorker.ts           # Выделенный Web Worker (~89 КБ, без Three.js)
 │   │   ├── ChunkWorkerManager.ts    # Пул воркеров, приоритет по дистанции, Transferables и generation-fencing
 │   │   ├── distantHorizons.ts       # Дальние LOD-кольца до 32 чанков
 │   │   ├── postProcessing.ts        # God rays, bloom, подводные эффекты
-│   │   └── systems/                 # 14 изолированных подсистем движка
+│   │   └── systems/                 # 15 изолированных подсистем движка
 │   │       ├── terrainMaterials.ts  # LabPBR + Шейдеры+ материалы рельефа и воды
 │   │       ├── dropSystem.ts        # 3D-дропы, слияние стаков, физика и магнит подбора
 │   │       ├── mapSampler.ts        # Кэшируемый сэмплер миникарты и карты мира
 │   │       ├── tntSystem.ts         # Физика, анимация фитиля и подрыв динамита
 │   │       ├── explosionLightSystem.ts # Кратеры взрывов, цепной TNT и динамический свет факелов
+│   │       ├── chatCommandSystem.ts # Маршрутизация чата и всех слэш-команд (/seed, /heal, /tp, /give...)
 │   │       ├── projectileSystem.ts  # Стрелы, огненные шары и Жемчуг Края (пул GPU)
 │   │       ├── vehicleSystem.ts     # Лодки на воде и вагонетки на рельсах
 │   │       ├── horseSystem.ts       # Верховая езда, заряд прыжка и автоподъём на 1 блок
@@ -123,7 +129,7 @@
 │   │       └── savePersistence.ts   # Сериализация и локальное хранение миров
 │   ├── services/                    # Облачные сохранения, санитайзеры, Google-интеграции
 │   └── db/                          # Схема PostgreSQL + Drizzle ORM
-├── scripts/bench.ts                 # Воспроизводимый бенчмарк генератора мира и Greedy Mesher
+├── scripts/                         # bench.ts (бенчмарк движка) и check-project.ts (единый quality gate)
 └── docs/                            # Архитектура, руководство разработчика и скриншоты игры
 ```
 
@@ -151,7 +157,8 @@ docker run -p 3000:3000 minecraft-by-neon
 
 ### Основные команды
 ```bash
-npm run check       # Полная проверка: TypeScript, правила Firestore, все unit/HTTP/WS тесты и сборка
+npm run check:all   # Полный quality gate: типы, правила, тесты, бенчмарк, сборка и контроль бандл-бюджетов
+npm run check       # Проверка: TypeScript, правила Firestore, все unit/HTTP/WS тесты и сборка
 npm test            # Запуск всех модульных и интеграционных тестов (node:test через tsx)
 npm run bench       # Бенчмарк генерации миров, Greedy Mesher + 3D BFS-освещения и миникарты
 npm run typecheck   # Проверка типов TypeScript (tsc --noEmit)

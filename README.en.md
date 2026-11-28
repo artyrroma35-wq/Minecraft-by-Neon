@@ -67,7 +67,11 @@ Three playable dimensions (**Overworld**, **The Nether**, and **The End** with t
 | Drop Item | `Q` |
 | Inventory & Crafting | `E` |
 | World Map & Waypoints | `M` |
-| Chat & Commands (`/help`, `/time`, `/gamemode`, `/tp`, `/locate`) | `T` or `/` |
+| Advancements Journal (29 Goals) | `L` |
+| Chat & Commands (`Tab` autocomplete, `↑`/`↓` history) | `T` or `/` |
+| Cinematic Mode (Hide HUD) | `F1` |
+| Instant PNG Screenshot | `F2` |
+| Debug & Telemetry Overlay (FPS, chunks, workers, target block) | `F3` |
 | Camera (1st / 3rd Person) | `F5` |
 | Zoom | `Z` or `C` |
 | Mute Audio | `N` |
@@ -93,7 +97,8 @@ docker compose up --build
 
 ### Verification & Benchmarks
 ```bash
-npm run check       # Full CI gate: TypeScript, Firestore rules, all unit & HTTP/WS tests, production build
+npm run check:all   # Full quality gate: TypeScript, Firestore rules, tests, benchmark, build & bundle budgets
+npm run check       # CI gate: TypeScript, Firestore rules, all unit & HTTP/WS tests, production build
 npm test            # Run all unit & live HTTP/WebSocket integration tests (node:test via tsx)
 npm run bench       # Run deterministic Voxel World, Greedy Mesher & Minimap throughput benchmarks
 npm run typecheck   # TypeScript type checking (tsc --noEmit)

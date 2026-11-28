@@ -128,6 +128,7 @@ import {
 import { ChunkWorkerManager } from './ChunkWorkerManager';
 import { BeaconSystem } from './systems/beaconSystem';
 import { CampfireJukeboxSystem } from './systems/campfireJukeboxSystem';
+import { ChatCommandSystem } from './systems/chatCommandSystem';
 import { DropSystem } from './systems/dropSystem';
 import { EndDimensionSystem } from './systems/endDimensionSystem';
 import { ExplosionLightSystem } from './systems/explosionLightSystem';
@@ -205,7 +206,6 @@ import {
   getSmithingUpgradeResult,
   getVibrationLoudness,
   loadWaypoints,
-  parseChatCommand,
   RaidState,
   rollPiglinBarter,
   saveWaypoints,
@@ -214,7 +214,6 @@ import {
   stepWardenAcousticAlert,
   tryConsumeTotemOfUndying,
   WardenAcousticState,
-  WORLD_LANDMARKS,
   WorldWaypoint,
 } from '../game/expansions';
 import { tItemName, tMob } from '../game/i18n';
@@ -233,6 +232,7 @@ export type AppState =
   | 'beacon'
   | 'smithing'
   | 'worldmap'
+  | 'advancements'
   | 'multiplayer'
   | 'gdrive'
   | 'gsheets'
@@ -311,6 +311,7 @@ export interface HudSnapshot {
   damageFlash: number;
   pointerLocked: boolean;
   targetBlockName: string | null;
+  targetBlockPos: { x: number; y: number; z: number } | null;
   targetInteractionHint: string | null;
   arrowCount: number;
   miningProgress: number;
@@ -326,6 +327,7 @@ export interface HudSnapshot {
   advancementBanner: AdvancementDef | null;
   advancementsUnlocked: number;
   advancementsTotal: number;
+  unlockedAdvancementIds: AdvancementId[];
   pickupFeed: PickupFeedItem[];
   hotbarPulseTokens: number[];
   backpackPulseToken: number;
@@ -580,6 +582,7 @@ export class MinecraftEngine {
   private readonly avatar: PlayerAvatarRig;
   private readonly torchLight: THREE.PointLight;
   private readonly explosionLightSystem = new ExplosionLightSystem();
+  private readonly chatCommandSystem = new ChatCommandSystem();
   private cameraView: CameraView = 'first';
 
   // Tri-dimension worlds (Overworld, The Nether & The End) + chunks (32-bit packed numeric keys)
@@ -1582,6 +1585,21 @@ export class MinecraftEngine {
     }
   }
 
+  openAdvancements(): void {
+    if (this.appState === 'advancements') {
+      this.resumeGame();
+      return;
+    }
+    if (this.appState === 'playing' || this.appState === 'paused') {
+      this.clearAllInputs();
+      this.chatOpen = false;
+      this.appState = 'advancements';
+      this.exitPointerLockSafe();
+      this.syncDocumentState();
+      this.emitHud(true);
+    }
+  }
+
   openMultiplayer(initialRoomId?: string): void {
     if (initialRoomId && initialRoomId.trim()) {
       this.mpRoomId = initialRoomId.trim().toUpperCase();
@@ -1932,92 +1950,73 @@ export class MinecraftEngine {
   }
 
   sendChatOrCommand(raw: string): void {
-    const parsed = parseChatCommand(raw);
-    if (!parsed) {
-      const trimmed = raw.trim();
-      if (!trimmed) return;
-      if (this.mpConnected) {
-        this.multiplayer?.sendChat(trimmed);
-      } else {
-        this.chatMessages = [
-          ...this.chatMessages,
-          {
-            id: `local-${Date.now()}`,
-            sender: this.mpPlayerName,
-            color: '#facc15',
-            text: trimmed,
-            kind: 'player' as const,
-            ts: Date.now(),
-          },
-        ].slice(-40);
-      }
-      this.emitHud(true);
-      return;
-    }
-
-    if (parsed.type === 'help') {
-      this.pushSystemChat('Команды: /tp x y z | /give предмет кол-во | /time day/night/sunset | /weather clear/rain/snow | /gamemode survival/creative | /summon warden/pillager/ravager/dolphin/piglin | /raid | /dim overworld/nether/end | /waypoint название | /locate');
-    } else if (parsed.type === 'tp') {
-      this.teleportTo(parsed.x, parsed.y, parsed.z);
-      this.pushSystemChat(`Телепортация в ${parsed.x}, ${parsed.y}, ${parsed.z}`);
-    } else if (parsed.type === 'give') {
-      addItemToInventory(this.inventory, parsed.itemId, parsed.count);
-      this.updateHeldViewmodel();
-      this.sound.playPickup();
-      this.pushSystemChat(`Выдано: ${parsed.count}× ${tItemName(parsed.itemId)}`);
-    } else if (parsed.type === 'time') {
-      this.setTimeOfDay(parsed.preset);
-      const ruTime =
-        parsed.preset === 'dawn'
-          ? 'Рассвет'
-          : parsed.preset === 'day'
-            ? 'День'
-            : parsed.preset === 'sunset'
-              ? 'Закат'
-              : 'Ночь';
-      this.pushSystemChat(`Время изменено: ${ruTime}`);
-    } else if (parsed.type === 'weather') {
-      this.setWeather(parsed.weather, true);
-      const ruWeather = parsed.weather === 'rain' ? 'Дождь' : parsed.weather === 'snow' ? 'Снег' : 'Ясно';
-      this.pushSystemChat(`Погода изменена: ${ruWeather}`);
-    } else if (parsed.type === 'gamemode') {
-      this.setGameMode(parsed.mode);
-      this.pushSystemChat(`Режим игры: ${parsed.mode === 'creative' ? 'Творческий' : 'Выживание'}`);
-    } else if (parsed.type === 'summon') {
-      const validMobs: MobKind[] = [
-        'pig', 'sheep', 'cow', 'chicken', 'wolf', 'horse', 'villager',
-        'zombie', 'skeleton', 'creeper', 'spider', 'blaze', 'wither_boss', 'enderman',
-        'warden', 'dolphin', 'guardian', 'piglin', 'pillager', 'evoker', 'ravager',
-      ];
-      const targetKind = validMobs.find((k) => k === parsed.mob || k.includes(parsed.mob));
-      if (!targetKind) {
-        this.pushSystemChat(`Неизвестный моб: ${parsed.mob}`);
-      } else {
+    const handled = this.chatCommandSystem.execute(raw, {
+      seed: this.overworldWorld.seed,
+      dimension: this.dimension,
+      playerName: this.mpPlayerName,
+      mpConnected: this.mpConnected,
+      sendMultiplayerChat: (text) => {
+        this.multiplayer?.sendChat(text);
+      },
+      pushChatMessage: (msg) => {
+        this.chatMessages = [...this.chatMessages, msg].slice(-40);
+      },
+      pushSystemChat: (text) => {
+        this.pushSystemChat(text);
+      },
+      clearChatMessages: () => {
+        this.chatMessages = [];
+      },
+      teleportTo: (x, y, z) => {
+        this.teleportTo(x, y, z);
+      },
+      teleportToSpawn: () => {
+        if (this.dimension !== 'overworld') {
+          this.travelToDimension('overworld');
+        }
+        const spawn = this.customSpawn ?? this.overworldWorld.findSafeSpawn();
+        this.teleportTo(spawn.x, spawn.y, spawn.z);
+      },
+      giveItem: (itemId, count) => {
+        addItemToInventory(this.inventory, itemId, count);
+        this.updateHeldViewmodel();
+        this.sound.playPickup();
+      },
+      setTimeOfDay: (preset) => {
+        this.setTimeOfDay(preset);
+      },
+      setWeather: (weather) => {
+        this.setWeather(weather, true);
+      },
+      setGameMode: (mode) => {
+        this.setGameMode(mode);
+      },
+      healPlayer: () => {
+        this.hp = this.maxHp;
+        this.hunger = this.maxHunger;
+        this.oxygen = this.maxOxygen;
+        this.sound.playPickup();
+      },
+      summonMobAhead: (kind) => {
         this.camera.getWorldDirection(_camDir);
         const sx = this.player.x + _camDir.x * 6;
         const sz = this.player.z + _camDir.z * 6;
         const sy = Math.max(this.player.y, this.world.findHighestSolidY(Math.floor(sx), Math.floor(sz)) + 1);
-        this.mobs.spawnMob(targetKind, sx, sy, sz);
-        this.pushSystemChat(`Призван моб: ${tMob(targetKind)}`);
-      }
-    } else if (parsed.type === 'raid') {
-      this.startPillagerRaid();
-    } else if (parsed.type === 'dim') {
-      this.travelToDimension(parsed.dimension);
-      const ruDim = parsed.dimension === 'nether' ? 'Незер' : parsed.dimension === 'end' ? 'Энд' : 'Обычный мир';
-      this.pushSystemChat(`Переход в измерение: ${ruDim}`);
-    } else if (parsed.type === 'waypoint') {
-      this.addWaypoint(parsed.name);
-      this.pushSystemChat(`Сохранена метка «${parsed.name}»`);
-    } else if (parsed.type === 'locate') {
-      const list = WORLD_LANDMARKS.filter((l) => l.dimension === this.dimension)
-        .map((l) => `${l.name}: (${l.x}, ${l.y}, ${l.z})`)
-        .join(' · ');
-      this.pushSystemChat(`Структуры: ${list}`);
-    } else if (parsed.type === 'error') {
-      this.pushSystemChat(`Ошибка: ${parsed.message}`);
+        this.mobs.spawnMob(kind, sx, sy, sz);
+      },
+      startPillagerRaid: () => {
+        this.startPillagerRaid();
+      },
+      travelToDimension: (dim) => {
+        this.travelToDimension(dim);
+      },
+      addWaypoint: (name) => {
+        this.addWaypoint(name);
+      },
+    });
+    if (handled) {
+      this.emitHud(true);
     }
-    this.emitHud(true);
   }
 
   private triggerAcousticVibration(x: number, y: number, z: number, source: 'step' | 'sprint' | 'mine' | 'place' | 'projectile' | 'explosion'): void {
@@ -2789,6 +2788,13 @@ export class MinecraftEngine {
     });
   }
 
+  notifyScreenshotSaved(filename: string): void {
+    this.sound.playPickup();
+    this.pushSystemChat(`Скриншот сохранён: ${filename}`);
+    this.showToast(`Скриншот: ${filename}`);
+    this.emitHud(true);
+  }
+
   saveWorld(): boolean {
     const data = this.exportWorldSnapshot();
     const ok = writeSavedWorldToStorage(data);
@@ -2886,6 +2892,7 @@ export class MinecraftEngine {
         this.appState === 'beacon' ||
         this.appState === 'smithing' ||
         this.appState === 'worldmap' ||
+        this.appState === 'advancements' ||
         this.appState === 'multiplayer' ||
         this.appState === 'gdrive' ||
         this.appState === 'gsheets' ||
@@ -2923,6 +2930,7 @@ export class MinecraftEngine {
         this.appState === 'beacon' ||
         this.appState === 'smithing' ||
         this.appState === 'worldmap' ||
+        this.appState === 'advancements' ||
         this.appState === 'multiplayer')
     ) {
       e.preventDefault();
@@ -2933,6 +2941,12 @@ export class MinecraftEngine {
     if (e.code === 'KeyM' && (this.appState === 'playing' || this.appState === 'worldmap')) {
       e.preventDefault();
       this.openWorldMap();
+      return;
+    }
+
+    if (e.code === 'KeyL' && (this.appState === 'playing' || this.appState === 'advancements')) {
+      e.preventDefault();
+      this.openAdvancements();
       return;
     }
 
@@ -6179,7 +6193,9 @@ export class MinecraftEngine {
     const bowCharge = this.bowCharging ? this.bowCharge : 0;
     const attackCharge = Math.max(0, 1 - this.attackCooldown / 0.55);
     const horseJump = this.horseSystem.activeJumpCharge;
-    const targetBlockId = this.currentTarget ? this.currentTarget.blockId : 0;
+    const targetBlockSig = this.currentTarget
+      ? `${this.currentTarget.blockId}@${this.currentTarget.x},${this.currentTarget.y},${this.currentTarget.z}`
+      : '0';
     const bossSig = this.activeBoss ? `${this.activeBoss.name}:${this.activeBoss.hp}` : '';
     const targetMobSig = this.targetMobInfo ? `${this.targetMobInfo.id}:${this.targetMobInfo.hp}` : '';
     const hitMarkerSig = this.hitMarkerTimer > 0.01 ? `${Math.round(this.hitMarkerTimer * 25)}:${this.hitMarkerCrit ? 1 : 0}` : '';
@@ -6188,7 +6204,7 @@ export class MinecraftEngine {
         ? this.statusEffects.map((e) => `${e.id}:${Math.ceil(e.remainingSec)}`).join(',')
         : '';
 
-    const sig = `${this.appState}|${this.mode}|${this.dimension}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockId}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}`;
+    const sig = `${this.appState}|${this.mode}|${this.dimension}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockSig}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}|${this.unlockedAdvancements.size}`;
 
     // Skip React re-render completely on periodic 10Hz ticks when zero visible HUD fields changed!
     if (!immediate && sig === this.lastHudSignature) {
@@ -6307,6 +6323,9 @@ export class MinecraftEngine {
       damageFlash: this.damageFlash,
       pointerLocked: this.pointerLocked,
       targetBlockName: this.currentTarget ? tItemName(this.currentTarget.blockId) : null,
+      targetBlockPos: this.currentTarget
+        ? { x: this.currentTarget.x, y: this.currentTarget.y, z: this.currentTarget.z }
+        : null,
       targetInteractionHint: targetHint,
       arrowCount: countItemInInventory(this.inventory, BlockId.Arrow),
       miningProgress,
@@ -6322,6 +6341,7 @@ export class MinecraftEngine {
       advancementBanner: this.advancementBanner,
       advancementsUnlocked: this.unlockedAdvancements.size,
       advancementsTotal: TOTAL_ADVANCEMENTS,
+      unlockedAdvancementIds: Array.from(this.unlockedAdvancements),
       pickupFeed: this.pickupFeed.map((item) => ({ ...item, targetSlots: [...item.targetSlots] })),
       hotbarPulseTokens: [...this.hotbarPulseTokens],
       backpackPulseToken: this.backpackPulseToken,
