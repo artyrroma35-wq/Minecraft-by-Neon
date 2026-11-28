@@ -1,0 +1,42 @@
+name: Сообщить об ошибке (Bug Report)
+description: Опишите баг в игре, рендере, мультиплеере или сборке
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Что пошло не так?
+      description: Кратко опишите проблему и ожидаемое поведение.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      placeholder: |
+        1. Открыть мир с сидом ...
+        2. Включить профиль графики ...
+        3. Выполнить действие ...
+    validations:
+      required: true
+  - type: dropdown
+    id: quality
+    attributes:
+      label: Профиль графики и шейдеры
+      options:
+        - Ультра + Шейдеры+ (Vibrant Visuals)
+        - Высокий
+        - Средний
+        - Низкий
+        - Ультра Лайт
+  - type: input
+    id: browser
+    attributes:
+      label: Браузер и ОС
+      placeholder: "Например: Chrome 131 / Windows 11, Safari / macOS"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи консоли или скриншоты
+      description: Приложите сообщения из DevTools (если есть).

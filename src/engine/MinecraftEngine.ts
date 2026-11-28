@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
-  BLOCK_MINIMAP_ABGR_LUT,
-  BLOCK_MINIMAP_HEX_LUT,
   BlockId,
   computeAttackDamage,
   getCardinalDirection,
@@ -15,8 +13,6 @@ import {
 } from '../game/blocks';
 import {
   addItemToInventory,
-  addItemToInventoryDetailed,
-  canAcceptItemInInventory,
   consumeSlotItem,
   countItemInInventory,
   createStarterInventory,
@@ -37,12 +33,9 @@ import { raycastVoxel, raycastVoxelInto, VoxelHit } from '../game/raycast';
 import {
   blockOffsetToLatLng,
   computeLiveGeoElevationM,
-  getGeoArchetypeHeight,
-  getGeoArchetypeLabelRu,
-  type GeoWorldPlace,
   type GeoWorldProfile,
 } from '../game/geoWorld';
-import { AdaptivePerformanceController, SpatialHashGrid2D } from '../game/perfOptimizer';
+import { AdaptivePerformanceController } from '../game/perfOptimizer';
 import { AudioChannel, AudioSettings, getMovementSfxKind } from '../game/audioMixer';
 import {
   AdvancementDef,
@@ -100,11 +93,8 @@ import {
 import { getBlockEmission } from '../game/lighting';
 import {
   isMobLootKind,
-  PICKUP_MAGNET_RADIUS,
   PickupFeedItem,
-  recordPickupFeedItem,
   rollMobLoot,
-  stepDropPickupAnimation,
 } from '../game/mobLoot';
 import { fastChunkKey } from '../game/graphicsMath';
 import {
@@ -118,7 +108,6 @@ import { computeAnvilPreview, getDisplayItemName } from '../game/anvil';
 import {
   BeaconEffectId,
   computeBeaconPyramidTier,
-  getBeaconRadius,
   hasBeaconSkyAccess,
   isBeaconEffectUnlocked,
 } from '../game/beacon';
@@ -143,7 +132,9 @@ import {
 } from './mesher';
 import { ChunkWorkerManager } from './ChunkWorkerManager';
 import { BeaconSystem } from './systems/beaconSystem';
+import { DropSystem } from './systems/dropSystem';
 import { GeoPlaceMarkerSystem } from './systems/geoMarkers';
+import { type MinimapData, MinimapSampler, sampleWorldMapGrid } from './systems/mapSampler';
 import {
   hasSavedWorld,
   readSavedWorldFromStorage,
@@ -213,7 +204,6 @@ import {
   getRaidWaveMobs,
   getSmithingUpgradeResult,
   getVibrationLoudness,
-  isLavaProofItem,
   loadWaypoints,
   parseChatCommand,
   RaidState,
@@ -370,18 +360,7 @@ export interface HudSnapshot {
   };
 }
 
-export interface MinimapData {
-  gridSize: number;
-  step: number;
-  colors: string[];
-  abgrPixels: Uint32Array;
-  terrainVersion: number;
-  mobs: Array<{ dx: number; dz: number; hostile: boolean }>;
-  players: Array<{ dx: number; dz: number; color: string }>;
-  yaw: number;
-}
-
-export { hasSavedWorld, type SavedWorldData };
+export { hasSavedWorld, type MinimapData, type SavedWorldData };
 
 interface RenderedChunk {
   cx: number;
@@ -389,30 +368,6 @@ interface RenderedChunk {
   opaqueMesh?: THREE.Mesh;
   cutoutMesh?: THREE.Mesh;
   waterMesh?: THREE.Mesh;
-}
-
-interface DroppedItem {
-  id: BlockId;
-  count: number;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  age: number;
-  pickupDelay: number;
-  pickingUp: boolean;
-  pickupProgress: number;
-  pickupStartX: number;
-  pickupStartY: number;
-  pickupStartZ: number;
-  spinAngle: number;
-  group: THREE.Group;
-  itemMesh: THREE.Mesh;
-  shadowMesh: THREE.Mesh;
-  ownsGeometry: boolean;
-  ownsMaterial: boolean;
 }
 
 // Reusable scratch math objects (zero GC in render loop)
@@ -475,11 +430,6 @@ function getSharedProjectileResources() {
   }
   return sharedProjResources;
 }
-
-const MAX_ACTIVE_DROPS = 48;
-const PICKUP_MAGNET_RADIUS_SQ = PICKUP_MAGNET_RADIUS * PICKUP_MAGNET_RADIUS;
-const DROP_MERGE_RADIUS = 1.85;
-const DROP_MERGE_RADIUS_SQ = DROP_MERGE_RADIUS * DROP_MERGE_RADIUS;
 
 function detectSoftwareGl(): boolean {
   try {
@@ -547,11 +497,7 @@ export class MinecraftEngine {
   private readonly crackTextures: THREE.CanvasTexture[];
   private readonly crackMesh: THREE.Mesh;
   private readonly highlightBox: THREE.LineSegments;
-  private readonly dropShadowGeo: THREE.CircleGeometry;
-  private readonly dropShadowMat: THREE.MeshBasicMaterial;
-  private readonly dropBlockOpaqueMat: THREE.MeshStandardMaterial;
-  private readonly dropBlockCutoutMat: THREE.MeshStandardMaterial;
-  private readonly dropItemGeo = new THREE.BoxGeometry(0.32, 0.32, 0.035);
+  private readonly dropSystem: DropSystem;
 
   // First-person held hand / tool / block / offhand viewmodel
   private readonly viewmodelGroup = new THREE.Group();
@@ -643,27 +589,12 @@ export class MinecraftEngine {
   private mpError: string | null = null;
   private mpPlayers: Array<{ id: string; name: string; color: string; dimension: DimensionId; x: number; y: number; z: number }> = [];
 
-  // Cached Minimap buffers (recomputed only when player moves or terrainVersion changes!)
-  private readonly minimapAbgr = new Uint32Array(21 * 21);
-  private readonly minimapColors: string[] = new Array(21 * 21).fill('#1d2733');
-  private readonly minimapMobsScratch: Array<{ dx: number; dz: number; hostile: boolean }> = [];
-  private readonly minimapPlayersScratch: Array<{ dx: number; dz: number; color: string }> = [];
-  private minimapLastPx = 999999;
-  private minimapLastPz = 999999;
-  private minimapLastWorldVer = -1;
-  private minimapLastDim: DimensionId | null = null;
-  private minimapTerrainVersion = 0;
+  // Cached Minimap sampler (recomputes only when player moves or terrainVersion changes)
+  private readonly minimapSampler = new MinimapSampler(21, 2);
 
   // Dirty-check signature for throttled HUD emission
   private lastHudSignature = '';
 
-  // Dropped items, shared drop geometry/material caches & spatial broad-phase index
-  private readonly drops: DroppedItem[] = [];
-  private readonly dropSpatialGrid = new SpatialHashGrid2D<DroppedItem>(4);
-  private readonly dropNearbyScratch: DroppedItem[] = [];
-  private readonly dropBlockGeoCache = new Map<BlockId, THREE.BufferGeometry>();
-  private readonly dropItemMatCache = new Map<BlockId, THREE.MeshStandardMaterial>();
-  private readonly dropGeo = new THREE.BoxGeometry(0.28, 0.28, 0.28);
   private readonly openedChests = new Set<string>();
   private readonly unlockedAdvancements = new Set<AdvancementId>();
   private advancementBanner: AdvancementDef | null = null;
@@ -961,10 +892,14 @@ export class MinecraftEngine {
     this.opaqueMaterial = terrainMats.opaqueMaterial;
     this.cutoutMaterial = terrainMats.cutoutMaterial;
     this.waterMaterial = terrainMats.waterMaterial;
-    this.dropShadowGeo = terrainMats.dropShadowGeo;
-    this.dropShadowMat = terrainMats.dropShadowMat;
-    this.dropBlockOpaqueMat = terrainMats.dropBlockOpaqueMat;
-    this.dropBlockCutoutMat = terrainMats.dropBlockCutoutMat;
+    this.dropSystem = new DropSystem({
+      scene: this.scene,
+      dropShadowGeo: terrainMats.dropShadowGeo,
+      dropShadowMat: terrainMats.dropShadowMat,
+      dropBlockOpaqueMat: terrainMats.dropBlockOpaqueMat,
+      dropBlockCutoutMat: terrainMats.dropBlockCutoutMat,
+      getHeldItemTexture: (id) => this.getHeldItemTexture(id),
+    });
 
     // Block highlight wireframe
     const boxEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.006, 1.006, 1.006));
@@ -2069,36 +2004,7 @@ export class MinecraftEngine {
 
   /** Samples a square grid of surface colors around the player for the fullscreen interactive World Map */
   getWorldMapSample(radius = 56): { size: number; centerX: number; centerZ: number; colors: string[] } {
-    const step = 2;
-    const cells = Math.floor((radius * 2) / step) + 1;
-    const cx0 = Math.round(this.player.x);
-    const cz0 = Math.round(this.player.z);
-    const colors: string[] = new Array(cells * cells);
-    let idx = 0;
-    for (let gz = 0; gz < cells; gz++) {
-      const wz = cz0 - radius + gz * step;
-      for (let gx = 0; gx < cells; gx++) {
-        const wx = cx0 - radius + gx * step;
-        const topY = this.world.findHighestSolidYIfLoaded(wx, wz);
-        if (topY > 0) {
-          const id = this.world.getBlock(wx, topY, wz);
-          colors[idx++] = BLOCK_MINIMAP_HEX_LUT[id] ?? '#475569';
-        } else {
-          const biome = this.world.getBiomeAt(wx, wz);
-          colors[idx++] =
-            biome === 'Desert'
-              ? '#c2b280'
-              : biome === 'Snowy Peaks'
-                ? '#cbd5e1'
-                : biome === 'Swamp'
-                  ? '#3f5e45'
-                  : biome === 'Oak Forest' || biome === 'Birch Forest' || biome === 'Taiga'
-                    ? '#2f6a39'
-                    : '#4b8340';
-        }
-      }
-    }
-    return { size: cells, centerX: cx0, centerZ: cz0, colors };
+    return sampleWorldMapGrid(this.world, this.player.x, this.player.z, radius);
   }
 
   startPillagerRaid(): void {
@@ -5695,75 +5601,15 @@ export class MinecraftEngine {
   }
 
   getMinimapData(): MinimapData {
-    const gridSize = 21;
-    const step = 2;
-    const half = (gridSize - 1) / 2;
-    const px = Math.floor(this.player.x);
-    const pz = Math.floor(this.player.z);
-
-    // O(1) per-column cached terrain sampling (recomputes ONLY on player move or terrainVersion bump!)
-    const worldVer = this.world.terrainVersion;
-    if (
-      px !== this.minimapLastPx ||
-      pz !== this.minimapLastPz ||
-      worldVer !== this.minimapLastWorldVer ||
-      this.dimension !== this.minimapLastDim
-    ) {
-      this.minimapLastPx = px;
-      this.minimapLastPz = pz;
-      this.minimapLastWorldVer = worldVer;
-      this.minimapLastDim = this.dimension;
-      this.minimapTerrainVersion++;
-
-      let idx = 0;
-      for (let gz = -half; gz <= half; gz++) {
-        const wz = pz + gz * step;
-        for (let gx = -half; gx <= half; gx++) {
-          const wx = px + gx * step;
-          const id = this.world.getMinimapTopBlock(wx, wz);
-          this.minimapAbgr[idx] = BLOCK_MINIMAP_ABGR_LUT[id];
-          this.minimapColors[idx] = BLOCK_MINIMAP_HEX_LUT[id];
-          idx++;
-        }
-      }
-    }
-
-    const maxRange = half * step;
-    const mobs = this.minimapMobsScratch;
-    mobs.length = 0;
-    const allMobs = this.mobs.mobs;
-    for (let i = 0; i < allMobs.length; i++) {
-      const m = allMobs[i];
-      if (m.dead || m.dyingTimer > 0) continue;
-      const dx = m.x - this.player.x;
-      const dz = m.z - this.player.z;
-      if (dx >= -maxRange && dx <= maxRange && dz >= -maxRange && dz <= maxRange) {
-        mobs.push({ dx: dx / maxRange, dz: dz / maxRange, hostile: m.hostile });
-      }
-    }
-
-    const players = this.minimapPlayersScratch;
-    players.length = 0;
-    for (let i = 0; i < this.mpPlayers.length; i++) {
-      const p = this.mpPlayers[i];
-      if (p.dimension !== this.dimension) continue;
-      const dx = p.x - this.player.x;
-      const dz = p.z - this.player.z;
-      if (dx >= -maxRange && dx <= maxRange && dz >= -maxRange && dz <= maxRange) {
-        players.push({ dx: dx / maxRange, dz: dz / maxRange, color: p.color });
-      }
-    }
-
-    return {
-      gridSize,
-      step,
-      colors: this.minimapColors,
-      abgrPixels: this.minimapAbgr,
-      terrainVersion: this.minimapTerrainVersion,
-      mobs,
-      players,
-      yaw: this.player.yaw,
-    };
+    return this.minimapSampler.sample(
+      this.world,
+      this.dimension,
+      this.player.x,
+      this.player.z,
+      this.player.yaw,
+      this.mobs.mobs,
+      this.mpPlayers,
+    );
   }
 
   private detonateExplosion(cx: number, cy: number, cz: number, radius = 3.2): void {
@@ -6084,7 +5930,7 @@ export class MinecraftEngine {
       for (const m of this.mobs.mobs) {
         if (m.hp > 0) entities.push({ x: m.x, y: m.y, z: m.z });
       }
-      for (const d of this.drops) {
+      for (const d of this.dropSystem.items) {
         if (!d.pickingUp) entities.push({ x: d.x, y: d.y, z: d.z });
       }
       const plateRes = this.redstone.updatePressurePlates(this.world, entities);
@@ -6290,51 +6136,6 @@ export class MinecraftEngine {
     return topY > 0 ? topY + 1 : 0;
   };
 
-  private getOrCreateDropBlockGeo(id: BlockId): THREE.BufferGeometry {
-    let geo = this.dropBlockGeoCache.get(id);
-    if (!geo) {
-      const def = getItemDef(id);
-      geo = this.dropGeo.clone();
-      const faces = def.faces!;
-      const faceTiles = [
-        faces.side,
-        faces.side,
-        faces.top,
-        faces.bottom,
-        faces.front ?? faces.side,
-        faces.side,
-      ];
-      const uvAttr = geo.attributes.uv as THREE.BufferAttribute;
-      for (let f = 0; f < 6; f++) {
-        const uvRect = getTileUVRect(faceTiles[f]);
-        const i = f * 4;
-        uvAttr.setXY(i, uvRect.u0, uvRect.v1);
-        uvAttr.setXY(i + 1, uvRect.u1, uvRect.v1);
-        uvAttr.setXY(i + 2, uvRect.u0, uvRect.v0);
-        uvAttr.setXY(i + 3, uvRect.u1, uvRect.v0);
-      }
-      uvAttr.needsUpdate = true;
-      this.dropBlockGeoCache.set(id, geo);
-    }
-    return geo;
-  }
-
-  private getOrCreateDropItemMat(id: BlockId): THREE.MeshStandardMaterial {
-    let mat = this.dropItemMatCache.get(id);
-    if (!mat) {
-      mat = new THREE.MeshStandardMaterial({
-        map: this.getHeldItemTexture(id),
-        color: 0xffffff,
-        transparent: true,
-        alphaTest: 0.45,
-        roughness: 0.55,
-        metalness: 0.1,
-      });
-      this.dropItemMatCache.set(id, mat);
-    }
-    return mat;
-  }
-
   private spawnDrop(
     id: BlockId,
     count: number,
@@ -6346,294 +6147,42 @@ export class MinecraftEngine {
     vz = (Math.random() - 0.5) * 1.4,
     pickupDelay = 0.2,
   ): void {
-    const def = getItemDef(id);
-    const maxStack = def.stackSize ?? 64;
-
-    // Spatial nearby stack merging: merge identical nearby drops within 1.85m (eliminates drop clutter!)
-    if (maxStack > 1 && this.drops.length > 0) {
-      this.dropSpatialGrid.clear();
-      for (let i = 0; i < this.drops.length; i++) {
-        const d = this.drops[i];
-        if (!d.pickingUp && d.id === id && d.count < maxStack) {
-          this.dropSpatialGrid.insert(d.x, d.z, d);
-        }
-      }
-      this.dropSpatialGrid.queryInto(x, z, DROP_MERGE_RADIUS, this.dropNearbyScratch);
-      for (let i = 0; i < this.dropNearbyScratch.length; i++) {
-        const other = this.dropNearbyScratch[i];
-        const dx = other.x - x;
-        const dy = other.y - y;
-        const dz = other.z - z;
-        if (dx * dx + dy * dy + dz * dz <= DROP_MERGE_RADIUS_SQ && other.count + count <= maxStack) {
-          other.count += count;
-          other.age = Math.min(other.age, 10);
-          return;
-        }
-      }
-    }
-
-    // Cap simultaneous drop entities to keep draw calls bounded during massive TNT blasts
-    if (this.drops.length >= MAX_ACTIVE_DROPS) {
-      for (let i = 0; i < this.drops.length; i++) {
-        if (!this.drops[i].pickingUp) {
-          this.removeDropAt(i);
-          break;
-        }
-      }
-    }
-
-    const group = new THREE.Group();
-    let itemMesh: THREE.Mesh;
-
-    if (def.isBlock && def.faces && !def.cross && !def.torch) {
-      // Cached miniature 3D voxel block geometry (zero per-drop geometry clone!)
-      const geo = this.getOrCreateDropBlockGeo(id);
-      const mat = def.transparent || def.cutout ? this.dropBlockCutoutMat : this.dropBlockOpaqueMat;
-      itemMesh = new THREE.Mesh(geo, mat);
-    } else {
-      // Cached 3D pixel-art item sprite material (zero per-drop material allocation!)
-      itemMesh = new THREE.Mesh(this.dropItemGeo, this.getOrCreateDropItemMat(id));
-    }
-
-    itemMesh.position.y = 0.22;
-    group.add(itemMesh);
-
-    const shadow = new THREE.Mesh(this.dropShadowGeo, this.dropShadowMat);
-    shadow.position.y = 0.015;
-    shadow.renderOrder = 1;
-    shadow.visible = false;
-    group.add(shadow);
-
-    group.position.set(x, y, z);
-    this.scene.add(group);
-    this.drops.push({
-      id,
-      count,
-      x,
-      y,
-      z,
-      vx,
-      vy,
-      vz,
-      age: 0,
-      pickupDelay,
-      pickingUp: false,
-      pickupProgress: 0,
-      pickupStartX: x,
-      pickupStartY: y,
-      pickupStartZ: z,
-      spinAngle: Math.random() * Math.PI * 2,
-      group,
-      itemMesh,
-      shadowMesh: shadow,
-      ownsGeometry: false,
-      ownsMaterial: false,
-    });
+    this.dropSystem.spawn(id, count, x, y, z, vx, vy, vz, pickupDelay);
   }
 
   private updateDrops(dt: number): void {
-    let feedChanged = false;
-    if (this.pickupFeed.length > 0) {
-      for (let i = this.pickupFeed.length - 1; i >= 0; i--) {
-        this.pickupFeed[i].ttl -= dt;
-        if (this.pickupFeed[i].ttl <= 0) {
-          this.pickupFeed.splice(i, 1);
-          feedChanged = true;
-        }
-      }
-    }
-
-    for (let i = this.drops.length - 1; i >= 0; i--) {
-      const d = this.drops[i];
-      d.age += dt;
-
-      if (d.pickingUp) {
-        const arc = stepDropPickupAnimation(
-          {
-            startX: d.pickupStartX,
-            startY: d.pickupStartY,
-            startZ: d.pickupStartZ,
-            progress: d.pickupProgress,
-          },
-          this.player.x,
-          this.player.y,
-          this.player.z,
-          dt,
-        );
-        d.x = arc.x;
-        d.y = arc.y;
-        d.z = arc.z;
-        d.pickupProgress = arc.progress;
-        d.spinAngle += arc.spinBoost * dt;
-
-        d.group.position.set(d.x, d.y, d.z);
-        d.itemMesh.position.y = 0.14;
-        d.itemMesh.scale.setScalar(arc.scale);
-        d.itemMesh.rotation.y = d.spinAngle;
-        d.shadowMesh.scale.setScalar(arc.shadowScale);
-        d.shadowMesh.visible = arc.shadowScale > 0.04;
-
-        if (arc.completed) {
-          const result = addItemToInventoryDetailed(this.inventory, d.id, d.count);
-          if (result.added > 0) {
-            if (d.id === BlockId.Diamond) {
-              this.unlockAdvancement('diamonds');
-            }
-            let touchedHotbar = false;
-            for (const slotIdx of result.affectedSlots) {
-              if (slotIdx >= 0 && slotIdx < HOTBAR_SIZE) {
-                this.hotbarPulseTokens[slotIdx]++;
-                touchedHotbar = true;
-              }
-            }
-            if (!touchedHotbar && result.affectedSlots.length > 0) {
-              this.backpackPulseToken++;
-            }
-            this.pickupFeed = recordPickupFeedItem(
-              this.pickupFeed,
-              d.id,
-              result.added,
-              result.affectedSlots,
-              this.nextPickupUid++,
-              HOTBAR_SIZE,
-            );
-            this.sound.playPickup();
-            this.updateHeldViewmodel();
-          }
-          if (result.added < d.count) {
-            // Inventory filled up mid-pickup: leave remainder on the ground
-            d.count -= result.added;
-            d.pickingUp = false;
-            d.pickupProgress = 0;
-            d.itemMesh.scale.setScalar(1);
-            d.shadowMesh.scale.setScalar(1);
-            d.shadowMesh.visible = true;
-            this.emitHud(true);
-            continue;
-          }
-          this.removeDropAt(i);
-          this.emitHud(true);
-        }
-        continue;
-      }
-
-      const dropBlock = this.world.getBlock(Math.floor(d.x), Math.floor(d.y + 0.14), Math.floor(d.z));
-      if (dropBlock === BlockId.Lava) {
-        if (isLavaProofItem(d.id)) {
-          // Netherite tools, armor, ingots, scrap & Ancient Debris float safely in lava!
-          d.vy = Math.max(d.vy, 1.8);
-        } else {
-          this.spawnParticles(d.x, d.y + 0.25, d.z, '#ff6a00', 8);
-          this.sound.playSteamHiss();
-          this.removeDropAt(i);
-          continue;
-        }
-      }
-      if (dropBlock === BlockId.Water) {
-        const dropFlow = this.fluids.computeFlowVector(this.world, d.x, d.y + 0.14, d.z);
-        d.vx += (dropFlow.vx - d.vx) * Math.min(1, dt * 6);
-        d.vz += (dropFlow.vz - d.vz) * Math.min(1, dt * 6);
-        d.vy += (dropFlow.vy * 0.5 + 1.4 - d.vy) * Math.min(1, dt * 5);
-      } else {
-        d.vy -= 18 * dt;
-      }
-
-      // Horizontal toss & water-stream physics with block bounce
-      const nx = d.x + d.vx * dt;
-      if (!isBlockSolid(this.world.getBlock(Math.floor(nx), Math.floor(d.y + 0.18), Math.floor(d.z)))) {
-        d.x = nx;
-      } else {
-        d.vx *= -0.35;
-      }
-      const nz = d.z + d.vz * dt;
-      if (!isBlockSolid(this.world.getBlock(Math.floor(d.x), Math.floor(d.y + 0.18), Math.floor(nz)))) {
-        d.z = nz;
-      } else {
-        d.vz *= -0.35;
-      }
-
-      const ny = d.y + d.vy * dt;
-      if (d.vy <= 0 && isBlockSolid(this.world.getBlock(Math.floor(d.x), Math.floor(ny), Math.floor(d.z)))) {
-        d.y = Math.floor(ny) + 1.0;
-        d.vy = 0;
-        const drag = Math.exp(-8 * dt);
-        d.vx *= drag;
-        d.vz *= drag;
-      } else {
-        d.y = Math.max(1, ny);
-      }
-
-      // Trigger smooth 3D magnetic pickup animation using squared distance (no Math.hypot!)
-      const dx = this.player.x - d.x;
-      const dy = this.player.y + 0.9 - d.y;
-      const dz = this.player.z - d.z;
-      const distSq = dx * dx + dy * dy + dz * dz;
-
-      if (
-        distSq < PICKUP_MAGNET_RADIUS_SQ &&
-        d.age > d.pickupDelay &&
-        canAcceptItemInInventory(this.inventory, d.id)
-      ) {
-        d.pickingUp = true;
-        d.pickupProgress = 0;
-        d.pickupStartX = d.x;
-        d.pickupStartY = d.y;
-        d.pickupStartZ = d.z;
-        continue;
-      }
-
-      if (d.age > 90) {
-        this.removeDropAt(i);
-        continue;
-      }
-
-      d.spinAngle += 2.4 * dt;
-      d.group.position.set(d.x, d.y, d.z);
-      d.itemMesh.position.y = 0.24 + Math.sin(d.age * 4) * 0.08;
-      d.itemMesh.rotation.y = d.spinAngle;
-
-      // Project contact shadow onto the nearest solid surface below the drop (no mid-air shadow)
-      const gx = Math.floor(d.x);
-      const gz = Math.floor(d.z);
-      const startGy = Math.floor(d.y - 0.01);
-      let groundY: number | null = null;
-      for (let sy = startGy; sy >= Math.max(0, startGy - 4); sy--) {
-        if (isBlockSolid(this.world.getBlock(gx, sy, gz))) {
-          groundY = sy + 1;
-          break;
-        }
-      }
-      if (groundY !== null) {
-        const heightAbove = Math.max(0, d.y - groundY);
-        const sScale = Math.max(0, 1 - heightAbove * 0.35);
-        d.shadowMesh.position.y = groundY - d.y + 0.015;
-        d.shadowMesh.scale.setScalar(sScale);
-        d.shadowMesh.visible = sScale > 0.08;
-      } else {
-        d.shadowMesh.visible = false;
-      }
-    }
-
-    if (feedChanged) {
-      this.emitHud(true);
-    }
+    this.dropSystem.update({
+      dt,
+      world: this.world,
+      fluids: this.fluids,
+      playerX: this.player.x,
+      playerY: this.player.y,
+      playerZ: this.player.z,
+      inventory: this.inventory,
+      pickupFeed: this.pickupFeed,
+      hotbarPulseTokens: this.hotbarPulseTokens,
+      allocatePickupUid: () => this.nextPickupUid++,
+      onPickupFeedUpdated: (nextFeed) => {
+        this.pickupFeed = nextFeed;
+      },
+      onBackpackPulse: () => {
+        this.backpackPulseToken++;
+      },
+      onDiamondPickedUp: () => this.unlockAdvancement('diamonds'),
+      onPlayPickupSound: () => this.sound.playPickup(),
+      onPlaySteamHiss: () => this.sound.playSteamHiss(),
+      onSpawnLavaParticles: (x, y, z) => this.spawnParticles(x, y, z, '#ff6a00', 8),
+      onHeldViewmodelChanged: () => this.updateHeldViewmodel(),
+      onHudDirty: () => this.emitHud(true),
+    });
   }
 
   private removeDropAt(idx: number): void {
-    const [d] = this.drops.splice(idx, 1);
-    this.scene.remove(d.group);
-    if (d.ownsGeometry) {
-      d.itemMesh.geometry.dispose();
-    }
-    if (d.ownsMaterial) {
-      (d.itemMesh.material as THREE.Material).dispose();
-    }
+    this.dropSystem.removeAt(idx);
   }
 
   private clearDrops(): void {
-    while (this.drops.length > 0) {
-      this.removeDropAt(this.drops.length - 1);
-    }
+    this.dropSystem.clear();
   }
 
   // --- Main Render & Simulation Loop (with Software-WebGL afterDraw pacing) ---
@@ -7409,10 +6958,10 @@ export class MinecraftEngine {
 
       // Hopper item vacuum: any drop resting on top of a Hopper is sucked into adjacent Chest or player inventory
       this.hopperAccum += dt;
-      if (this.hopperAccum >= 0.45 && this.drops.length > 0) {
+      if (this.hopperAccum >= 0.45 && this.dropSystem.items.length > 0) {
         this.hopperAccum = 0;
-        for (let di = this.drops.length - 1; di >= 0; di--) {
-          const drop = this.drops[di];
+        for (let di = this.dropSystem.items.length - 1; di >= 0; di--) {
+          const drop = this.dropSystem.items[di];
           if (drop.pickingUp) continue;
           const bx = Math.floor(drop.x);
           const by = Math.floor(drop.y - 0.15);
@@ -7841,17 +7390,7 @@ export class MinecraftEngine {
     this.crackTextures.forEach((t) => t.dispose());
     this.heldItemTextures.forEach((t) => t.dispose());
     this.heldItemTextures.clear();
-    this.dropBlockGeoCache.forEach((g) => g.dispose());
-    this.dropBlockGeoCache.clear();
-    this.dropItemMatCache.forEach((m) => m.dispose());
-    this.dropItemMatCache.clear();
-    this.dropGeo.dispose();
-    this.dropItemGeo.dispose();
-    this.dropShadowGeo.dispose();
-    this.dropShadowMat.map?.dispose();
-    this.dropShadowMat.dispose();
-    this.dropBlockOpaqueMat.dispose();
-    this.dropBlockCutoutMat.dispose();
+    this.dropSystem.dispose();
 
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

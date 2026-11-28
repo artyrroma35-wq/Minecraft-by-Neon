@@ -1,5 +1,11 @@
 # Minecraft by Neon — 3D Воксельная Песочница в Браузере
 
+[![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5%2F7-3178c6.svg)](https://www.typescriptlang.org/)
+[![Three.js](https://img.shields.io/badge/Three.js-WebGL2-111827.svg)](https://threejs.org/)
+[![React](https://img.shields.io/badge/React-19-0ea5e9.svg)](https://react.dev/)
+
 Полноценная 3D-песочница в стиле Minecraft на **Three.js + React + TypeScript + Express/WebSocket**: три измерения, процедурный Faithful-32+ LabPBR-атлас, шейдеры уровня **Vibrant Visuals (Шейдеры+)**, дальняя прорисовка до **32 чанков (Distant Horizons)**, многопоточный мешер в **Web Workers**, кооперативный мультиплеер и облачные сохранения.
 
 > **Живое демо:** [https://minecraft-by-neon.ai.studio](https://minecraft-by-neon.ai.studio)
@@ -79,6 +85,8 @@
 │   │   ├── postProcessing.ts        # God rays, bloom, подводные эффекты
 │   │   └── systems/                 # Выделенные подсистемы движка
 │   │       ├── terrainMaterials.ts  # LabPBR + Шейдеры+ материалы рельефа и воды
+│   │       ├── dropSystem.ts        # 3D-дропы, слияние стаков, физика и магнит подбора
+│   │       ├── mapSampler.ts        # Кэшируемый сэмплер миникарты и карты мира
 │   │       ├── beaconSystem.ts      # 3D-лучи маяков и расчёт аур
 │   │       ├── geoMarkers.ts        # 3D-указатели и маяки Google Maps мест
 │   │       └── savePersistence.ts   # Сериализация и локальное хранение миров
@@ -104,11 +112,21 @@ npm run dev
 
 ### Скрипты
 ```bash
-npm test        # Запуск всех модульных тестов (node:test через tsx)
-npm run lint    # Проверка типов TypeScript (tsc --noEmit)
-npm run build   # Продакшен-сборка клиентского бандла (Vite)
-npm start       # Запуск продакшен-сервера (Express + WebSocket)
+npm run check       # Полная проверка: типы, правила Firestore, все тесты и сборка
+npm test            # Запуск всех модульных тестов (node:test через tsx)
+npm run lint        # Проверка типов TypeScript (tsc --noEmit)
+npm run lint:rules  # Аудит правил безопасности firestore.rules (ESLint)
+npm run build       # Продакшен-сборка клиентского бандла (Vite)
+npm start           # Запуск продакшен-сервера (Express + WebSocket)
 ```
 
 ### Переменные окружения
 Список поддерживаемых переменных окружения (Cloud SQL, Google Maps API, OAuth) находится в `.env.example`. Для базового одиночного режима и локальной разработки внешние ключи не обязательны.
+
+---
+
+## Участие в разработке, безопасность и лицензия
+
+- **Вклад в проект:** см. [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Безопасность:** политика и чек-лист продакшен-защиты описаны в [SECURITY.md](SECURITY.md)
+- **Лицензия:** распространяется под лицензией [MIT](LICENSE)

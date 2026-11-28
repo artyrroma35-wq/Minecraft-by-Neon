@@ -1,7 +1,17 @@
 {
   "name": "minecraft",
+  "description": "3D voxel sandbox in the browser built with Three.js, React, TypeScript, Web Workers, Vibrant Visuals shaders, Distant Horizons LODs, and WebSocket multiplayer.",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "license": "MIT",
+  "homepage": "https://minecraft-by-neon.ai.studio",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/artyrroma35-wq/Minecraft-by-Neon.git"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -10,7 +20,9 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test firestore.rules.test.ts src/game/*.test.ts src/engine/*.test.ts src/middleware/*.test.ts src/services/*.test.ts"
+    "lint:rules": "eslint firestore.rules",
+    "test": "tsx --test firestore.rules.test.ts src/game/*.test.ts src/engine/*.test.ts src/engine/systems/*.test.ts src/middleware/*.test.ts src/services/*.test.ts",
+    "check": "npm run lint && npm run lint:rules && npm test && npm run build"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

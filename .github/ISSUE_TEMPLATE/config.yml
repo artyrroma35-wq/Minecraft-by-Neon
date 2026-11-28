@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Живое демо Minecraft by Neon
+    url: https://minecraft-by-neon.ai.studio
+    about: Попробовать актуальную веб-версию прямо в браузере
+  - name: Политика безопасности
+    url: https://github.com/artyrroma35-wq/Minecraft-by-Neon/blob/main/SECURITY.md
+    about: Как безопасно сообщить об уязвимости

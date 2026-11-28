@@ -1,0 +1,22 @@
+name: Предложить улучшение (Feature Request)
+description: Идея для новой игровой механики, оптимизации или улучшения интерфейса
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Суть предложения
+      description: Какую механику, оптимизацию или улучшение вы предлагаете?
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Зачем это нужно?
+      description: Как это улучшит геймплей, производительность или удобство разработки?
+  - type: textarea
+    id: details
+    attributes:
+      label: Детали реализации (опционально)
+      description: Референсы, примеры управления или архитектурные идеи.
