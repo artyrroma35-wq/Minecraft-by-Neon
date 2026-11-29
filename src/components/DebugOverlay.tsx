@@ -61,7 +61,7 @@ export const DebugOverlay = memo(function DebugOverlay({ hud }: DebugOverlayProp
   const bz = Math.floor(hud.z);
 
   const leftLines: string[] = [
-    `Minecraft by Neon v1.3.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'})`,
+    `Minecraft by Neon v1.4.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'})`,
     perf
       ? `${Math.round(perf.fps)} FPS (${perf.avgFrameMs.toFixed(1)} ms) · DPR ${perf.pixelRatio.toFixed(2)}${perf.isSoftwareGl ? ' · SwiftShader' : ''}`
       : 'FPS: измерение...',
@@ -96,7 +96,7 @@ export const DebugOverlay = memo(function DebugOverlay({ hud }: DebugOverlayProp
   return (
     <div
       data-testid="f3-debug-overlay"
-      className="fixed inset-x-2 top-14 z-25 pointer-events-none select-none flex justify-between items-start gap-4 font-mono text-[11px] leading-[1.35] text-[#f8fafc]"
+      className="fixed inset-x-2 top-20 z-25 pointer-events-none select-none flex justify-between items-start gap-4 font-mono text-[11px] leading-[1.35] text-[#f8fafc]"
       style={{ fontVariantNumeric: 'tabular-nums' }}
       aria-live="off"
     >

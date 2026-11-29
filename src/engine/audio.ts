@@ -12,6 +12,11 @@ import {
   serializeAudioSettings,
 } from '../game/audioMixer';
 import { CooldownLimiter } from '../game/perfOptimizer';
+import {
+  computeSpatialAudioParams,
+  type SpatialListener,
+  type SpatialSource,
+} from '../game/spatialAudio';
 
 const AUDIO_SETTINGS_KEY = 'blockcraft_audio_settings_v1';
 
@@ -104,6 +109,54 @@ export class AudioManager {
   unlock(): void {
     if (this.disposed) return;
     this.ensureContext();
+  }
+
+  /**
+   * Executes an SFX callback routed through a 3D distance-attenuated StereoPannerNode.
+   * Sounds beyond maxDistance are skipped completely to save WebAudio voices.
+   */
+  playSpatial(
+    listener: SpatialListener,
+    source: SpatialSource,
+    maxDistance: number,
+    playFn: () => void,
+  ): boolean {
+    if (this.settings.muted || this.settings.sfx <= 0.001) return false;
+    const spatial = computeSpatialAudioParams(listener, source, maxDistance);
+    if (!spatial.audible) return false;
+
+    const ctx = this.ensureContext();
+    const baseSfx = this.sfxGain;
+    if (!ctx || !baseSfx) return false;
+
+    const spatialGain = ctx.createGain();
+    spatialGain.gain.setValueAtTime(spatial.gainScale, ctx.currentTime);
+
+    let panner: StereoPannerNode | null = null;
+    if (typeof ctx.createStereoPanner === 'function') {
+      panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(spatial.pan, ctx.currentTime);
+      spatialGain.connect(panner);
+      panner.connect(baseSfx);
+    } else {
+      spatialGain.connect(baseSfx);
+    }
+
+    this.sfxGain = spatialGain;
+    try {
+      playFn();
+    } finally {
+      this.sfxGain = baseSfx;
+      window.setTimeout(() => {
+        try {
+          spatialGain.disconnect();
+          panner?.disconnect();
+        } catch {
+          // ignore already-disconnected nodes
+        }
+      }, 2600);
+    }
+    return true;
   }
 
   private loadStoredSettings(): AudioSettings {

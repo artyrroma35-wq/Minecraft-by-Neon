@@ -72,10 +72,10 @@ export function getTileMaterialProfile(tileIndex: number): TileMaterialProfile {
     case TILE.MOSS_BLOCK:
       return {
         materialClass: 'organic',
-        normalStrength: 2.1,
-        cavityAoStrength: 0.36,
-        edgeHighlightStrength: 0.22,
-        microRoughVariance: 0.14,
+        normalStrength: 1.15,
+        cavityAoStrength: 0.18,
+        edgeHighlightStrength: 0.1,
+        microRoughVariance: 0.1,
         porosity: 0.88,
         subsurface: 0.28,
         tileWrap: true,
@@ -89,10 +89,10 @@ export function getTileMaterialProfile(tileIndex: number): TileMaterialProfile {
     case TILE.GRAVEL:
       return {
         materialClass: 'organic',
-        normalStrength: 2.6,
-        cavityAoStrength: 0.48,
-        edgeHighlightStrength: 0.2,
-        microRoughVariance: 0.16,
+        normalStrength: 1.35,
+        cavityAoStrength: 0.22,
+        edgeHighlightStrength: 0.1,
+        microRoughVariance: 0.12,
         porosity: 0.92,
         subsurface: 0.0,
         tileWrap: tileIndex !== TILE.GRASS_SIDE,
@@ -274,14 +274,14 @@ export function getTileMaterialProfile(tileIndex: number): TileMaterialProfile {
     case TILE.REPEATER_ON:
       return {
         materialClass: 'masonry',
-        normalStrength: 3.35,
-        cavityAoStrength: 0.68,
-        edgeHighlightStrength: 0.42,
-        microRoughVariance: 0.22,
+        normalStrength: 1.45,
+        cavityAoStrength: 0.24,
+        edgeHighlightStrength: 0.14,
+        microRoughVariance: 0.14,
         porosity: 0.82,
         subsurface: 0.0,
         tileWrap: true,
-        bevelStrength: tileIndex === TILE.PURPUR ? 0.42 : 0.22,
+        bevelStrength: tileIndex === TILE.PURPUR ? 0.32 : 0.0,
         emissiveHalo: tileIndex === TILE.REPEATER_ON || tileIndex === TILE.SCULK_BLOCK ? 0.35 : 0.0,
         animMode: MAT_ANIM_NONE,
       };
@@ -292,10 +292,10 @@ export function getTileMaterialProfile(tileIndex: number): TileMaterialProfile {
     case TILE.SPRUCE_LOG_SIDE:
       return {
         materialClass: 'wood',
-        normalStrength: 3.1,
-        cavityAoStrength: 0.62,
-        edgeHighlightStrength: 0.34,
-        microRoughVariance: 0.18,
+        normalStrength: 1.4,
+        cavityAoStrength: 0.22,
+        edgeHighlightStrength: 0.12,
+        microRoughVariance: 0.12,
         porosity: 0.84,
         subsurface: 0.0,
         tileWrap: true,
@@ -311,14 +311,14 @@ export function getTileMaterialProfile(tileIndex: number): TileMaterialProfile {
     case TILE.HAY_TOP:
       return {
         materialClass: 'wood',
-        normalStrength: 2.75,
-        cavityAoStrength: 0.52,
-        edgeHighlightStrength: 0.32,
-        microRoughVariance: 0.18,
+        normalStrength: 1.25,
+        cavityAoStrength: 0.18,
+        edgeHighlightStrength: 0.1,
+        microRoughVariance: 0.12,
         porosity: 0.75,
         subsurface: 0.0,
         tileWrap: tileIndex === TILE.OAK_PLANKS || tileIndex === TILE.HAY_SIDE,
-        bevelStrength: tileIndex === TILE.OAK_PLANKS ? 0.18 : 0.28,
+        bevelStrength: 0.0,
         emissiveHalo: 0.0,
         animMode: MAT_ANIM_NONE,
       };
@@ -346,14 +346,17 @@ export function getTileMaterialProfile(tileIndex: number): TileMaterialProfile {
     case TILE.STONE_BUTTON:
       return {
         materialClass: 'masonry',
-        normalStrength: 3.05,
-        cavityAoStrength: 0.58,
-        edgeHighlightStrength: 0.4,
-        microRoughVariance: 0.2,
+        normalStrength: 1.5,
+        cavityAoStrength: 0.24,
+        edgeHighlightStrength: 0.15,
+        microRoughVariance: 0.14,
         porosity: 0.62,
         subsurface: 0.0,
         tileWrap: false,
-        bevelStrength: 0.48,
+        bevelStrength:
+          tileIndex === TILE.CHEST_FRONT || tileIndex === TILE.CHEST_SIDE || tileIndex === TILE.CHEST_TOP
+            ? 0.34
+            : 0.0,
         emissiveHalo: tileIndex === TILE.FURNACE_FRONT ? 0.4 : 0.0,
         animMode: tileIndex === TILE.FURNACE_FRONT ? MAT_ANIM_EMISSIVE_FLICKER : MAT_ANIM_NONE,
       };
@@ -713,10 +716,10 @@ export function applyMicroColorGrading(
   cavityAo: number,
   edgeCurve: number,
 ): [number, number, number] {
-  // Subtle ambient shadow cool shift in crevices + crisp sunlit catchlight on ridges
-  const shade = 0.72 + cavityAo * 0.28 + edgeCurve * 0.52;
-  const coolBoost = (1 - cavityAo) * 8;
-  const warmBoost = Math.max(0, edgeCurve) * 26;
+  // Subtle ambient shadow cool shift in crevices + gentle catchlight on ridges (preserves crisp Minecraft palettes)
+  const shade = 0.90 + cavityAo * 0.10 + edgeCurve * 0.14;
+  const coolBoost = (1 - cavityAo) * 3.5;
+  const warmBoost = Math.max(0, edgeCurve) * 7.5;
   return [
     clampByte(r * shade + warmBoost - coolBoost * 0.5),
     clampByte(g * shade + warmBoost * 0.65),

@@ -16,6 +16,7 @@ interface PauseModalProps {
   onToggleCoords: () => void;
   onOpenWorldMap: () => void;
   onOpenAdvancements: () => void;
+  onOpenWorlds: () => void;
   onOpenMultiplayer: () => void;
   onOpenGoogleDrive: () => void;
   onOpenIntegrations: () => void;
@@ -43,6 +44,7 @@ export function PauseModal({
   onToggleCoords,
   onOpenWorldMap,
   onOpenAdvancements,
+  onOpenWorlds,
   onOpenMultiplayer,
   onOpenGoogleDrive,
   onOpenIntegrations,
@@ -128,13 +130,24 @@ export function PauseModal({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onSave}
-          className="mc-btn w-full py-1.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
-        >
-          Сохранить мир (локально)
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onSave}
+            className="mc-btn py-1.5 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap"
+          >
+            Быстрое сохр.
+          </button>
+
+          <button
+            type="button"
+            data-testid="pause-worlds-btn"
+            onClick={onOpenWorlds}
+            className="mc-btn py-1.5 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap"
+          >
+            Мои миры
+          </button>
+        </div>
 
         <div className="grid grid-cols-2 gap-2">
           <button

@@ -103,39 +103,102 @@ function fillLayeredNoise(
   }
 }
 
-function paintStoneBase(api: TileCanvasApi, seed: number): void {
-  for (let y = 0; y < TILE_PX; y++) {
-    for (let x = 0; x < TILE_PX; x++) {
-      // Sedimentary quarry strata + Worley mineral cleavage facets + fine feldspar speckle
-      const strata = (valueNoise2D(x / 8, y / 3, 8, seed) - 0.5) * 20;
-      const cell = worleyNoise2D(x / 8, y / 8, 4, seed + 51);
-      const fracture = cell < 0.14 ? -18 * (1 - cell / 0.14) : 0;
-      const clump = (api.fbm(x, y, 5, seed + 11) - 0.5) * 14;
-      const grain = (api.rnd(x, y, seed + 29) - 0.5) * 10;
-      const quartz = api.rnd(x, y, seed + 61) > 0.94 ? 14 : 0;
-      const v = clampByte(126 + strata + clump + grain + fracture + quartz);
-      const cool = (api.rnd(x, y, seed + 43) - 0.5) * 5;
-      const h = clampByte(132 + strata * 1.15 + clump * 0.85 + fracture * 2.4 + quartz * 0.8);
-      api.px(
-        x,
-        y,
-        `rgb(${clampByte(v + cool)},${v},${clampByte(v - cool * 0.45)})`,
-        h,
-        quartz > 0 ? 0.56 : fracture < -6 ? 0.94 : undefined,
-      );
+/**
+ * Authentic 16×16 Minecraft pixel-art raster helpers targeting 32×32 atlas slots
+ * (each classic Minecraft texel maps cleanly to a razor-sharp 2×2 pixel block).
+ */
+function px16(
+  api: TileCanvasApi,
+  x: number,
+  y: number,
+  color: string,
+  height?: number,
+  rough?: number,
+  metal?: number,
+): void {
+  if (x < 0 || x >= 16 || y < 0 || y >= 16) return;
+  api.rect(x * 2, y * 2, 2, 2, color, height, rough, metal);
+}
+
+function rect16(
+  api: TileCanvasApi,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  color: string,
+  height?: number,
+  rough?: number,
+  metal?: number,
+): void {
+  api.rect(x * 2, y * 2, w * 2, h * 2, color, height, rough, metal);
+}
+
+function emit16(api: TileCanvasApi, x: number, y: number, color: string): void {
+  if (x < 0 || x >= 16 || y < 0 || y >= 16) return;
+  api.emitRect(x * 2, y * 2, 2, 2, color);
+}
+
+function emitRect16(api: TileCanvasApi, x: number, y: number, w: number, h: number, color: string): void {
+  api.emitRect(x * 2, y * 2, w * 2, h * 2, color);
+}
+
+function clearRect16(api: TileCanvasApi, x: number, y: number, w: number, h: number): void {
+  api.clearRect(x * 2, y * 2, w * 2, h * 2);
+}
+
+function fillNoise16(
+  api: TileCanvasApi,
+  palette: readonly string[],
+  seed: number,
+  heightBase = 128,
+  heightSpread = 10,
+  rough?: number,
+  metal?: number,
+): void {
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const n = api.rnd(x, y, seed);
+      const idx = Math.min(palette.length - 1, Math.floor(n * palette.length));
+      const h = clampByte(heightBase + (n - 0.5) * heightSpread * 2);
+      px16(api, x, y, palette[idx], h, rough, metal);
     }
   }
-  // Subtle hairline quarry veins with sunlit upper edge
-  for (let c = 0; c < 3; c++) {
-    let cx = Math.floor(api.rnd(c, 1, seed + 70) * 24) + 2;
-    let cy = Math.floor(api.rnd(c, 2, seed + 71) * 26) + 2;
-    for (let s = 0; s < 6; s++) {
-      if (cx >= 0 && cx < TILE_PX && cy >= 0 && cy < TILE_PX) {
-        api.px(cx, cy, '#5c5f65', 66, 0.95);
-        if (cy > 0) api.px(cx, cy - 1, '#989ca2', 158, 0.78);
-      }
-      cx += 1;
-      if (api.rnd(c, s, seed + 75) > 0.65) cy += 1;
+}
+
+function drawGrid16(
+  api: TileCanvasApi,
+  rows: readonly string[],
+  palette: Record<string, string>,
+  heightBase = 138,
+  rough?: number,
+  emitPalette?: Record<string, string>,
+): void {
+  for (let y = 0; y < 16; y++) {
+    const row = rows[y] ?? '';
+    for (let x = 0; x < 16; x++) {
+      const ch = row[x];
+      if (!ch || ch === '.' || ch === ' ') continue;
+      const col = palette[ch];
+      if (!col) continue;
+      px16(api, x, y, col, heightBase, rough);
+      const em = emitPalette?.[ch];
+      if (em) emit16(api, x, y, em);
+    }
+  }
+}
+
+function paintStoneBase(api: TileCanvasApi, seed: number): void {
+  // Classic horizontal-mottled 16x16 vanilla Minecraft stone strata
+  const grays = ['#7d7d7d', '#757575', '#878787', '#6e6e6e', '#8f8f8f'];
+  const heights = [128, 122, 134, 116, 138];
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const streak = api.rnd(x >> 1, y, seed);
+      const fine = api.rnd(x, y, seed + 9);
+      const v = streak * 0.65 + fine * 0.35;
+      const idx = Math.min(grays.length - 1, Math.floor(v * grays.length));
+      px16(api, x, y, grays[idx], heights[idx]);
     }
   }
 }
@@ -145,153 +208,117 @@ function paintOreTile(
   darkHex: string,
   midHex: string,
   brightHex: string,
-  specHex: string,
+  _specHex: string,
   crystalRough: number,
   seed: number,
   emissiveHex?: string,
 ): void {
-  paintStoneBase(api, seed);
-
-  // 5 clustered multi-pixel mineral veins with recessed stone sockets and specular crystal facets
-  const clusters: Array<[number, number, number, number]> = [
-    [5, 5, 5, 4],
-    [19, 6, 6, 4],
-    [11, 14, 6, 5],
-    [22, 20, 5, 5],
-    [5, 22, 6, 4],
+  paintStoneBase(api, 40);
+  // Classic 16x16 clustered Minecraft ore veins
+  const clusterSeeds: Array<[number, number]> = [
+    [3, 3],
+    [11, 2],
+    [7, 7],
+    [2, 11],
+    [12, 11],
+    [6, 13],
   ];
-
-  for (let ci = 0; ci < clusters.length; ci++) {
-    const [ox, oy, w, h] = clusters[ci];
-    // Dark recessed stone socket rim around cluster
-    for (let dy = -1; dy <= h; dy++) {
-      for (let dx = -1; dx <= w; dx++) {
-        const px = ox + dx;
-        const py = oy + dy;
-        if (px < 0 || px >= TILE_PX || py < 0 || py >= TILE_PX) continue;
-        const dist = Math.hypot((dx - (w - 1) / 2) / (w * 0.58), (dy - (h - 1) / 2) / (h * 0.58));
-        if (dist > 0.92 && dist < 1.28) {
-          api.px(px, py, dy < 0 ? '#5c5e62' : '#96989c', dy < 0 ? 74 : 156);
-        }
-      }
+  const metal = crystalRough < 0.36 ? 0.52 : 0.14;
+  for (let i = 0; i < clusterSeeds.length; i++) {
+    const [cx, cy] = clusterSeeds[i];
+    const jx = Math.floor(api.rnd(i, 0, seed) * 3) - 1;
+    const jy = Math.floor(api.rnd(0, i, seed) * 3) - 1;
+    const ox = Math.max(1, Math.min(13, cx + jx));
+    const oy = Math.max(1, Math.min(13, cy + jy));
+    px16(api, ox, oy, brightHex, 152, Math.max(0.16, crystalRough - 0.08), metal);
+    px16(api, ox + 1, oy, midHex, 146, crystalRough, metal);
+    px16(api, ox, oy + 1, midHex, 144, crystalRough, metal);
+    if (emissiveHex) {
+      emit16(api, ox, oy, emissiveHex);
     }
-    // Faceted crystal nugget body
-    for (let dy = 0; dy < h; dy++) {
-      for (let dx = 0; dx < w; dx++) {
-        const px = ox + dx;
-        const py = oy + dy;
-        const dist = Math.hypot((dx - (w - 1) / 2) / (w * 0.56), (dy - (h - 1) / 2) / (h * 0.56));
-        if (dist > 1.02) continue;
-        const isTopLeft = dx <= Math.floor(w / 2) && dy <= Math.floor(h / 2);
-        const isBottomEdge = dy >= h - 1 || dx >= w - 1;
-        let col = midHex;
-        let bh = 186;
-        let r = crystalRough;
-        if (dx === 1 && dy === 1) {
-          col = specHex;
-          bh = 232;
-          r = Math.max(0.12, crystalRough - 0.1);
-          if (emissiveHex) api.emit(px, py, emissiveHex);
-        } else if (isTopLeft && api.rnd(px, py, seed + 90 + ci) > 0.35) {
-          col = brightHex;
-          bh = 208;
-        } else if (isBottomEdge) {
-          col = darkHex;
-          bh = 148;
-          r = crystalRough + 0.1;
-        }
-        api.px(px, py, col, bh, r, crystalRough < 0.36 ? 0.62 : 0.18);
-      }
+    if (api.rnd(ox, oy, seed + 3) > 0.35) {
+      px16(api, ox + 1, oy + 1, darkHex, 132, crystalRough + 0.08, metal * 0.6);
+    }
+    if (api.rnd(ox, oy, seed + 7) > 0.5) {
+      px16(api, ox - 1, oy + 1, darkHex, 130, crystalRough + 0.08, metal * 0.6);
     }
   }
 }
 
 function paintOakPlanks(api: TileCanvasApi, seed: number): void {
-  const plankCount = 4;
-  const plankH = TILE_PX / plankCount; // 8px each
-  const plankTones = ['#b98f58', '#ad834d', '#be955d', '#b28750'];
-  const jointCols = [16, 6, 23, 12];
-
-  for (let p = 0; p < plankCount; p++) {
-    const y0 = p * plankH;
-    const base = plankTones[p % plankTones.length];
-    const jointX = jointCols[p % jointCols.length];
-
-    for (let dy = 0; dy < plankH; dy++) {
-      const y = y0 + dy;
-      for (let x = 0; x < TILE_PX; x++) {
-        const isHSeam = dy === 0;
-        const isVSeam = x === jointX;
-        if (isHSeam || isVSeam) {
-          api.px(x, y, '#6e4d28', 42, 0.9);
-          continue;
+  // Authentic 16x16 4-board vanilla Minecraft oak planks (warm natural honey-oak, gentle seams)
+  const palette = {
+    base: '#b38c56',
+    light: '#c29b63',
+    dark: '#a07c4a',
+    seam: '#836236',
+  };
+  for (let row = 0; row < 4; row++) {
+    const y0 = row * 4;
+    const joint = ((row * 5 + 3) % 14) + 1;
+    for (let y = y0; y < y0 + 4; y++) {
+      for (let x = 0; x < 16; x++) {
+        if (y === y0 + 3 || x === joint) {
+          px16(api, x, y, palette.seam, 122, 0.85);
+        } else if (y === y0) {
+          const c = api.rnd(x, y, seed) > 0.32 ? palette.light : palette.base;
+          px16(api, x, y, c, 134, 0.79);
+        } else {
+          const grain = api.rnd(x >> 1, y, seed + 13);
+          const c = grain > 0.64 ? palette.light : grain < 0.28 ? palette.dark : palette.base;
+          px16(api, x, y, c, 129, 0.81);
         }
-        const isBevelTop = dy === 1 || x === jointX + 1;
-        const isBevelBottom = dy === plankH - 1 || x === jointX - 1;
-        const grain = (valueNoise2D(x / 9, y * 0.9, 16, seed + p * 7) - 0.5) * 18;
-        const fine = (api.rnd(x, y, seed + 40) - 0.5) * 6;
-        const bevel = isBevelTop ? 13 : isBevelBottom ? -12 : 0;
-        const h = isBevelTop ? 166 : isBevelBottom ? 104 : clampByte(138 + grain * 0.6);
-        api.px(x, y, shiftRgb(base, grain + fine + bevel, 2), h);
       }
     }
-
-    // Recessed wooden dowel pegs near plank joints
-    const pegY = y0 + 4;
-    const leftPegX = (jointX - 2 + TILE_PX) % TILE_PX;
-    const rightPegX = (jointX + 2) % TILE_PX;
-    api.px(leftPegX, pegY, '#5b3f1f', 78);
-    api.px(rightPegX, pegY, '#5b3f1f', 78);
   }
 }
 
-function paintCobblestone(api: TileCanvasApi, seed: number): void {
-  // Deep recessed mortar bed
-  api.rect(0, 0, TILE_PX, TILE_PX, '#46484b', 34, 0.94);
-
-  // Hand-arranged interlocking 32x32 cobblestones (tiled seamlessly at borders)
-  const stones: Array<[number, number, number, number, string]> = [
-    [1, 1, 9, 7, '#84868a'],
-    [11, 1, 11, 8, '#77797d'],
-    [23, 1, 8, 7, '#8d8f93'],
-    [1, 9, 7, 8, '#727579'],
-    [9, 10, 10, 7, '#8a8b8e'],
-    [20, 9, 11, 8, '#7b7d81'],
-    [1, 18, 11, 6, '#87898c'],
-    [13, 18, 9, 7, '#75787c'],
-    [23, 18, 8, 7, '#828488'],
-    [1, 25, 8, 6, '#797b7f'],
-    [10, 26, 12, 5, '#898b8f'],
-    [23, 26, 8, 5, '#73767a'],
+function paintCobblestone(api: TileCanvasApi, seed: number, mossy = false): void {
+  // Authentic 16x16 classic Minecraft interlocking cobblestone (dense irregular stones, soft grey mortar)
+  const rows = [
+    'MLHHHMLMHHHHMLHM',
+    'HMMMMMHMMMMMMHMH',
+    'MDDDDMMDDDDDDMMD',
+    'LMHHHLMHHMLMHHML',
+    'MHMMMHMMMHMMMHMM',
+    'MDMMMMDDMMMMDMDD',
+    'MDLLDMLHHHLMHHML',
+    'LHHHLHMMMMMHMMMH',
+    'HMMMMMMDDDDMMDDM',
+    'MMDDDMLMHHHMLMHH',
+    'LMHHHLHMMMMMHMMM',
+    'HMMMMMMDDDDMMDDD',
+    'MDMMMMDLMHHMLMHH',
+    'LHHHLMHHMMMMHMMM',
+    'HMMMMHMMMDDMMMDM',
+    'MDDDDMDDDDMDDDDM',
   ];
-
-  stones.forEach(([sx, sy, sw, sh, base], idx) => {
-    for (let dy = 0; dy < sh; dy++) {
-      for (let dx = 0; dx < sw; dx++) {
-        // Round off the 4 outer corners of each cobble for organic stone silhouettes
-        const corner = (dx === 0 || dx === sw - 1) && (dy === 0 || dy === sh - 1);
-        if (corner) continue;
-
-        const px = sx + dx;
-        const py = sy + dy;
-        const topLit = dy === 0 || (dy === 1 && dx > 0 && dx < sw - 1);
-        const botShade = dy === sh - 1 || dx === sw - 1;
-        const leftLit = dx === 0 && dy > 0 && dy < sh - 1;
-        const n = (api.fbm(px, py, 4, seed + idx * 5) - 0.5) * 18 + (api.rnd(px, py, seed + idx) - 0.5) * 8;
-        const shade = (topLit ? 19 : 0) + (leftLit ? 8 : 0) - (botShade ? 21 : 0);
-        const warm = idx % 3 === 0 ? 4 : idx % 3 === 1 ? -3 : 0;
-        const bh = clampByte(166 + (topLit ? 32 : 0) - (botShade ? 40 : 0) + n * 0.65);
-        api.px(px, py, shiftRgb(base, n + shade, warm), bh);
-      }
+  const palette: Record<string, { col: string; h: number }> = {
+    H: { col: '#9a9a9a', h: 136 },
+    L: { col: '#8b8b8b', h: 132 },
+    M: { col: '#7b7b7b', h: 128 },
+    D: { col: '#636363', h: 121 },
+  };
+  for (let y = 0; y < 16; y++) {
+    const row = rows[y];
+    for (let x = 0; x < 16; x++) {
+      const ch = row[x];
+      const base = palette[ch] ?? palette.M;
+      const jitter = Math.round((api.rnd(x, y, seed) - 0.5) * 14);
+      px16(api, x, y, shiftRgb(base.col, jitter), base.h, 0.88);
     }
-  });
-
-  // Subtle weathered mossy specks tucked into mortar intersections for lived-in stonework
-  for (let i = 0; i < 10; i++) {
-    const mx = Math.floor(api.rnd(i, 1, seed + 95) * 30) + 1;
-    const my = Math.floor(api.rnd(i, 2, seed + 96) * 30) + 1;
-    if (mx % 10 === 0 || my % 8 === 0) {
-      api.px(mx, my, '#4e6340', 54, 0.92);
+  }
+  if (mossy) {
+    const mossCols = ['#4d7b33', '#5f913f', '#3d6628', '#6ca14a'];
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const isMortar = rows[y][x] === 'D';
+        const cluster = api.rnd(x >> 1, y >> 1, seed + 55);
+        const fine = api.rnd(x, y, seed + 59);
+        if ((isMortar && fine > 0.36) || (cluster > 0.56 && fine > 0.34)) {
+          px16(api, x, y, mossCols[Math.floor(fine * mossCols.length)], 133, 0.92);
+        }
+      }
     }
   }
 }
@@ -304,1016 +331,831 @@ function paintLeafCanopy(
   tipHex: string,
   seed: number,
 ): void {
-  // Draw overlapping organic pixel-art leaf sprigs with natural sky gaps
-  const sprigCenters: Array<[number, number, number]> = [
-    [4, 4, 4], [12, 3, 4], [21, 5, 4], [28, 3, 3],
-    [2, 11, 4], [9, 10, 5], [17, 11, 4], [25, 11, 5],
-    [5, 19, 5], [14, 18, 4], [22, 19, 5], [29, 18, 4],
-    [3, 27, 4], [11, 26, 5], [19, 27, 4], [27, 26, 5],
-  ];
-
-  // Subtle dark inner branch twigs
-  for (let i = 0; i < 6; i++) {
-    const bx = Math.floor(api.rnd(i, 0, seed + 1) * 24) + 3;
-    const by = Math.floor(api.rnd(i, 1, seed + 2) * 24) + 3;
-    api.rect(bx, by, 3, 2, darkHex, 95);
-  }
-
-  for (let i = 0; i < sprigCenters.length; i++) {
-    const [cx, cy, rad] = sprigCenters[i];
-    for (let dy = -rad; dy <= rad; dy++) {
-      for (let dx = -rad; dx <= rad; dx++) {
-        const px = (cx + dx + TILE_PX) % TILE_PX;
-        const py = (cy + dy + TILE_PX) % TILE_PX;
-        // Diamond-oval leaf cluster silhouette
-        const d = Math.abs(dx) * 0.85 + Math.abs(dy) * 0.95;
-        if (d > rad + 0.3) continue;
-        // Leave occasional crisp cutout pinholes between sprigs
-        if (d > rad - 0.6 && api.rnd(px, py, seed + 20 + i) < 0.45) continue;
-
-        let col = midHex;
-        let h = 148;
-        if (dy < -1 && dx <= 0) {
-          col = api.rnd(px, py, seed + 40) > 0.45 ? tipHex : brightHex;
-          h = 188;
-        } else if (dy <= 0) {
-          col = api.rnd(px, py, seed + 41) > 0.55 ? brightHex : midHex;
-          h = 165;
-        } else if (dy >= rad - 1 || dx >= rad - 1) {
-          col = darkHex;
-          h = 104;
-        } else {
-          col = api.rnd(px, py, seed + 42) > 0.72 ? darkHex : midHex;
-          h = 136;
-        }
-        api.px(px, py, col, h);
-      }
+  // Authentic crunchy 16x16 vanilla Minecraft leaves with crisp square cutout gaps
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const clump = api.rnd(x >> 1, y >> 1, seed);
+      const fine = api.rnd(x, y, seed + 19);
+      const hole = clump < 0.23 && fine < 0.64;
+      if (hole) continue; // crisp alpha=0 cutout gap
+      const v = clump * 0.4 + fine * 0.6;
+      if (v > 0.78) px16(api, x, y, tipHex, 144);
+      else if (v > 0.52) px16(api, x, y, brightHex, 136);
+      else if (v > 0.26) px16(api, x, y, midHex, 128);
+      else px16(api, x, y, darkHex, 118);
     }
   }
 }
 
 function paintWoolWeave(api: TileCanvasApi, baseHex: string, seed: number): void {
-  for (let y = 0; y < TILE_PX; y++) {
-    for (let x = 0; x < TILE_PX; x++) {
-      // Interlocking woven knitted loops every 4x4 px
-      const cellX = x % 4;
-      const cellY = y % 4;
-      const weave = ((Math.floor(x / 4) + Math.floor(y / 4)) % 2 === 0 ? cellX === 0 || cellY === 3 : cellY === 0 || cellX === 3)
-        ? -12
-        : cellX === 1 && cellY === 1
-          ? 10
-          : 0;
-      const fluff = (api.fbm(x, y, 5, seed) - 0.5) * 14 + (api.rnd(x, y, seed + 9) - 0.5) * 8;
-      const h = clampByte(132 + weave * 2.2 + fluff * 0.7);
-      api.px(x, y, shiftRgb(baseHex, weave + fluff), h);
+  const light = shiftRgb(baseHex, 14);
+  const dark = shiftRgb(baseHex, -16);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const weave = ((x >> 1) + (y >> 1)) % 2 === 0;
+      const n = api.rnd(x, y, seed);
+      const col = weave
+        ? n > 0.55
+          ? light
+          : baseHex
+        : n > 0.65
+          ? baseHex
+          : dark;
+      px16(api, x, y, col, weave ? 134 : 124);
+    }
+  }
+}
+
+function paintLogTop16(
+  api: TileCanvasApi,
+  bark: { base: string; light: string; dark: string; innerEdge: string },
+  wood: { base: string; light: string; dark: string },
+  seed: number,
+): void {
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const dist = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+      if (dist >= 6.5) {
+        const b = api.rnd(x, y, seed);
+        px16(api, x, y, b > 0.55 ? bark.light : b < 0.25 ? bark.dark : bark.base, 136);
+      } else if (dist >= 5.5) {
+        px16(api, x, y, bark.innerEdge, 122);
+      } else {
+        const ring = Math.floor(dist) % 2;
+        const n = api.rnd(x, y, seed + 7);
+        if (dist < 1.5) px16(api, x, y, wood.dark, 122);
+        else if (ring === 0) px16(api, x, y, n > 0.5 ? wood.light : wood.base, 134);
+        else px16(api, x, y, n > 0.5 ? wood.base : wood.dark, 126);
+      }
+    }
+  }
+}
+
+function paintLogSide16(
+  api: TileCanvasApi,
+  bark: { base: string; light: string; dark: string },
+  seed: number,
+): void {
+  // Authentic vertical 16x16 vanilla oak/spruce bark texture with subtle natural ridges
+  for (let x = 0; x < 16; x++) {
+    const ridge = x % 4 === 0;
+    const highlightCol = x % 4 === 2;
+    for (let y = 0; y < 16; y++) {
+      const n = api.rnd(x, y >> 1, seed);
+      const fine = api.rnd(x, y, seed + 19);
+      if (ridge && n > 0.22) px16(api, x, y, bark.dark, 123);
+      else if ((highlightCol && n > 0.35) || fine > 0.78) px16(api, x, y, bark.light, 134);
+      else px16(api, x, y, bark.base, 128);
+    }
+  }
+}
+
+function paintMineralBlock16(
+  api: TileCanvasApi,
+  palette: { highlight: string; light: string; base: string; bevel: string; midDark: string; dark: string },
+  seed: number,
+  rough = 0.22,
+  metal = 0.78,
+): void {
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const minEdge = Math.min(x, y);
+      const maxEdge = Math.max(x, y);
+      if (minEdge === 0) {
+        px16(api, x, y, palette.highlight, 146, rough * 0.85, metal);
+      } else if (maxEdge === 15) {
+        px16(api, x, y, palette.dark, 114, rough * 1.15, metal * 0.9);
+      } else if (minEdge === 1 || maxEdge === 14) {
+        px16(api, x, y, minEdge === 1 ? palette.light : palette.midDark, minEdge === 1 ? 140 : 120, rough, metal);
+      } else if (x === 2 || y === 2 || x === 13 || y === 13) {
+        px16(api, x, y, palette.bevel, 130, rough, metal);
+      } else {
+        const diag = Math.abs(x - y);
+        if (diag <= 1 && x >= 4 && x <= 11) {
+          px16(api, x, y, palette.highlight, 144, rough * 0.8, metal);
+        } else if (api.rnd(x, y, seed) > 0.65) {
+          px16(api, x, y, palette.light, 136, rough, metal);
+        } else {
+          px16(api, x, y, palette.base, 132, rough, metal);
+        }
+      }
     }
   }
 }
 
 const TILE_PAINTERS: Record<number, TilePainter> = {
   [TILE.GRASS_TOP]: (api) => {
-    fillLayeredNoise(api, '#5c9f3a', 15, 7, 10, 134, 24);
-    // Layered meadow blade tufts, sunlit tips, and subtle wild clover specks
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const v = api.rnd(x, y, 11);
-        if (v > 0.86) {
-          api.px(x, y, '#7ec450', 176);
-          if (y + 1 < TILE_PX) api.px(x, y + 1, '#47802c', 108);
-          if (x + 1 < TILE_PX && v > 0.93) api.px(x + 1, y, '#6cb242', 158);
-        } else if (v < 0.11) {
-          api.px(x, y, '#3f7325', 96);
-        } else if (v > 0.495 && v < 0.506) {
-          // Tiny sun-dappled meadow clover highlight
-          api.px(x, y, '#96d663', 184);
-        }
+    // Authentic vanilla Minecraft Plains meadow grass (natural calm greens, calibrated for ACESFilmic daylight)
+    const greens = ['#5a8e3a', '#518233', '#639941', '#4a782d', '#6ba348', '#45702a'];
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const n = (api.rnd(x, y, 202) + api.rnd(x >> 1, y >> 1, 207)) * 0.5;
+        const idx = Math.min(greens.length - 1, Math.floor(n * greens.length));
+        px16(api, x, y, greens[idx], clampByte(124 + n * 12));
       }
     }
   },
 
   [TILE.GRASS_SIDE]: (api) => {
-    // Rich clumped dirt below
     TILE_PAINTERS[TILE.DIRT](api);
-    // Scalloped overhanging turf lip with crisp layered drop-shadow beneath
-    for (let x = 0; x < TILE_PX; x++) {
-      const wave = Math.sin(x * 0.45) * 1.5 + (api.rnd(x, 0, 21) - 0.5) * 3.4;
-      const overhang = Math.max(5, Math.min(13, Math.round(7.8 + wave)));
-      for (let y = 0; y < overhang; y++) {
-        const grain = (api.rnd(x, y, 22) - 0.5) * 18;
-        let col: string;
-        let h: number;
-        if (y === 0) {
-          col = shiftRgb('#7bc350', grain * 0.6);
-          h = 186;
-        } else if (y === overhang - 1) {
-          col = shiftRgb('#396c21', grain * 0.5);
-          h = 152;
-        } else {
-          col = shiftRgb(y < overhang - 2 ? '#5fa53d' : '#4b8a2e', grain);
-          h = 170;
-        }
-        api.px(x, y, col, h);
+    // Crisp stepped 16x16 vanilla Minecraft grass overhang (2..4 px drops)
+    const topColors = ['#5e943d', '#548735', '#68a045', '#4c7c2f'];
+    for (let x = 0; x < 16; x++) {
+      const depth = 2 + Math.floor(api.rnd(x, 0, 303) * 3);
+      for (let y = 0; y < depth; y++) {
+        const c = topColors[Math.floor(api.rnd(x, y, 307) * topColors.length)];
+        px16(api, x, y, c, 134);
       }
-      // Subtle cast shadow onto the dirt directly beneath the grass overhang
-      if (overhang < TILE_PX) {
-        api.px(x, overhang, '#513622', 90);
-      }
-      if (overhang + 1 < TILE_PX && api.rnd(x, 1, 25) > 0.4) {
-        api.px(x, overhang + 1, '#66462f', 106);
+      px16(api, x, depth, '#46742b', 130);
+      if (api.rnd(x, 1, 309) > 0.55) {
+        px16(api, x, depth + 1, '#684c35', 124);
       }
     }
   },
 
   [TILE.DIRT]: (api) => {
-    fillLayeredNoise(api, '#855d3f', 16, 8, 30, 126, 28);
-    // Embedded small rounded pebbles & loamy soil clumps
-    for (let i = 0; i < 20; i++) {
-      const px = Math.floor(api.rnd(i, 1, 32) * 30) + 1;
-      const py = Math.floor(api.rnd(i, 2, 33) * 30) + 1;
-      const isPebble = i % 3 === 0;
-      if (isPebble) {
-        api.px(px, py, '#a19383', 168);
-        api.px(px + 1, py, '#776a5e', 142);
-        api.px(px, py + 1, '#583d29', 94);
-      } else {
-        api.px(px, py, '#5a3b25', 90);
-        if (px + 1 < TILE_PX) api.px(px + 1, py, '#a67b56', 150);
+    const base = ['#8c6647', '#835e41', '#956d4d', '#7a573b', '#9e7655', '#704f35'];
+    fillNoise16(api, base, 101, 128, 7);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const r = api.rnd(x, y, 118);
+        if (r < 0.07) px16(api, x, y, '#62442c', 121);
+        else if (r > 0.93) px16(api, x, y, '#aa815e', 135);
+        else if (r > 0.48 && r < 0.515) px16(api, x, y, '#847e78', 136);
       }
     }
   },
 
   [TILE.STONE]: (api) => {
-    paintStoneBase(api, 40);
+    paintStoneBase(api, 404);
   },
 
   [TILE.COBBLESTONE]: (api) => {
-    paintCobblestone(api, 50);
+    paintCobblestone(api, 500, false);
   },
 
   [TILE.OAK_LOG_SIDE]: (api) => {
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        // Vertical sinuous bark ridges and deep furrowed troughs
-        const wobble = Math.sin(y * 0.25 + x * 0.3) * 0.7;
-        const ridgePos = ((x + wobble) % 6 + 6) % 6;
-        const isDeepFurrow = ridgePos < 1.15;
-        const isRidgeCrest = ridgePos >= 2.2 && ridgePos < 4.0;
-        const n = (valueNoise2D(x / 3, y / 7, 16, 60) - 0.5) * 20 + (api.rnd(x, y, 61) - 0.5) * 9;
-        const offset = isDeepFurrow ? -30 : isRidgeCrest ? 16 : -4;
-        const h = isDeepFurrow ? 46 : isRidgeCrest ? 192 : 124;
-        api.px(x, y, shiftRgb('#674c2f', offset + n, isRidgeCrest ? 3 : -2), clampByte(h + n * 0.65));
-      }
-    }
-    // Small organic bark knot + subtle mossy bark lichen flecks
-    api.rect(19, 13, 3, 4, '#3a2715', 66);
-    api.px(20, 14, '#846442', 160);
-    api.px(7, 22, '#5a6e3e', 170);
-    api.px(8, 23, '#4c5f34', 156);
-    api.px(25, 6, '#586c3d', 168);
+    paintLogSide16(api, { base: '#6f583a', light: '#856b48', dark: '#59452c' }, 802);
   },
 
   [TILE.OAK_LOG_TOP]: (api) => {
-    // Outer thick dark bark border
-    fillLayeredNoise(api, '#543c23', 10, 6, 64, 152, 20);
-    // Sapwood + concentric annual growth rings
-    for (let y = 2; y < TILE_PX - 2; y++) {
-      for (let x = 2; x < TILE_PX - 2; x++) {
-        const dx = x - 15.5;
-        const dy = y - 15.5;
-        const radial = Math.hypot(dx, dy) + (api.fbm(x, y, 6, 65) - 0.5) * 1.6;
-        const isBarkEdge = x === 2 || x === 29 || y === 2 || y === 29;
-        if (isBarkEdge) {
-          api.px(x, y, '#7e5d38', 132);
-          continue;
-        }
-        const ringWave = Math.sin(radial * 2.1);
-        const isDarkRing = ringWave < -0.35;
-        const grain = (api.rnd(x, y, 66) - 0.5) * 10;
-        const base = radial < 4 ? '#987246' : isDarkRing ? '#a98251' : '#cfa873';
-        api.px(x, y, shiftRgb(base, grain), isDarkRing ? 112 : 144);
-      }
-    }
-    // Heartwood radial split lines
-    api.rect(15, 11, 1, 9, '#7a5933', 76);
-    api.rect(12, 16, 8, 1, '#7a5933', 76);
+    paintLogTop16(
+      api,
+      { base: '#6f583a', light: '#826846', dark: '#5a462d', innerEdge: '#4f3c25' },
+      { base: '#b8945e', light: '#caa670', dark: '#947345' },
+      801,
+    );
   },
 
   [TILE.OAK_LEAVES]: (api) => {
-    paintLeafCanopy(api, '#265318', '#3c7c25', '#5aa236', '#79c24a', 70);
+    paintLeafCanopy(api, '#2f5c1c', '#417629', '#528b36', '#619c42', 820);
   },
 
   [TILE.OAK_PLANKS]: (api) => {
-    paintOakPlanks(api, 80);
+    paintOakPlanks(api, 810);
   },
 
   [TILE.SAND]: (api) => {
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        // Tileable wind-carved desert dune ridges + sparkling silica micro-grains
-        const ridge = (ridgeNoise2D(x / 8, y / 4, 8, 92) - 0.5) * 15;
-        const ripple = Math.sin(y * 0.3927 + Math.sin(x * 0.1963) * 1.15) * 7;
-        const fine = (api.rnd(x, y, 90) - 0.5) * 14;
-        const glint = api.rnd(x, y, 91) > 0.93 ? 22 : 0;
-        const h = clampByte(128 + ridge * 1.9 + ripple * 1.6 + fine * 0.35);
-        api.px(
-          x,
-          y,
-          shiftRgb('#dfd197', ridge * 0.55 + ripple + fine + glint, glint > 0 ? 5 : 2),
-          h,
-          glint > 0 ? 0.28 : undefined,
-        );
-      }
-    }
+    // Crisp 16x16 vanilla Minecraft desert sand speckles
+    fillNoise16(api, ['#dfd39a', '#e8dca5', '#d5c78b', '#cbb97b', '#eee2b0'], 701, 128, 7);
   },
 
   [TILE.WATER]: (api) => {
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const cell = worleyNoise2D(x / 8, y / 8, 4, 102);
-        const w1 = Math.sin((x * 0.3927 + y * 0.1963) * 2.0);
-        const w2 = Math.cos((x * 0.1963 - y * 0.3927) * 2.0);
-        const wave = (w1 + w2) * 8 + (api.rnd(x, y, 100) - 0.5) * 6;
-        const causticWeb = cell < 0.2 ? (0.2 - cell) * 115 : 0;
-        const r = clampByte(32 + wave * 0.45 + causticWeb * 0.72);
-        const g = clampByte(118 + wave * 0.85 + causticWeb * 0.95);
-        const b = clampByte(212 + wave * 0.85 + causticWeb * 0.75);
-        api.px(x, y, `rgba(${r},${g},${b},0.78)`, clampByte(128 + wave * 2.1 + causticWeb * 1.2), 0.12);
+    const cols = ['rgba(47,115,219,0.82)', 'rgba(60,131,232,0.82)', 'rgba(38,101,199,0.82)', 'rgba(84,155,245,0.86)'];
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const wave = Math.sin((x + y * 0.7) * 0.8) * 0.5 + 0.5;
+        const n = api.rnd(x, y, 850);
+        const idx = wave + n > 1.35 ? 3 : Math.floor(n * 3);
+        px16(api, x, y, cols[idx], 128 + (idx === 3 ? 8 : 0), 0.12);
       }
     }
   },
 
   [TILE.BEDROCK]: (api) => {
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const plate = api.fbm(x, y, 4, 110);
-        const fine = api.rnd(x, y, 111);
-        const v = plate * 0.72 + fine * 0.28;
-        let col = '#17171a';
-        let h = 50;
-        if (v > 0.66) {
-          col = '#64666c';
-          h = 205;
-        } else if (v > 0.48) {
-          col = '#43454a';
-          h = 148;
-        } else if (v > 0.3) {
-          col = '#2b2c30';
-          h = 98;
-        }
-        api.px(x, y, col, h);
+    const cols = ['#161616', '#262626', '#3a3a3a', '#525252', '#6a6a6a', '#2d2d2d'];
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const block = api.rnd(x >> 1, y >> 1, 610);
+        const fine = api.rnd(x, y, 611);
+        const v = (block + fine) * 0.5;
+        const idx = Math.min(cols.length - 1, Math.floor(v * cols.length));
+        px16(api, x, y, cols[idx], clampByte(112 + v * 32));
       }
     }
   },
 
-  [TILE.COAL_ORE]: (api) => paintOreTile(api, '#141517', '#26282c', '#3c4047', '#585d66', 0.48, 120),
-  [TILE.IRON_ORE]: (api) => paintOreTile(api, '#8a6952', '#c8a182', '#e4c3a6', '#fff0de', 0.34, 130),
-  [TILE.GOLD_ORE]: (api) => paintOreTile(api, '#9b6c0e', '#e4b31c', '#ffe252', '#fff9b8', 0.24, 140, '#6e5210'),
-  [TILE.DIAMOND_ORE]: (api) => paintOreTile(api, '#138291', '#2ed6db', '#88f8fa', '#e8ffff', 0.2, 150, '#1e8a96'),
+  [TILE.COAL_ORE]: (api) => paintOreTile(api, '#101010', '#212121', '#383838', '#484848', 0.48, 830),
+  [TILE.IRON_ORE]: (api) => paintOreTile(api, '#9e7255', '#d4ab8e', '#eccab2', '#fff0de', 0.34, 831),
+  [TILE.GOLD_ORE]: (api) => paintOreTile(api, '#b88b14', '#f7d438', '#fff79e', '#fff9b8', 0.24, 832, '#5a430d'),
+  [TILE.DIAMOND_ORE]: (api) => paintOreTile(api, '#179e92', '#43e8d8', '#abfff8', '#e8ffff', 0.2, 833, '#187c85'),
 
   [TILE.GLASS]: (api) => {
-    // Beveled crystal glass border with delicate corner joints & diagonal glare streaks
-    api.rect(0, 0, TILE_PX, 2, '#c8ebf5', 175, 0.2);
-    api.rect(0, 30, TILE_PX, 2, '#8ebbd0', 155, 0.2);
-    api.rect(0, 0, 2, TILE_PX, '#c8ebf5', 175, 0.2);
-    api.rect(30, 0, 2, TILE_PX, '#8ebbd0', 155, 0.2);
-    // Subtle inner aqua bevel
-    api.rect(2, 2, 28, 1, 'rgba(220,248,255,0.65)', 148, 0.18);
-    api.rect(2, 2, 1, 28, 'rgba(220,248,255,0.65)', 148, 0.18);
-    // Crisp white diagonal reflection glints
+    rect16(api, 1, 1, 14, 14, 'rgba(200,240,250,0.14)', 128, 0.14);
+    for (let i = 0; i < 16; i++) {
+      px16(api, i, 0, '#b5e3ee', 142, 0.18);
+      px16(api, i, 15, '#96cbd9', 136, 0.18);
+      px16(api, 0, i, '#b5e3ee', 142, 0.18);
+      px16(api, 15, i, '#96cbd9', 136, 0.18);
+    }
     const glints: Array<[number, number]> = [
-      [5, 8], [6, 7], [7, 6], [8, 5],
-      [6, 11], [7, 10], [8, 9], [9, 8], [10, 7], [11, 6],
-      [21, 25], [22, 24], [23, 23], [24, 22], [25, 21],
+      [2, 3], [3, 2], [2, 4], [4, 2],
+      [11, 13], [12, 12], [13, 11],
+      [5, 11], [6, 10],
     ];
     for (const [gx, gy] of glints) {
-      api.px(gx, gy, '#effbff', 180, 0.12);
+      px16(api, gx, gy, '#eefaff', 146, 0.1);
     }
   },
 
   [TILE.BRICKS]: (api) => {
-    // Recessed light-gray lime mortar bed
-    fillLayeredNoise(api, '#ccc5ba', 5, 4, 169, 44, 8);
-    const rows = 4;
-    const rowH = 8;
-    const brickTones = ['#9d4838', '#ab503e', '#8f3f31', '#a54c3b', '#964435'];
-
-    for (let row = 0; row < rows; row++) {
-      const y0 = row * rowH;
-      const offset = row % 2 === 0 ? 0 : 8;
-      for (let col = -1; col < 3; col++) {
-        const x0 = col * 16 + offset;
-        const tone = brickTones[Math.abs(row * 3 + col + 7) % brickTones.length];
-        for (let dy = 0; dy < 7; dy++) {
-          for (let dx = 0; dx < 15; dx++) {
-            const bx = x0 + dx;
-            const by = y0 + dy;
-            if (bx < 0 || bx >= TILE_PX || by < 0 || by >= TILE_PX) continue;
-            const topBevel = dy === 0 ? 14 : 0;
-            const leftBevel = dx === 0 ? 7 : 0;
-            const botShadow = dy === 6 ? -16 : dx === 14 ? -10 : 0;
-            const grain = (api.fbm(bx, by, 4, 170) - 0.5) * 14 + (api.rnd(bx, by, 171) - 0.5) * 8;
-            const bh = clampByte(174 + (dy === 0 ? 22 : dy === 6 ? -26 : 0) + grain * 0.4);
-            api.px(bx, by, shiftRgb(tone, topBevel + leftBevel + botShadow + grain, 3), bh);
-          }
+    rect16(api, 0, 0, 16, 16, '#c7c1b8', 112, 0.9);
+    for (let row = 0; row < 4; row++) {
+      const y0 = row * 4;
+      const offset = (row % 2) * 4;
+      for (let y = y0; y < y0 + 3; y++) {
+        for (let x = 0; x < 16; x++) {
+          if ((x + offset) % 8 === 0) continue;
+          const n = api.rnd(x, y, 930 + row);
+          const col = n > 0.65 ? '#b35443' : n < 0.25 ? '#873a2c' : '#9c4636';
+          px16(api, x, y, col, 136, 0.84);
         }
       }
     }
   },
 
   [TILE.CRAFTING_TOP]: (api) => {
-    fillLayeredNoise(api, '#ba8c52', 8, 5, 180, 146, 12);
-    // Chamfered dark-oak perimeter frame
-    api.rect(0, 0, TILE_PX, 2, '#5a3a1d', 178);
-    api.rect(0, 30, TILE_PX, 2, '#492e15', 178);
-    api.rect(0, 0, 2, TILE_PX, '#5a3a1d', 178);
-    api.rect(30, 0, 2, TILE_PX, '#492e15', 178);
-    // Inner gold-oak highlight rim
-    api.rect(2, 2, 28, 1, '#d6a96c', 162);
-    api.rect(2, 2, 1, 28, '#d6a96c', 162);
-    // 3x3 inlaid crafting grid grooves
-    for (const g of [11, 20]) {
-      api.rect(g, 2, 2, 28, '#533519', 62);
-      api.rect(2, g, 28, 2, '#533519', 62);
-      api.rect(g + 2, 3, 1, 26, '#d3a669', 158);
-      api.rect(3, g + 2, 26, 1, '#d3a669', 158);
+    fillNoise16(api, ['#9e703c', '#ad7d45', '#8f6333'], 870, 132, 6);
+    for (let i = 0; i < 16; i++) {
+      px16(api, i, 0, '#6e4b25', 140);
+      px16(api, i, 15, '#6e4b25', 140);
+      px16(api, 0, i, '#6e4b25', 140);
+      px16(api, 15, i, '#6e4b25', 140);
     }
-    // Corner brass studs
-    for (const [rx, ry] of [[1, 1], [30, 1], [1, 30], [30, 30]]) {
-      api.px(rx, ry, '#e5c163', 210, 0.26);
+    for (let i = 1; i < 15; i++) {
+      px16(api, 5, i, '#593b1c', 114);
+      px16(api, 10, i, '#593b1c', 114);
+      px16(api, i, 5, '#593b1c', 114);
+      px16(api, i, 10, '#593b1c', 114);
     }
   },
 
   [TILE.CRAFTING_SIDE]: (api) => {
-    paintOakPlanks(api, 190);
-    // Thick tabletop overhang molding
-    api.rect(0, 0, TILE_PX, 5, '#724b26', 184);
-    api.rect(0, 0, TILE_PX, 1, '#98693b', 194);
-    api.rect(0, 5, TILE_PX, 1, '#462c13', 68);
-    // Left: Hanging steel handsaw with teeth + wooden handle
-    api.rect(6, 7, 5, 4, '#5a391b', 192);
-    api.rect(7, 8, 3, 2, '#8b5d31', 160);
-    api.rect(6, 11, 5, 13, '#adb5bd', 196, 0.32);
-    api.rect(6, 11, 1, 13, '#dce3e9', 208, 0.24);
-    for (let ty = 12; ty < 24; ty += 2) {
-      api.px(11, ty, '#767e86', 170, 0.36);
-    }
-    // Right: Hanging forged iron hammer & pincers
-    api.rect(19, 8, 8, 4, '#5a6068', 198, 0.34);
-    api.rect(20, 8, 6, 1, '#8d96a0', 210, 0.26);
-    api.rect(22, 12, 2, 13, '#7b532b', 185);
-    api.rect(23, 12, 1, 13, '#9d6e3e', 192);
+    paintOakPlanks(api, 871);
+    rect16(api, 0, 0, 16, 3, '#6e4b25', 140);
+    rect16(api, 0, 3, 16, 1, '#523618', 118);
+    drawGrid16(
+      api,
+      [
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '..III.....HH....',
+        '..I.I....HHHH...',
+        '..III.....BB....',
+        '..B.......BB....',
+        '..B.......BB....',
+        '..B.......BB....',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+      ],
+      { I: '#b8c0c8', H: '#595e66', B: '#5e3c1b' },
+      142,
+      0.38,
+    );
   },
 
   [TILE.FURNACE_FRONT]: (api) => {
-    paintCobblestone(api, 200);
-    // Heavy dressed stone outer bezel
-    api.rect(0, 0, TILE_PX, 3, '#63666b', 175);
-    api.rect(0, 29, TILE_PX, 3, '#55585d', 175);
-    // Upper ash-vent slot
-    api.rect(5, 6, 22, 8, '#414347', 88);
-    api.rect(6, 7, 20, 6, '#1c1d20', 30);
-    api.rect(7, 8, 18, 2, '#2d2f34', 44);
-    // Lower vaulted firebox with glowing orange/gold embers & iron grate
-    api.rect(6, 17, 20, 11, '#3b3939', 82);
-    api.rect(8, 18, 16, 9, '#171312', 26);
-    // Glowing coal bed (self-illuminated in emissive atlas)
-    api.rect(9, 22, 14, 4, '#b83c14', 110, 0.4);
-    api.emitRect(9, 22, 14, 4, '#9a2c0c');
-    api.rect(10, 22, 12, 3, '#f2781c', 130, 0.32);
-    api.emitRect(10, 22, 12, 3, '#e86814');
-    api.rect(12, 23, 8, 2, '#ffd859', 148, 0.26);
-    api.emitRect(12, 23, 8, 2, '#ffcf48');
-    api.rect(14, 23, 4, 1, '#fff7c4', 160, 0.22);
-    api.emitRect(14, 23, 4, 1, '#fff2b0');
-    // Vertical forged iron grate bars across firebox
-    for (const gx of [11, 16, 20]) {
-      api.rect(gx, 18, 1, 8, '#2b2d30', 172, 0.42);
-      api.emitRect(gx, 18, 1, 8, '#000000');
-    }
+    TILE_PAINTERS[TILE.FURNACE_SIDE](api);
+    rect16(api, 4, 2, 8, 5, '#2b2b2b', 112);
+    rect16(api, 5, 3, 6, 4, '#1b1b1b', 102);
+    rect16(api, 3, 7, 10, 2, '#919191', 136);
+    rect16(api, 4, 10, 8, 5, '#2b2b2b', 112);
+    rect16(api, 5, 11, 6, 3, '#1a1a1a', 102);
+    // Warm glowing firebox embers
+    rect16(api, 5, 12, 6, 2, '#e86814', 124, 0.34);
+    emitRect16(api, 5, 12, 6, 2, '#d85c10');
+    rect16(api, 6, 12, 4, 1, '#ffcf48', 132, 0.28);
+    emitRect16(api, 6, 12, 4, 1, '#ffcf48');
   },
 
   [TILE.FURNACE_SIDE]: (api) => {
-    paintCobblestone(api, 210);
-    api.rect(0, 0, TILE_PX, 3, '#66696e', 176);
-    api.rect(0, 3, TILE_PX, 1, '#434549', 58);
-    api.rect(0, 15, TILE_PX, 1, '#434549', 58);
-    api.rect(0, 16, TILE_PX, 1, '#8d9095', 166);
+    paintStoneBase(api, 881);
+    for (let x = 0; x < 16; x++) {
+      px16(api, x, 0, '#5c5c5c', 118);
+      px16(api, x, 5, '#606060', 118);
+      px16(api, x, 10, '#606060', 118);
+      px16(api, x, 15, '#585858', 118);
+    }
   },
 
   [TILE.FURNACE_TOP]: (api) => {
-    paintStoneBase(api, 220);
-    // Dressed stone masonry border with quartered stone slab joints
-    api.rect(0, 0, TILE_PX, 2, '#53555a', 74);
-    api.rect(0, 30, TILE_PX, 2, '#53555a', 74);
-    api.rect(0, 0, 2, TILE_PX, '#53555a', 74);
-    api.rect(30, 0, 2, TILE_PX, '#53555a', 74);
-    api.rect(15, 2, 2, 28, '#5c5f64', 76);
-    api.rect(2, 15, 28, 2, '#5c5f64', 76);
+    paintStoneBase(api, 880);
+    for (let i = 0; i < 16; i++) {
+      px16(api, i, 0, '#5a5a5a', 120);
+      px16(api, i, 15, '#5a5a5a', 120);
+      px16(api, 0, i, '#5a5a5a', 120);
+      px16(api, 15, i, '#5a5a5a', 120);
+      if (i > 1 && i < 14) {
+        px16(api, i, 2, '#999999', 136);
+        px16(api, 2, i, '#999999', 136);
+      }
+    }
   },
 
   [TILE.SNOW]: (api) => {
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const drift = (ridgeNoise2D(x / 8, y / 8, 4, 232) - 0.5) * 14 + (api.fbm(x, y, 7, 230) - 0.5) * 10;
-        const frostGlint = api.rnd(x, y, 231) > 0.91 ? 16 : 0;
-        const r = clampByte(234 + drift + frostGlint);
-        const g = clampByte(244 + drift + frostGlint);
-        const b = clampByte(252 + drift * 0.65 + frostGlint);
-        api.px(
-          x,
-          y,
-          `rgb(${r},${g},${b})`,
-          clampByte(132 + drift * 1.7 + frostGlint * 0.9),
-          frostGlint > 0 ? 0.22 : undefined,
-        );
-      }
-    }
+    fillNoise16(api, ['#f2f7fc', '#ffffff', '#e8f0f8', '#dce8f5'], 980, 130, 6);
   },
 
   [TILE.SNOW_SIDE]: (api) => {
     TILE_PAINTERS[TILE.DIRT](api);
-    for (let x = 0; x < TILE_PX; x++) {
-      const wave = Math.sin(x * 0.4 + 1.1) * 1.8 + (api.rnd(x, 0, 241) - 0.5) * 3.0;
-      const drop = Math.max(6, Math.min(14, Math.round(9 + wave)));
-      for (let y = 0; y < drop; y++) {
-        const isBottom = y === drop - 1;
-        const isShade = y === drop - 2;
-        const sparkle = !isBottom && api.rnd(x, y, 242) > 0.9;
-        const col = isBottom ? '#b6d0e0' : isShade ? '#d8eaf4' : sparkle ? '#ffffff' : '#f1f8fc';
-        api.px(x, y, col, isBottom ? 156 : 176, sparkle ? 0.24 : undefined);
+    const topColors = ['#f4f8fc', '#e8f0f7', '#ffffff', '#dbe6f2'];
+    for (let x = 0; x < 16; x++) {
+      const depth = 2 + Math.floor(api.rnd(x, 0, 333) * 3);
+      for (let y = 0; y < depth; y++) {
+        px16(api, x, y, topColors[Math.floor(api.rnd(x, y, 307) * topColors.length)], 138);
       }
-      if (drop < TILE_PX) api.px(x, drop, '#593d29', 96);
+      px16(api, x, depth, '#c9d7e6', 132);
     }
   },
 
   [TILE.ICE]: (api) => {
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const frost = (api.fbm(x, y, 6, 250) - 0.5) * 18;
-        const crack = worleyNoise2D(x / 8, y / 8, 4, 252);
-        const vein = crack < 0.1 ? (0.1 - crack) * 420 : 0;
-        const r = clampByte(132 + frost + vein * 0.9);
-        const g = clampByte(190 + frost + vein * 0.75);
-        const b = clampByte(244 + frost * 0.5 + vein * 0.35);
-        api.px(
-          x,
-          y,
-          `rgba(${r},${g},${b},0.84)`,
-          clampByte(128 + frost + vein * 1.4),
-          vein > 6 ? 0.1 : 0.18,
-        );
-      }
-    }
-    // Crisp glacial specular diagonal streaks
-    for (let i = 3; i < 24; i++) {
-      api.px(i, i, 'rgba(238,250,255,0.94)', 176, 0.08);
-      if (i + 3 < 28 && i < 18) api.px(i + 5, i, 'rgba(222,245,255,0.78)', 162, 0.12);
+    fillNoise16(api, ['rgba(150,202,250,0.82)', 'rgba(166,212,252,0.82)', 'rgba(136,191,245,0.82)'], 985, 128, 6, 0.16);
+    for (let i = 1; i < 14; i++) {
+      if (i < 9) px16(api, i, i + 2, 'rgba(223,242,255,0.92)', 136, 0.1);
+      if (i > 4 && i < 13) px16(api, i, i - 3, 'rgba(239,249,255,0.92)', 136, 0.1);
     }
   },
 
   [TILE.BIRCH_LOG_SIDE]: (api) => {
-    fillLayeredNoise(api, '#e3e0d6', 9, 5, 260, 140, 16);
-    // Iconic horizontal charcoal birch lenticels with warm amber inner-bark accents
-    const marks: Array<[number, number, number, number]> = [
-      [3, 4, 8, 2], [18, 3, 7, 1],
-      [11, 9, 10, 2], [25, 11, 6, 2],
-      [2, 16, 9, 2], [16, 17, 7, 2],
-      [8, 23, 11, 2], [22, 26, 8, 2],
-      [3, 28, 6, 1],
+    fillNoise16(api, ['#ebeae6', '#dfded8', '#f5f4f0', '#d3d2cb'], 804, 130, 6);
+    const scars: Array<[number, number, number]> = [
+      [1, 2, 5], [10, 3, 4], [4, 6, 6], [12, 7, 3],
+      [0, 10, 4], [7, 11, 5], [3, 14, 6], [11, 14, 4],
     ];
-    for (const [mx, my, mw, mh] of marks) {
-      api.rect(mx, my, mw, mh, '#363431', 72);
-      api.rect(mx + 1, my, Math.max(1, mw - 2), 1, '#57524a', 88);
-      if (my + mh < TILE_PX) {
-        api.rect(mx, my + mh, mw, 1, '#c4b89f', 124);
+    for (const [sx, sy, sw] of scars) {
+      for (let i = 0; i < sw; i++) {
+        px16(api, (sx + i) % 16, sy, i === 0 || i === sw - 1 ? '#575754' : '#2b2b29', 114);
+        if (api.rnd(sx + i, sy, 813) > 0.55) {
+          px16(api, (sx + i) % 16, (sy + 1) % 16, '#7a7a75', 122);
+        }
       }
     }
   },
 
   [TILE.BIRCH_LOG_TOP]: (api) => {
-    fillLayeredNoise(api, '#dcd9ce', 7, 4, 270, 152, 14);
-    for (let y = 2; y < TILE_PX - 2; y++) {
-      for (let x = 2; x < TILE_PX - 2; x++) {
-        const radial = Math.hypot(x - 15.5, y - 15.5);
-        const isRing = Math.sin(radial * 2.0) < -0.3;
-        const n = (api.rnd(x, y, 271) - 0.5) * 8;
-        api.px(x, y, shiftRgb(isRing ? '#b89d70' : '#d6be93', n), isRing ? 114 : 144);
-      }
-    }
+    paintLogTop16(
+      api,
+      { base: '#e5e5df', light: '#f2f2ed', dark: '#333330', innerEdge: '#807a68' },
+      { base: '#d9c897', light: '#e8d8aa', dark: '#b5a271' },
+      803,
+    );
   },
 
   [TILE.BIRCH_LEAVES]: (api) => {
-    paintLeafCanopy(api, '#416f25', '#649c3d', '#86be55', '#a6da6e', 280);
+    paintLeafCanopy(api, '#4b782b', '#669d3f', '#7eb651', '#94c965', 821);
   },
 
   [TILE.CACTUS_SIDE]: (api) => {
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        // 4 deeply fluted vertical cactus ribs
-        const rib = x % 8;
-        const shade = rib === 0 || rib === 7 ? -24 : rib === 3 || rib === 4 ? 14 : 0;
-        const n = (api.rnd(x, y, 290) - 0.5) * 10;
-        const h = rib === 0 || rib === 7 ? 68 : rib === 3 || rib === 4 ? 178 : 132;
-        api.px(x, y, shiftRgb('#4b8733', shade + n), h);
-      }
-    }
-    // Crisp dark spine clusters along each rib ridge
-    for (let x = 3; x < TILE_PX; x += 8) {
-      for (let y = 3; y < TILE_PX; y += 7) {
-        api.px(x, y, '#1d3315', 210);
-        api.px(x + 1, y, '#d8d4b8', 218);
+    for (let x = 0; x < 16; x++) {
+      const ribDark = x % 4 === 0;
+      const ribLight = x % 4 === 2;
+      for (let y = 0; y < 16; y++) {
+        let col = ribDark ? '#325c1c' : ribLight ? '#639e40' : '#4a802d';
+        let h = ribDark ? 116 : ribLight ? 138 : 128;
+        if (x % 4 === 1 && y % 4 === 1) {
+          col = '#1b330f';
+          h = 144;
+        }
+        if (x % 4 === 2 && y % 4 === 1) {
+          col = '#d4cca1';
+          h = 146;
+        }
+        px16(api, x, y, col, h);
       }
     }
   },
 
   [TILE.CACTUS_TOP]: (api) => {
-    fillLayeredNoise(api, '#4f8c37', 10, 6, 300, 140, 18);
-    api.rect(2, 2, 28, 28, '#5da142', 152);
-    api.rect(6, 6, 20, 20, '#498232', 136);
-    api.rect(13, 13, 6, 6, '#396b25', 112);
-    api.rect(15, 15, 2, 2, '#8ac460', 170);
+    rect16(api, 0, 0, 16, 16, '#4c822f', 128);
+    for (let i = 0; i < 16; i++) {
+      px16(api, i, 0, '#2e541a', 136);
+      px16(api, i, 15, '#2e541a', 136);
+      px16(api, 0, i, '#2e541a', 136);
+      px16(api, 15, i, '#2e541a', 136);
+      px16(api, i, 3, '#639e40', 134);
+      px16(api, i, 12, '#639e40', 134);
+      px16(api, 3, i, '#639e40', 134);
+      px16(api, 12, i, '#639e40', 134);
+    }
+    rect16(api, 6, 6, 4, 4, '#386320', 120);
+    px16(api, 7, 7, '#75b54e', 138);
+    px16(api, 8, 8, '#75b54e', 138);
   },
 
   [TILE.TALL_GRASS]: (api) => {
-    const blades: Array<[number, number, number]> = [
-      [4, 15, -1], [7, 21, -1], [10, 18, 1], [13, 25, -1],
-      [16, 22, 1], [19, 26, -1], [22, 19, 1], [25, 22, 1], [28, 14, 1],
-    ];
-    for (const [bx, height, dir] of blades) {
-      for (let s = 0; s < height; s++) {
-        const y = 31 - s;
-        const bend = Math.floor((s * s) / 140) * dir;
-        const x = Math.max(1, Math.min(30, bx + bend));
-        const col = s > height * 0.72 ? '#88cf53' : s > height * 0.35 ? '#5da339' : '#3a7223';
-        api.px(x, y, col, 155);
-        if (s < height * 0.55) {
-          api.px(Math.min(31, x + 1), y, '#47842c', 142);
-        }
-      }
-    }
+    drawGrid16(
+      api,
+      [
+        '................',
+        '................',
+        '....G......G....',
+        '.G..G..L...G..G.',
+        '.G..L..G..L...G.',
+        '.L..G..G..G..L..',
+        '..G.G..L..G..G..',
+        '..G.L.GG..L..G..',
+        '..L.GGGG.GG..L..',
+        '.GG.GGGG.GGG.G..',
+        '.GG.GDDG.GGG.GG.',
+        '.GG.DDDD.GDDGGG.',
+        '..GGDDDDDDDDDG..',
+        '..DDDDDDDDDDDD..',
+        '...DDDDDDDDDD...',
+        '...DDDDDDDDDD...',
+      ],
+      { L: '#75bc48', G: '#579c33', D: '#3a6f20' },
+      134,
+    );
   },
 
   [TILE.FLOWER_RED]: (api) => {
-    // Curved shaded stem + twin leaves
-    for (let y = 14; y < 32; y++) {
-      const sx = y < 22 ? 15 : 16;
-      api.px(sx, y, '#357123', 140);
-      api.px(sx + 1, y, '#4e9134', 156);
-    }
-    api.rect(11, 22, 4, 3, '#5aa13b', 150);
-    api.px(10, 21, '#78be51', 160);
-    api.rect(18, 19, 4, 3, '#4c8e32', 150);
-    api.px(22, 18, '#78be51', 160);
-    // Shaded multi-petal poppy blossom
-    api.rect(10, 7, 12, 8, '#c92424', 172);
-    api.rect(12, 5, 8, 11, '#df3232', 180);
-    api.rect(11, 6, 4, 4, '#ff5c5c', 194);
-    api.rect(17, 6, 4, 3, '#f24444', 188);
-    api.rect(14, 9, 4, 4, '#291214', 142);
-    api.px(15, 10, '#4f2828', 152);
+    drawGrid16(
+      api,
+      [
+        '................',
+        '......RRRR......',
+        '.....RRKKRR.....',
+        '.....RKKKKR.....',
+        '.....RRKKRR.....',
+        '......RRRR......',
+        '.......GG.......',
+        '.......GG.......',
+        '.....GGGG.......',
+        '.......GG.GG....',
+        '.......GGGG.....',
+        '......GG........',
+        '.......GG.......',
+        '.......GG.......',
+        '.......dd.......',
+        '.......dd.......',
+      ],
+      { R: '#d9261e', K: '#211c1c', G: '#4d8e29', d: '#36681b' },
+      138,
+    );
   },
 
   [TILE.FLOWER_YELLOW]: (api) => {
-    for (let y = 16; y < 32; y++) {
-      api.px(15, y, '#3d7c27', 140);
-      api.px(16, y, '#589c3b', 156);
-    }
-    api.rect(11, 24, 4, 3, '#5da33d', 150);
-    api.rect(17, 21, 4, 3, '#4f9133', 150);
-    // Dandelion head with bright crown petals
-    api.rect(10, 8, 12, 8, '#ebb91c', 175);
-    api.rect(12, 6, 8, 11, '#f8d735', 186);
-    api.rect(11, 7, 5, 4, '#fff27a', 196);
-    api.rect(14, 10, 4, 4, '#c78a0e', 152);
-    api.px(15, 11, '#ffe666', 168);
+    drawGrid16(
+      api,
+      [
+        '................',
+        '................',
+        '......YYYY......',
+        '.....YYOOYY.....',
+        '.....YOOOOY.....',
+        '.....YYOOYY.....',
+        '......YYYY......',
+        '.......GG.......',
+        '.......GG.......',
+        '.....GGGG.......',
+        '....GGG.GG......',
+        '........GG.GG...',
+        '.......GGGGG....',
+        '.......GG.......',
+        '.......GG.......',
+        '.......dd.......',
+      ],
+      { Y: '#f5df3d', O: '#d4a615', G: '#4f942a', d: '#376a1b' },
+      138,
+    );
   },
 
   [TILE.BOOKSHELF_SIDE]: (api) => {
-    paintOakPlanks(api, 340);
-    const shelves = [
-      { y: 4, h: 10 },
-      { y: 18, h: 10 },
-    ];
-    const palette: Array<[string, string]> = [
-      ['#9f2b2b', '#c94444'],
-      ['#2d589c', '#4a7bc7'],
-      ['#2e7a39', '#49a156'],
-      ['#b08225', '#d9a73d'],
-      ['#743682', '#9b52ad'],
-      ['#b55029', '#d96e43'],
-      ['#366e6e', '#529494'],
-    ];
-
-    for (let si = 0; si < shelves.length; si++) {
-      const { y, h } = shelves[si];
-      // Deep shadowed shelf interior
-      api.rect(2, y, 28, h, '#2c1c0f', 48, 0.92);
-      let bx = 2;
-      let bi = 0;
-      while (bx < 29) {
-        const bw = bx + 4 <= 30 && api.rnd(bx, si, 342) > 0.45 ? 4 : 3;
-        if (bx + bw > 30) break;
-        const bh = h - (api.rnd(bx, si, 343) > 0.65 ? 2 : 1);
-        const by = y + (h - bh);
-        const [darkC, lightC] = palette[(bi * 3 + si * 2 + Math.floor(api.rnd(bx, si, 344) * 7)) % palette.length];
-        api.rect(bx, by, bw, bh, darkC, 158, 0.78);
-        api.rect(bx, by, 1, bh, lightC, 174, 0.72);
-        // Gold-leaf or cream spine title band
-        api.rect(bx, by + 2, bw, 1, '#f2dfa8', 184, 0.45);
-        if (bh >= 8) {
-          api.rect(bx, by + bh - 2, bw, 1, '#e0c684', 176, 0.48);
+    paintOakPlanks(api, 895);
+    rect16(api, 0, 3, 16, 4, '#3b2814', 112);
+    rect16(api, 0, 10, 16, 4, '#3b2814', 112);
+    const spineColors = ['#b5322a', '#2c5da8', '#3c8532', '#d4a62a', '#8c532b', '#dcd4b8', '#2a8f88'];
+    for (const rowBase of [3, 10]) {
+      for (let x = 1; x < 15; x++) {
+        if (api.rnd(x, rowBase, 899) < 0.14) continue;
+        const col = spineColors[Math.floor(api.rnd(x, rowBase + 1, 900) * spineColors.length)];
+        const heightOffset = api.rnd(x, rowBase + 2, 901) > 0.65 ? 1 : 0;
+        for (let y = rowBase + heightOffset; y < rowBase + 4; y++) {
+          px16(api, x, y, y === rowBase + 1 ? '#e8dfa8' : col, 136);
         }
-        // Subtle shadow gap between books
-        api.rect(bx + bw - 1, by, 1, bh, '#24170c', 82);
-        bx += bw;
-        bi++;
       }
-      // Shelf plank lip shadow
-      api.rect(2, y + h, 28, 1, '#684724', 110);
     }
   },
 
   [TILE.TNT_SIDE]: (api) => {
-    // Vertical bundled cylindrical red dynamite sticks
-    for (let x = 0; x < TILE_PX; x++) {
-      const stickPos = x % 4;
-      const shade = stickPos === 0 ? -24 : stickPos === 1 ? 16 : stickPos === 2 ? 4 : -12;
-      const h = stickPos === 0 ? 78 : stickPos === 1 ? 174 : 148;
-      for (let y = 0; y < TILE_PX; y++) {
-        const n = (api.rnd(x, y, 350) - 0.5) * 8;
-        api.px(x, y, shiftRgb('#c83224', shade + n), h);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        if (y >= 5 && y <= 10) {
+          px16(api, x, y, y === 5 || y === 10 ? '#dcdcd6' : '#f4f4ee', 136);
+        } else {
+          const seam = x % 4 === 0;
+          px16(api, x, y, seam ? '#8f2218' : x % 4 === 1 ? '#e04638' : '#c73326', seam ? 116 : 134);
+        }
       }
     }
-    // Dark strapping bands above & below the label
-    api.rect(0, 9, TILE_PX, 2, '#2a2220', 175);
-    api.rect(0, 21, TILE_PX, 2, '#2a2220', 175);
-    // Crisp off-white paper label
-    api.rect(0, 11, TILE_PX, 10, '#ede8dc', 162, 0.88);
-    api.rect(0, 11, TILE_PX, 1, '#ffffff', 168);
-    api.rect(0, 20, TILE_PX, 1, '#cfc7b6', 150);
-    // Crisp pixel typography "T N T"
-    // T
-    api.rect(4, 13, 6, 2, '#1c1c1e', 155);
-    api.rect(6, 15, 2, 4, '#1c1c1e', 155);
-    // N
-    api.rect(12, 13, 2, 6, '#1c1c1e', 155);
-    api.rect(14, 14, 1, 2, '#1c1c1e', 155);
-    api.rect(15, 15, 1, 2, '#1c1c1e', 155);
-    api.rect(16, 16, 1, 2, '#1c1c1e', 155);
-    api.rect(17, 13, 2, 6, '#1c1c1e', 155);
-    // T
-    api.rect(22, 13, 6, 2, '#1c1c1e', 155);
-    api.rect(24, 15, 2, 4, '#1c1c1e', 155);
+    drawGrid16(
+      api,
+      [
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '.KKK.K..K.KKK...',
+        '..K..KK.K..K....',
+        '..K..K.KK..K....',
+        '..K..K..K..K....',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+      ],
+      { K: '#1c1c1c' },
+      138,
+    );
   },
 
   [TILE.TNT_TOP]: (api) => {
-    api.rect(0, 0, TILE_PX, TILE_PX, '#7d1e15', 110);
-    // Grid of circular stick ends
-    for (let gy = 2; gy < 30; gy += 7) {
-      for (let gx = 2; gx < 30; gx += 7) {
-        api.rect(gx, gy, 6, 6, '#cc3526', 166);
-        api.rect(gx + 1, gy + 1, 4, 4, '#e24938', 180);
-        api.rect(gx + 2, gy + 2, 2, 2, '#282424', 120);
+    rect16(api, 0, 0, 16, 16, '#872118', 120);
+    for (let y = 1; y < 15; y++) {
+      for (let x = 1; x < 15; x++) {
+        const stickEdge = x % 3 === 0 || y % 3 === 0;
+        px16(api, x, y, stickEdge ? '#6b1912' : '#c93a2c', stickEdge ? 116 : 136);
       }
     }
-    // Central braided fuse bundle
-    api.rect(12, 12, 8, 8, '#202022', 148);
-    api.rect(14, 14, 4, 4, '#dfd6c2', 196);
+    rect16(api, 6, 6, 4, 4, '#dcdcdc', 140);
+    rect16(api, 7, 7, 2, 2, '#3d3d3d', 126);
   },
 
   [TILE.GLOWSTONE]: (api) => {
-    // Dark bronze mineral matrix with luminous faceted amber-gold crystals
-    fillLayeredNoise(api, '#85581e', 12, 6, 370, 72, 16);
-    api.emitRect(0, 0, TILE_PX, TILE_PX, '#382208');
-    const crystals: Array<[number, number, number, number]> = [
-      [2, 2, 9, 8], [13, 1, 10, 9], [25, 3, 6, 8],
-      [1, 12, 8, 9], [11, 12, 11, 8], [23, 13, 8, 8],
-      [3, 23, 10, 7], [15, 22, 9, 8], [25, 23, 6, 7],
-    ];
-    for (let i = 0; i < crystals.length; i++) {
-      const [cx, cy, cw, ch] = crystals[i];
-      for (let dy = 0; dy < ch; dy++) {
-        for (let dx = 0; dx < cw; dx++) {
-          const edge = dx === 0 || dy === 0 || dx === cw - 1 || dy === ch - 1;
-          const core = dx >= 2 && dx < cw - 2 && dy >= 2 && dy < ch - 2;
-          const col = core ? '#fff8cc' : edge ? '#d39634' : '#f7cf63';
-          const emCol = core ? '#ffe994' : edge ? '#9e6816' : '#e0a938';
-          const h = core ? 218 : edge ? 132 : 182;
-          const r = core ? 0.24 : 0.38;
-          api.px(cx + dx, cy + dy, col, h, r);
-          api.emit(cx + dx, cy + dy, emCol);
-        }
+    const cols = ['#754b14', '#9c671d', '#d99e2b', '#f7d354', '#fff29e'];
+    const emCols = ['#382208', '#684210', '#b57e1e', '#e8be42', '#ffe98a'];
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const clump = api.rnd(x >> 1, y >> 1, 920);
+        const fine = api.rnd(x, y, 921);
+        const v = clump * 0.65 + fine * 0.35;
+        const idx = Math.min(cols.length - 1, Math.floor(v * cols.length));
+        px16(api, x, y, cols[idx], 120 + idx * 7, 0.36);
+        emit16(api, x, y, emCols[idx]);
       }
     }
   },
 
   [TILE.OBSIDIAN]: (api) => {
-    // Sleek volcanic glass with Worley conchoidal fracture planes & subtle deep royal-amethyst sheen
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const f1 = api.fbm(x, y, 5, 380);
-        const cell = worleyNoise2D(x / 8, y / 8, 4, 382);
-        let col = '#100a1c';
-        let h = 118;
-        let r = 0.34;
-        let m = 0.16;
-        if (cell < 0.09) {
-          col = '#3d2568';
-          h = 166;
-          r = 0.24;
-          m = 0.28;
-        } else if (f1 > 0.62) {
-          col = '#2a1a47';
-          h = 152;
-          r = 0.28;
-          m = 0.22;
-        } else if (f1 > 0.42) {
-          col = '#1b112e';
-          h = 132;
-          r = 0.34;
-        }
-        api.px(x, y, col, h, r, m);
+    const cols = ['#110c1c', '#1a122b', '#271b40', '#0a0712', '#372657'];
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const n = (api.rnd(x >> 1, y >> 1, 910) + api.rnd(x, y, 911)) * 0.5;
+        const idx = Math.min(cols.length - 1, Math.floor(n * cols.length));
+        px16(api, x, y, cols[idx], 122 + idx * 4, 0.36, 0.16);
       }
     }
   },
 
   [TILE.SANDSTONE_SIDE]: (api) => {
-    // Dressed smooth upper cornice + layered sedimentary sandstone body
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const strata = Math.sin(y * 0.55) * 7 + (api.fbm(x, y, 6, 390) - 0.5) * 12;
-        const fine = (api.rnd(x, y, 391) - 0.5) * 8;
-        let base = '#d8c890';
-        let h = clampByte(132 + strata * 1.4);
-        if (y < 6) {
-          base = '#e8dca8';
-          h = 162;
-        } else if (y === 6 || y === 7) {
-          base = '#b3a068';
-          h = 72;
-        } else if (y === 8) {
-          base = '#efe4b4';
-          h = 168;
-        }
-        api.px(x, y, shiftRgb(base, strata + fine), h);
+    fillNoise16(api, ['#dfd39a', '#e6daa6', '#d4c587'], 708, 128, 7);
+    for (let x = 0; x < 16; x++) {
+      px16(api, x, 0, '#ebdfa8', 138);
+      px16(api, x, 4, '#bda968', 118);
+      px16(api, x, 11, '#c7b575', 122);
+      if (x % 4 === 0 || x % 4 === 3) {
+        px16(api, x, 1, '#c5b371', 122);
       }
-    }
-    // Carved geometric frieze notches along top cornice
-    for (let x = 2; x < TILE_PX; x += 6) {
-      api.rect(x, 2, 3, 2, '#c4b37a', 96);
     }
   },
 
   [TILE.SANDSTONE_TOP]: (api) => {
-    fillLayeredNoise(api, '#e3d69f', 9, 5, 400, 140, 14);
-    // Subtle dressed ashlar outer bevel
-    api.rect(0, 0, TILE_PX, 1, '#efe4b4', 162);
-    api.rect(0, 0, 1, TILE_PX, '#efe4b4', 162);
-    api.rect(0, 31, TILE_PX, 1, '#bfa972', 102);
-    api.rect(31, 0, 1, TILE_PX, '#bfa972', 102);
-  },
-
-  [TILE.TORCH]: (api) => {
-    // Wooden torch stick with charred iron collar & multi-tone glowing flame
-    api.rect(14, 12, 4, 20, '#855b30', 152);
-    api.rect(14, 12, 1, 20, '#a67642', 168);
-    api.rect(17, 12, 1, 20, '#5e3d1d', 120);
-    // Iron collar band
-    api.rect(13, 12, 6, 2, '#3a3c40', 180, 0.36);
-    // Glowing flame core (self-illuminated in emissive atlas)
-    api.rect(13, 6, 6, 6, '#ff7b14', 190, 0.25);
-    api.emitRect(13, 6, 6, 6, '#f26a0c');
-    api.rect(14, 4, 4, 7, '#ffc633', 205, 0.2);
-    api.emitRect(14, 4, 4, 7, '#ffbe28');
-    api.rect(15, 3, 2, 6, '#fff8ba', 220, 0.16);
-    api.emitRect(15, 3, 2, 6, '#fff4ad');
-    api.px(15, 2, '#ffffff', 230, 0.12);
-    api.emit(15, 2, '#ffffff');
-  },
-
-  [TILE.GRAVEL]: (api) => {
-    // Packed multi-tone rounded river pebbles
-    api.rect(0, 0, TILE_PX, TILE_PX, '#565350', 64);
-    const pebblePalette = ['#9a9590', '#837f7a', '#aba6a1', '#6e6a66', '#94887c'];
-    for (let gy = 0; gy < TILE_PX; gy += 4) {
-      for (let gx = 0; gx < TILE_PX; gx += 4) {
-        const jx = Math.floor((api.rnd(gx, gy, 420) - 0.5) * 2);
-        const jy = Math.floor((api.rnd(gx, gy, 421) - 0.5) * 2);
-        const px0 = gx + jx;
-        const py0 = gy + jy;
-        const base = pebblePalette[Math.floor(api.rnd(gx, gy, 422) * pebblePalette.length)];
-        for (let dy = 0; dy < 4; dy++) {
-          for (let dx = 0; dx < 4; dx++) {
-            if ((dx === 0 || dx === 3) && (dy === 0 || dy === 3)) continue;
-            const px = ((px0 + dx) % TILE_PX + TILE_PX) % TILE_PX;
-            const py = ((py0 + dy) % TILE_PX + TILE_PX) % TILE_PX;
-            const shade = dy === 0 ? 15 : dy === 3 ? -16 : 0;
-            api.px(px, py, shiftRgb(base, shade), dy === 0 ? 184 : dy === 3 ? 96 : 154);
-          }
-        }
-      }
+    fillNoise16(api, ['#e0d49c', '#e8dca8', '#d5c68a'], 705, 130, 6);
+    for (let i = 0; i < 16; i++) {
+      px16(api, i, 0, '#cbb977', 124);
+      px16(api, i, 15, '#cbb977', 124);
+      px16(api, 0, i, '#cbb977', 124);
+      px16(api, 15, i, '#cbb977', 124);
     }
   },
 
-  [TILE.WOOL_WHITE]: (api) => paintWoolWeave(api, '#eceae3', 430),
-  [TILE.WOOL_RED]: (api) => paintWoolWeave(api, '#b8322c', 440),
-  [TILE.WOOL_BLUE]: (api) => paintWoolWeave(api, '#365aa8', 450),
+  [TILE.TORCH]: (api) => {
+    drawGrid16(
+      api,
+      [
+        '................',
+        '.......YY.......',
+        '......YWWY......',
+        '......YWWY......',
+        '......OYYO......',
+        '.......OO.......',
+        '.......BB.......',
+        '.......Db.......',
+        '.......BD.......',
+        '.......Db.......',
+        '.......BD.......',
+        '.......Db.......',
+        '.......BD.......',
+        '.......Db.......',
+        '.......BD.......',
+        '.......DD.......',
+      ],
+      { W: '#fffce0', Y: '#ffd93d', O: '#ff7b14', B: '#8a6134', b: '#a17342', D: '#614120' },
+      142,
+      0.5,
+      { W: '#fff6c4', Y: '#ffcc33', O: '#f26a0c' },
+    );
+  },
+
+  [TILE.GRAVEL]: (api) => {
+    fillNoise16(api, ['#86807e', '#736d6b', '#999390', '#5e5957', '#aba6a2', '#7e7672'], 720, 128, 12);
+  },
+
+  [TILE.WOOL_WHITE]: (api) => paintWoolWeave(api, '#e6e6e3', 990),
+  [TILE.WOOL_RED]: (api) => paintWoolWeave(api, '#b02d26', 991),
+  [TILE.WOOL_BLUE]: (api) => paintWoolWeave(api, '#365aa8', 992),
 
   [TILE.BED_TOP]: (api) => {
-    // Quilted crimson wool blanket
-    paintWoolWeave(api, '#c4322b', 460);
-    // Crisp folded white turnover sheet band
-    api.rect(0, 11, TILE_PX, 4, '#ece9e1', 162);
-    api.rect(0, 11, TILE_PX, 1, '#ffffff', 176);
-    api.rect(0, 15, TILE_PX, 1, '#8c1e18', 82);
-    // Plump white pillow at head of bed with soft indentation
-    api.rect(0, 0, TILE_PX, 11, '#dedad0', 142);
-    api.rect(2, 2, 28, 7, '#f7f5f0', 184);
-    api.rect(4, 3, 24, 5, '#ffffff', 198);
-    api.rect(10, 5, 12, 2, '#e8e5dc', 168);
-    // Footboard dark shadow seam
-    api.rect(0, 30, TILE_PX, 2, '#7d1a15', 86);
+    paintWoolWeave(api, '#b82e27', 460);
+    rect16(api, 0, 5, 16, 2, '#ece9e1', 136);
+    rect16(api, 0, 0, 16, 5, '#dedad0', 132);
+    rect16(api, 1, 1, 14, 3, '#f7f5f0', 142);
   },
 
   [TILE.BED_SIDE]: (api) => {
     paintOakPlanks(api, 470);
-    // Pillow + blanket overhang on upper half
-    api.rect(0, 0, 11, 11, '#ece9e1', 176);
-    api.rect(1, 1, 9, 8, '#ffffff', 188);
-    api.rect(11, 0, 21, 11, '#c4322b', 174);
-    api.rect(11, 10, 21, 2, '#8c1f1a', 132);
-    // Sturdy carved oak rail
-    api.rect(0, 12, TILE_PX, 10, '#ad7e46', 162);
-    api.rect(0, 12, TILE_PX, 1, '#cf9d5e', 178);
-    api.rect(0, 21, TILE_PX, 1, '#6b4922', 94);
-    // Bed legs + shadowed underside gap
-    api.rect(5, 22, 22, 10, '#4a3017', 58);
-    api.rect(0, 22, 5, 10, '#785027', 170);
-    api.rect(27, 22, 5, 10, '#785027', 170);
+    rect16(api, 0, 0, 5, 5, '#ece9e1', 138);
+    rect16(api, 5, 0, 11, 5, '#b82e27', 136);
+    rect16(api, 0, 6, 16, 5, '#a87d46', 132);
+    rect16(api, 2, 11, 12, 5, '#4a3017', 114);
+    rect16(api, 0, 11, 2, 5, '#785027', 136);
+    rect16(api, 14, 11, 2, 5, '#785027', 136);
   },
 
   [TILE.CHEST_TOP]: (api) => {
-    fillLayeredNoise(api, '#a97434', 9, 5, 480, 148, 14);
-    // Plank lines across chest lid
-    for (const y of [10, 20]) {
-      api.rect(3, y, 26, 1, '#6f481c', 74);
-      api.rect(3, y + 1, 26, 1, '#c79047', 160);
-    }
-    // Hammered dark-oak & iron perimeter bands
-    api.rect(0, 0, TILE_PX, 3, '#4c3014', 194, 0.45);
-    api.rect(0, 29, TILE_PX, 3, '#4c3014', 194, 0.45);
-    api.rect(0, 0, 3, TILE_PX, '#4c3014', 194, 0.45);
-    api.rect(29, 0, 3, TILE_PX, '#4c3014', 194, 0.45);
-    api.rect(3, 3, 26, 1, '#d19b51', 168);
-    // Corner iron rivets
-    for (const [rx, ry] of [[1, 1], [30, 1], [1, 30], [30, 30]]) {
-      api.px(rx, ry, '#8b939b', 222, 0.28);
+    fillNoise16(api, ['#9e7130', '#ad7d39', '#8f6428'], 890, 130, 6);
+    for (let i = 0; i < 16; i++) {
+      px16(api, i, 0, '#593b14', 138);
+      px16(api, i, 15, '#593b14', 138);
+      px16(api, 0, i, '#593b14', 138);
+      px16(api, 15, i, '#593b14', 138);
+      if (i > 1 && i < 14) {
+        px16(api, i, 2, '#bf8d45', 136);
+        px16(api, 2, i, '#bf8d45', 136);
+        px16(api, i, 13, '#734e1d', 122);
+        px16(api, 13, i, '#734e1d', 122);
+      }
     }
   },
 
   [TILE.CHEST_SIDE]: (api) => {
-    fillLayeredNoise(api, '#9e6b2d', 9, 5, 490, 146, 14);
-    api.rect(0, 0, TILE_PX, 3, '#482d12', 192, 0.46);
-    api.rect(0, 29, TILE_PX, 3, '#482d12', 192, 0.46);
-    api.rect(0, 0, 3, TILE_PX, '#482d12', 192, 0.46);
-    api.rect(29, 0, 3, TILE_PX, '#482d12', 192, 0.46);
-    // Deep lid separation groove
-    api.rect(0, 10, TILE_PX, 2, '#2d1a09', 36, 0.9);
-    api.rect(3, 12, 26, 1, '#c78f46', 164);
+    fillNoise16(api, ['#9e7130', '#ab7b38', '#8f6428'], 891, 130, 6);
+    for (let i = 0; i < 16; i++) {
+      px16(api, i, 0, '#593b14', 138);
+      px16(api, i, 5, '#422b0c', 112);
+      px16(api, i, 6, '#bd8c44', 136);
+      px16(api, i, 15, '#4d3210', 132);
+      px16(api, 0, i, '#593b14', 138);
+      px16(api, 15, i, '#593b14', 138);
+    }
   },
 
   [TILE.CHEST_FRONT]: (api) => {
     TILE_PAINTERS[TILE.CHEST_SIDE](api);
-    // Embossed hammered-iron & gleaming gold padlock clasp
-    api.rect(12, 8, 8, 9, '#4c5158', 214, 0.32);
-    api.rect(13, 9, 6, 7, '#d8b454', 228, 0.22);
-    api.rect(14, 10, 4, 2, '#fff0a6', 238, 0.16);
-    api.rect(15, 13, 2, 2, '#2a2216', 95, 0.7);
+    rect16(api, 6, 4, 4, 4, '#545454', 142, 0.34, 0.65);
+    rect16(api, 7, 4, 2, 3, '#e2e2e2', 148, 0.22, 0.78);
+    px16(api, 7, 4, '#ffffff', 152, 0.16, 0.85);
+    px16(api, 8, 6, '#9c9c9c', 138, 0.3, 0.68);
   },
 
   [TILE.DOOR_CLOSED]: (api) => {
-    fillLayeredNoise(api, '#a17440', 8, 5, 510, 148, 12);
-    // Outer chamfered oak door stiles & rails
-    api.rect(0, 0, TILE_PX, 3, '#684722', 184);
-    api.rect(0, 29, TILE_PX, 3, '#5c3e1d', 184);
-    api.rect(0, 0, 3, TILE_PX, '#684722', 184);
-    api.rect(29, 0, 3, TILE_PX, '#5c3e1d', 184);
-    // Upper 4-pane window cutouts (alpha < 0.45 for clean alphaTest transparency)
-    api.clearRect(5, 5, 9, 9);
-    api.clearRect(18, 5, 9, 9);
-    api.rect(5, 5, 9, 9, 'rgba(180,224,248,0.18)', 120, 0.18);
-    api.rect(18, 5, 9, 9, 'rgba(180,224,248,0.18)', 120, 0.18);
-    // Crisp corner window glint pixels (opaque)
-    api.px(6, 6, '#e2f6ff', 172, 0.14);
-    api.px(7, 6, '#bfe6f8', 165, 0.16);
-    api.px(19, 6, '#e2f6ff', 172, 0.14);
-    // Center muntin & mid-rail
-    api.rect(14, 3, 4, 13, '#6d4b24', 182);
-    api.rect(3, 14, 26, 3, '#6d4b24', 186);
-    api.rect(3, 17, 26, 1, '#c29356', 166);
-    // Recessed lower architectural wooden panels
-    api.rect(6, 20, 8, 7, '#7c562c', 102);
-    api.rect(7, 21, 6, 5, '#996d3b', 132);
-    api.rect(18, 20, 8, 7, '#7c562c', 102);
-    api.rect(19, 21, 6, 5, '#996d3b', 132);
-    // Forged iron ring handle + heavy strap hinges
-    api.rect(23, 18, 4, 5, '#2f3236', 216, 0.34);
-    api.rect(24, 19, 2, 3, '#c8a653', 228, 0.24);
-    api.rect(1, 6, 3, 4, '#36393e', 208, 0.36);
-    api.rect(1, 22, 3, 4, '#36393e', 208, 0.36);
+    drawGrid16(
+      api,
+      [
+        'BBBBBBBBBBBBBBBB',
+        'BDDDDDDDDDDDDDDB',
+        'BDWWWWWWWWWWWWDB',
+        'BDW..W....W..WDB',
+        'BDW..W....W..WDB',
+        'BDWWWWWWWWWWWWDB',
+        'BDW..W....W..WDB',
+        'BDW..W....W..WDB',
+        'BDWWWWWWWWWWWWDB',
+        'BDDDDDDDDDDDDDDB',
+        'BWWWWWWWWWWKKWWB',
+        'BWWDDDDDDDDKKWWB',
+        'BWWDDDDDDDDDDWWB',
+        'BWWDDDDDDDDDDWWB',
+        'BWWWWWWWWWWWWWWB',
+        'BBBBBBBBBBBBBBBB',
+      ],
+      { B: '#6e4d26', D: '#8c6334', W: '#ab7d46', K: '#383838' },
+      134,
+    );
+    clearRect16(api, 3, 3, 2, 2);
+    clearRect16(api, 6, 3, 4, 2);
+    clearRect16(api, 11, 3, 2, 2);
+    clearRect16(api, 3, 6, 2, 2);
+    clearRect16(api, 6, 6, 4, 2);
+    clearRect16(api, 11, 6, 2, 2);
   },
 
   [TILE.DOOR_OPEN]: (api) => {
-    // Slim carved oak doorway jamb so player sees & walks cleanly through
-    api.rect(0, 0, TILE_PX, 4, '#6e4c25', 180);
-    api.rect(0, 3, TILE_PX, 1, '#4c3216', 110);
-    api.rect(0, 0, 5, TILE_PX, '#9b6e3b', 176);
-    api.rect(0, 0, 2, TILE_PX, '#6d4b24', 184);
-    api.rect(27, 0, 5, TILE_PX, '#745028', 176);
-    api.rect(3, 19, 2, 4, '#35383d', 208, 0.34);
+    rect16(api, 0, 0, 16, 2, '#6e4c25', 136);
+    rect16(api, 0, 0, 2, 16, '#8c6334', 136);
+    rect16(api, 14, 0, 2, 16, '#745028', 136);
+    rect16(api, 1, 9, 1, 2, '#383838', 142);
   },
 
   [TILE.FARMLAND]: (api) => {
-    // Rich dark tilled loam with plowed horizontal furrows
-    fillLayeredNoise(api, '#5a3a22', 11, 6, 530, 128, 16);
-    for (let y = 3; y < TILE_PX; y += 6) {
-      api.rect(0, y, TILE_PX, 2, '#3d2514', 64);
-      api.rect(0, y + 2, TILE_PX, 1, '#755033', 176);
+    const cols = { hi: '#5a3b22', base: '#492e18', dark: '#36200f', furrow: '#261509' };
+    for (let y = 0; y < 16; y++) {
+      const furrow = y % 4 === 3;
+      const ridgeTop = y % 4 === 0;
+      for (let x = 0; x < 16; x++) {
+        const n = api.rnd(x, y, 808);
+        if (furrow) px16(api, x, y, n > 0.65 ? cols.dark : cols.furrow, 114);
+        else if (ridgeTop) px16(api, x, y, n > 0.4 ? cols.hi : cols.base, 138);
+        else px16(api, x, y, n > 0.55 ? cols.base : cols.dark, 126);
+      }
     }
   },
 
   [TILE.WHEAT_0]: (api) => {
-    // Young tender green sprouts
-    const xs = [4, 9, 14, 19, 24, 28];
+    const xs = [2, 4, 7, 9, 12, 14];
     for (let i = 0; i < xs.length; i++) {
-      const x = xs[i];
-      const h = 7 + (i % 3) * 2;
-      api.rect(x, 32 - h, 2, h, '#48992e', 148);
-      api.px(x, 32 - h, '#7cd44c', 164);
+      const h = 3 + (i % 3);
+      rect16(api, xs[i], 16 - h, 1, h, '#48992e', 134);
+      px16(api, xs[i], 16 - h, '#7cd44c', 140);
     }
   },
 
   [TILE.WHEAT_1]: (api) => {
-    // Mid-growth green-gold wheat stalks
-    const xs = [3, 8, 13, 18, 23, 28];
+    const xs = [1, 4, 6, 9, 11, 14];
     for (let i = 0; i < xs.length; i++) {
-      const x = xs[i];
-      const h = 15 + (i % 2) * 4;
-      api.rect(x, 32 - h, 2, h, '#679c32', 150);
-      api.rect(x - 1, 32 - h, 3, 4, '#a8b83d', 168);
-      api.px(x, 32 - h - 1, '#d1d458', 178);
+      const h = 7 + (i % 2) * 2;
+      rect16(api, xs[i], 16 - h, 1, h, '#679c32', 134);
+      rect16(api, xs[i], 16 - h, 1, 2, '#c5cf4a', 140);
     }
   },
 
   [TILE.WHEAT_2]: (api) => {
-    // Full golden ripe harvest wheat sheaves
-    const xs = [3, 7, 12, 16, 21, 26];
+    const xs = [1, 3, 6, 8, 11, 13];
     for (let i = 0; i < xs.length; i++) {
-      const x = xs[i];
-      const h = 23 + (i % 3) * 2;
-      api.rect(x, 32 - h, 2, h, '#a8832c', 148);
-      api.rect(x - 1, 32 - h, 4, 9, '#deb33e', 174);
-      api.rect(x, 32 - h + 1, 2, 7, '#f7d863', 190);
-      api.px(x, 32 - h - 1, '#fff099', 198);
+      const h = 11 + (i % 3);
+      rect16(api, xs[i], 16 - h, 1, h, '#a8832c', 134);
+      rect16(api, xs[i], 16 - h, 2, 4, '#deb33e', 140);
+      px16(api, xs[i], 16 - h, '#f7d863', 144);
     }
   },
 
   [TILE.LAVA]: (api) => {
-    // Viscous molten magma with Worley cooled basalt crust plates & incandescent convection channels
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const cell = worleyNoise2D(x / 8, y / 8, 4, 572);
-        const ridge = ridgeNoise2D(x / 8, y / 8, 4, 573);
-        const f1 = api.fbm(x, y, 6, 570);
-        const heat = (1 - Math.min(1, cell * 1.4)) * 0.55 + ridge * 0.25 + f1 * 0.2;
-        if (heat > 0.68) {
-          api.px(x, y, '#fff7a8', 222, 0.18);
-          api.emit(x, y, '#ffec7a');
-        } else if (heat > 0.5) {
-          api.px(x, y, '#ff7d14', 184, 0.28);
-          api.emit(x, y, '#ff6d0a');
-        } else if (heat > 0.35) {
-          api.px(x, y, '#cf2f0c', 142, 0.42);
-          api.emit(x, y, '#b02406');
-        } else {
-          api.px(x, y, '#3d140a', 88, 0.72);
-          api.emit(x, y, '#290a04');
-        }
+    const cols = ['#9c1d05', '#cf3e0a', '#ee6912', '#ffa624', '#ffeb5c'];
+    const emCols = ['#781404', '#b83208', '#e05b0e', '#f5981c', '#ffe44c'];
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const blob = (api.rnd(x >> 1, y >> 1, 860) + api.rnd(x, y, 861)) * 0.5;
+        const idx = Math.min(cols.length - 1, Math.floor(blob * cols.length));
+        px16(api, x, y, cols[idx], 122 + idx * 6, 0.3);
+        emit16(api, x, y, emCols[idx]);
       }
     }
   },
 
   [TILE.LADDER]: (api) => {
-    // Sturdy vertical oak rails + horizontal rungs (alpha cutout between rungs)
-    api.rect(4, 0, 4, TILE_PX, '#8c6132', 170);
-    api.rect(4, 0, 1, TILE_PX, '#b5834a', 184);
-    api.rect(24, 0, 4, TILE_PX, '#8c6132', 170);
-    api.rect(24, 0, 1, TILE_PX, '#b5834a', 184);
-    for (const ry of [3, 11, 19, 27]) {
-      api.rect(2, ry, 28, 3, '#a67640', 186);
-      api.rect(2, ry, 28, 1, '#cc9a5e', 198);
-      api.rect(2, ry + 2, 28, 1, '#5e3c1b', 110);
-    }
+    drawGrid16(
+      api,
+      [
+        '..LR........LR..',
+        '..LR........LR..',
+        '..LRRRRRRRRRRR..',
+        '..LDDDDDDDDDDR..',
+        '..LR........LR..',
+        '..LR........LR..',
+        '..LRRRRRRRRRRR..',
+        '..LDDDDDDDDDDR..',
+        '..LR........LR..',
+        '..LR........LR..',
+        '..LRRRRRRRRRRR..',
+        '..LDDDDDDDDDDR..',
+        '..LR........LR..',
+        '..LR........LR..',
+        '..LRRRRRRRRRRR..',
+        '..LDDDDDDDDDDR..',
+      ],
+      { L: '#bd9256', R: '#9c733e', D: '#735126' },
+      138,
+    );
   },
 
   [TILE.REDSTONE_LAMP_OFF]: (api) => {
@@ -1394,56 +1236,29 @@ const TILE_PAINTERS: Record<number, TilePainter> = {
   },
 
   [TILE.NETHERRACK]: (api) => {
-    // Craggy crimson volcanic rock with scorched sulfur veins
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const f1 = api.fbm(x, y, 5, 640);
-        const f2 = api.fbm(x + 7, y - 5, 3, 641);
-        const grain = (api.rnd(x, y, 642) - 0.5) * 20;
-        const crack = Math.abs(f1 - f2) < 0.065;
-        if (crack) {
-          api.px(x, y, '#3d1216', 58, 0.94);
-        } else {
-          const base = f1 > 0.62 ? '#913838' : f1 > 0.36 ? '#722628' : '#571b1e';
-          api.px(x, y, shiftRgb(base, grain, 4), clampByte(118 + f1 * 68), 0.9);
-        }
-      }
-    }
+    fillNoise16(api, ['#6e2b2b', '#823636', '#541e1e', '#944545', '#421515'], 940, 128, 12);
   },
 
   [TILE.SOUL_SAND]: (api) => {
-    // Dark brooding soul-soil with subtle sunken ghostly visage depressions
-    fillLayeredNoise(api, '#4b382c', 14, 7, 650, 126, 26);
-    const faces: Array<[number, number]> = [[4, 4], [18, 5], [10, 18], [22, 20]];
+    fillNoise16(api, ['#4b382c', '#574235', '#3e2e24', '#634d3e'], 650, 126, 10);
+    const faces: Array<[number, number]> = [[2, 2], [9, 3], [5, 9], [11, 10]];
     for (const [fx, fy] of faces) {
-      api.rect(fx, fy, 8, 8, '#3b2b21', 96);
-      // Sunken eye sockets + wailing mouth
-      api.rect(fx + 1, fy + 2, 2, 2, '#211712', 42);
-      api.rect(fx + 5, fy + 2, 2, 2, '#211712', 42);
-      api.rect(fx + 2, fy + 5, 4, 2, '#1c130e', 38);
-      api.px(fx + 3, fy + 1, '#634d3e', 152);
+      px16(api, fx, fy + 1, '#261a13', 112);
+      px16(api, fx + 2, fy + 1, '#261a13', 112);
+      rect16(api, fx + 1, fy + 2, 2, 1, '#1e140e', 110);
     }
   },
 
   [TILE.NETHER_BRICKS]: (api) => {
-    // Dark charred fortress masonry with warm crimson-plum sheen
-    fillLayeredNoise(api, '#1f0e14', 4, 3, 660, 42, 6);
-    const tones = ['#3c1d26', '#46222c', '#341820', '#4d2631'];
+    rect16(api, 0, 0, 16, 16, '#1f0e14', 114, 0.8);
     for (let row = 0; row < 4; row++) {
-      const y0 = row * 8;
-      const offset = row % 2 === 0 ? 0 : 8;
-      for (let col = -1; col < 3; col++) {
-        const x0 = col * 16 + offset;
-        const tone = tones[Math.abs(row * 3 + col + 5) % tones.length];
-        for (let dy = 0; dy < 7; dy++) {
-          for (let dx = 0; dx < 15; dx++) {
-            const bx = x0 + dx;
-            const by = y0 + dy;
-            if (bx < 0 || bx >= TILE_PX || by < 0 || by >= TILE_PX) continue;
-            const bevel = dy === 0 ? 14 : dy === 6 ? -14 : dx === 0 ? 6 : 0;
-            const n = (api.rnd(bx, by, 661) - 0.5) * 10;
-            api.px(bx, by, shiftRgb(tone, bevel + n, 2), clampByte(168 + bevel * 1.4), 0.72, 0.14);
-          }
+      const y0 = row * 4;
+      const offset = (row % 2) * 4;
+      for (let y = y0; y < y0 + 3; y++) {
+        for (let x = 0; x < 16; x++) {
+          if ((x + offset) % 8 === 0) continue;
+          const n = api.rnd(x, y, 661 + row);
+          px16(api, x, y, n > 0.65 ? '#4d2631' : n < 0.25 ? '#341820' : '#3e1e27', 134, 0.72);
         }
       }
     }
@@ -1451,188 +1266,124 @@ const TILE_PAINTERS: Record<number, TilePainter> = {
 
   [TILE.QUARTZ_ORE]: (api) => {
     TILE_PAINTERS[TILE.NETHERRACK](api);
-    const veins: Array<[number, number, number, number]> = [
-      [4, 5, 6, 4], [18, 4, 7, 5], [10, 14, 7, 5], [22, 19, 6, 5], [5, 22, 7, 4],
-    ];
-    for (const [ox, oy, w, h] of veins) {
-      for (let dy = 0; dy < h; dy++) {
-        for (let dx = 0; dx < w; dx++) {
-          if ((dx === 0 || dx === w - 1) && (dy === 0 || dy === h - 1)) continue;
-          const hi = dx <= 1 && dy <= 1;
-          const lo = dy === h - 1 || dx === w - 1;
-          const col = hi ? '#ffffff' : lo ? '#b8ae9e' : '#ebe4d5';
-          api.px(ox + dx, oy + dy, col, hi ? 228 : lo ? 156 : 196, 0.28, 0.25);
-        }
-      }
+    const veins: Array<[number, number]> = [[3, 3], [10, 2], [6, 8], [12, 10], [3, 12]];
+    for (const [ox, oy] of veins) {
+      px16(api, ox, oy, '#ffffff', 148, 0.28);
+      px16(api, ox + 1, oy, '#ebe4d5', 142, 0.32);
+      px16(api, ox, oy + 1, '#d4cab8', 136, 0.36);
     }
   },
 
   [TILE.NETHER_PORTAL]: (api) => {
-    // Swirling luminous amethyst dimensional vortex
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const dx = (x - 15.5) / 15.5;
-        const dy = (y - 15.5) / 15.5;
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const dx = (x - 7.5) / 7.5;
+        const dy = (y - 7.5) / 7.5;
         const dist = Math.hypot(dx, dy);
         const angle = Math.atan2(dy, dx) + dist * 4.2;
-        const swirl = Math.sin(angle * 3.0) * 0.5 + 0.5;
-        const ring = Math.sin(dist * 14.0) * 0.5 + 0.5;
-        const v = swirl * 0.65 + ring * 0.35;
+        const v = (Math.sin(angle * 3.0) * 0.5 + 0.5) * 0.65 + (Math.sin(dist * 10.0) * 0.5 + 0.5) * 0.35;
         const r = clampByte(118 + v * 110);
         const g = clampByte(24 + v * 72);
         const b = clampByte(192 + v * 63);
-        api.px(x, y, `rgba(${r},${g},${b},0.84)`, clampByte(130 + v * 70), 0.14);
-        api.emit(x, y, `rgb(${clampByte(r * 0.92)},${clampByte(g * 0.85)},${clampByte(b)})`);
+        px16(api, x, y, `rgba(${r},${g},${b},0.84)`, 132, 0.16);
+        emit16(api, x, y, `rgb(${clampByte(r * 0.9)},${clampByte(g * 0.85)},${clampByte(b)})`);
       }
     }
   },
 
   [TILE.EMERALD_ORE]: (api) =>
-    paintOreTile(api, '#0b6b38', '#15bf5e', '#58f296', '#d6ffea', 0.2, 690, '#128a46'),
+    paintOreTile(api, '#0c8a3a', '#1be066', '#8cffb5', '#d6ffea', 0.2, 834, '#128a46'),
 
   [TILE.SPRUCE_LOG_SIDE]: (api) => {
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const ridge = ((x + Math.sin(y * 0.3) * 0.6) % 5 + 5) % 5;
-        const furrow = ridge < 1.1;
-        const crest = ridge >= 2.2 && ridge < 3.6;
-        const n = (api.fbm(x, y, 4, 700) - 0.5) * 18 + (api.rnd(x, y, 701) - 0.5) * 8;
-        const delta = furrow ? -24 : crest ? 14 : -4;
-        api.px(x, y, shiftRgb('#3f2918', delta + n, 2), furrow ? 48 : crest ? 186 : 122);
-      }
-    }
+    paintLogSide16(api, { base: '#3a2515', light: '#4e3420', dark: '#28180c' }, 806);
   },
 
   [TILE.SPRUCE_LOG_TOP]: (api) => {
-    fillLayeredNoise(api, '#362213', 8, 5, 710, 152, 16);
-    for (let y = 2; y < TILE_PX - 2; y++) {
-      for (let x = 2; x < TILE_PX - 2; x++) {
-        const radial = Math.hypot(x - 15.5, y - 15.5);
-        const ring = Math.sin(radial * 2.2) < -0.25;
-        const n = (api.rnd(x, y, 711) - 0.5) * 8;
-        api.px(x, y, shiftRgb(ring ? '#6e4c2e' : '#946c44', n), ring ? 112 : 146);
-      }
-    }
+    paintLogTop16(
+      api,
+      { base: '#3d2817', light: '#4e351f', dark: '#2b1b0e', innerEdge: '#24160b' },
+      { base: '#8e6940', light: '#a17a4f', dark: '#6d4e2d' },
+      805,
+    );
   },
 
   [TILE.SPRUCE_LEAVES]: (api) => {
-    paintLeafCanopy(api, '#173828', '#25573d', '#3a7a56', '#569c72', 720);
+    paintLeafCanopy(api, '#23442a', '#345e3d', '#46744f', '#588a61', 822);
   },
 
   [TILE.LANTERN]: (api) => {
-    // Wrought-iron lantern frame + warm amber-gold glowing glass core
-    api.rect(12, 2, 8, 3, '#3c424a', 196, 0.34, 0.8);
-    api.rect(14, 0, 4, 3, '#5c6570', 210, 0.28, 0.85);
-    api.rect(8, 5, 16, 4, '#2f343b', 200, 0.34, 0.82);
-    api.rect(9, 6, 14, 1, '#687380', 216, 0.26, 0.88);
-    api.rect(8, 25, 16, 5, '#2b3036', 198, 0.36, 0.82);
-    api.rect(9, 26, 14, 1, '#5d6773', 212, 0.28, 0.86);
-    // Side iron cage bars
-    api.rect(9, 9, 2, 16, '#363c44', 194, 0.34, 0.82);
-    api.rect(21, 9, 2, 16, '#363c44', 194, 0.34, 0.82);
-    // Luminous golden core glass
-    api.rect(11, 9, 10, 16, '#ff9c24', 174, 0.18, 0.05);
-    api.emitRect(11, 9, 10, 16, '#f28718');
-    api.rect(12, 11, 8, 12, '#ffd659', 196, 0.14, 0.02);
-    api.emitRect(12, 11, 8, 12, '#ffc942');
-    api.rect(14, 13, 4, 8, '#fff8c9', 214, 0.1, 0.0);
-    api.emitRect(14, 13, 4, 8, '#fff2b0');
+    rect16(api, 6, 1, 4, 2, '#3c424a', 142, 0.34, 0.8);
+    rect16(api, 7, 0, 2, 2, '#5c6570', 146, 0.28, 0.85);
+    rect16(api, 4, 3, 8, 2, '#2f343b', 142, 0.34, 0.82);
+    rect16(api, 4, 13, 8, 3, '#2b3036', 142, 0.36, 0.82);
+    rect16(api, 4, 5, 1, 8, '#363c44', 140, 0.34, 0.82);
+    rect16(api, 11, 5, 1, 8, '#363c44', 140, 0.34, 0.82);
+    rect16(api, 5, 5, 6, 8, '#ff9c24', 136, 0.2, 0.05);
+    emitRect16(api, 5, 5, 6, 8, '#f28718');
+    rect16(api, 6, 6, 4, 6, '#ffd659', 142, 0.14, 0.02);
+    emitRect16(api, 6, 6, 4, 6, '#ffc942');
+    rect16(api, 7, 7, 2, 4, '#fff8c9', 146, 0.1, 0.0);
+    emitRect16(api, 7, 7, 2, 4, '#fff2b0');
   },
 
   [TILE.HAY_SIDE]: (api) => {
-    // Bundled golden wheat straw with twin crimson harvest straps
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const stalk = (x % 2 === 0 ? 10 : -8) + (api.rnd(x, Math.floor(y / 3), 740) - 0.5) * 22;
-        const fine = (api.rnd(x, y, 741) - 0.5) * 10;
-        api.px(x, y, shiftRgb('#cfa632', stalk + fine, 3), clampByte(132 + stalk * 2), 0.92);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const n = api.rnd(x, y >> 1, 740);
+        const col = x % 2 === 0 ? (n > 0.5 ? '#d9b23b' : '#c79e2c') : n > 0.5 ? '#bfa032' : '#ad8924';
+        px16(api, x, y, col, 128 + (x % 2 === 0 ? 4 : -4), 0.9);
       }
     }
-    for (const bandY of [7, 22]) {
-      api.rect(0, bandY, TILE_PX, 3, '#a62a24', 184, 0.84);
-      api.rect(0, bandY, TILE_PX, 1, '#cf4038', 196, 0.8);
-      api.rect(0, bandY + 2, TILE_PX, 1, '#6e1915', 132, 0.88);
-    }
+    rect16(api, 0, 3, 16, 2, '#a62a24', 138, 0.84);
+    rect16(api, 0, 11, 16, 2, '#a62a24', 138, 0.84);
   },
 
   [TILE.HAY_TOP]: (api) => {
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const weave = ((x + y) % 3 === 0 ? 12 : -10) + (api.fbm(x, y, 4, 750) - 0.5) * 22;
-        api.px(x, y, shiftRgb('#c79f2e', weave, 3), clampByte(136 + weave * 1.8), 0.92);
-      }
-    }
+    fillNoise16(api, ['#cfa632', '#c29828', '#deb642', '#b38a20'], 750, 128, 8, 0.9);
   },
 
   [TILE.MOSSY_COBBLE]: (api) => {
-    paintCobblestone(api, 760);
-    // Lush creeping emerald-forest moss nestled across stone joints & edges
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const m = api.fbm(x, y, 5, 761);
-        const edge = x % 10 === 0 || y % 8 === 0;
-        if (m > 0.62 || (edge && m > 0.42)) {
-          const n = (api.rnd(x, y, 762) - 0.5) * 18;
-          api.px(x, y, shiftRgb(m > 0.72 ? '#598f3a' : '#3d6b28', n), 162, 0.94, 0.0);
-        }
-      }
-    }
+    paintCobblestone(api, 500, true);
   },
 
   [TILE.EMERALD_BLOCK]: (api) => {
-    // Gleaming faceted royal emerald block with bevels & metallic sheen
-    api.rect(0, 0, TILE_PX, TILE_PX, '#0f8f47', 148, 0.24, 0.65);
-    api.rect(2, 2, 28, 28, '#19c964', 176, 0.2, 0.72);
-    api.rect(5, 5, 22, 22, '#34e87f', 202, 0.16, 0.78);
-    api.rect(9, 9, 14, 14, '#7afab0', 222, 0.14, 0.82);
-    api.rect(11, 11, 6, 6, '#d4ffe6', 238, 0.1, 0.88);
-    // Sharp chamfered bevel lines
-    api.rect(0, 0, TILE_PX, 2, '#69f7a4', 194, 0.18, 0.76);
-    api.rect(0, 0, 2, TILE_PX, '#69f7a4', 194, 0.18, 0.76);
-    api.rect(0, 30, TILE_PX, 2, '#0a5e2e', 110, 0.28, 0.58);
-    api.rect(30, 0, 2, TILE_PX, '#0a5e2e', 110, 0.28, 0.58);
-    api.emitRect(11, 11, 5, 5, '#19944e');
+    paintMineralBlock16(
+      api,
+      { highlight: '#9effc8', light: '#4bf08d', base: '#1fd168', bevel: '#16b355', midDark: '#109446', dark: '#0a6e32' },
+      843,
+      0.2,
+      0.72,
+    );
   },
 
   [TILE.IRON_BLOCK]: (api) => {
-    fillLayeredNoise(api, '#d5dde6', 6, 3, 780, 152, 8);
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const brush = Math.sin((x + y * 0.25) * 0.7) * 5;
-        const border = x < 2 || y < 2 ? 18 : x >= 30 || y >= 30 ? -24 : 0;
-        api.px(x, y, shiftRgb('#d5dde6', brush + border), clampByte(155 + border * 2), 0.26, 0.84);
-      }
-    }
-    api.rect(3, 3, 26, 1, '#f4f8fc', 180, 0.2, 0.9);
-    api.rect(3, 3, 1, 26, '#f4f8fc', 180, 0.2, 0.9);
-    api.rect(3, 28, 26, 1, '#8c96a2', 112, 0.34, 0.78);
-    api.rect(28, 3, 1, 26, '#8c96a2', 112, 0.34, 0.78);
+    paintMineralBlock16(
+      api,
+      { highlight: '#ffffff', light: '#ebebeb', base: '#d9d9d9', bevel: '#c4c4c4', midDark: '#ababab', dark: '#8c8c8c' },
+      841,
+      0.24,
+      0.86,
+    );
   },
 
   [TILE.GOLD_BLOCK]: (api) => {
-    for (let y = 0; y < TILE_PX; y++) {
-      for (let x = 0; x < TILE_PX; x++) {
-        const shimmer = Math.sin((x - y) * 0.4) * 9 + (api.rnd(x, y, 790) - 0.5) * 8;
-        const border = x < 2 || y < 2 ? 22 : x >= 30 || y >= 30 ? -30 : 0;
-        api.px(x, y, shiftRgb('#f5c63b', shimmer + border, 4), clampByte(160 + border * 2), 0.2, 0.92);
-      }
-    }
-    api.rect(3, 3, 26, 2, '#fff09c', 206, 0.14, 0.96);
-    api.rect(3, 3, 2, 26, '#fff09c', 206, 0.14, 0.96);
-    api.rect(3, 27, 26, 2, '#b87d14', 102, 0.32, 0.82);
-    api.rect(27, 3, 2, 26, '#b87d14', 102, 0.32, 0.82);
+    paintMineralBlock16(
+      api,
+      { highlight: '#fff89e', light: '#ffe854', base: '#f5cb2f', bevel: '#dfb01d', midDark: '#c49212', dark: '#9e6f0a' },
+      842,
+      0.2,
+      0.9,
+    );
   },
 
   [TILE.DIAMOND_BLOCK]: (api) => {
-    api.rect(0, 0, TILE_PX, TILE_PX, '#22b8cf', 150, 0.2, 0.72);
-    api.rect(2, 2, 28, 28, '#4be9f7', 182, 0.16, 0.78);
-    api.rect(6, 6, 20, 20, '#8ff7ff', 210, 0.12, 0.82);
-    api.rect(10, 10, 10, 10, '#dbfeff', 236, 0.08, 0.88);
-    api.rect(0, 0, TILE_PX, 2, '#b8fcff', 200, 0.14, 0.8);
-    api.rect(0, 0, 2, TILE_PX, '#b8fcff', 200, 0.14, 0.8);
-    api.rect(0, 30, TILE_PX, 2, '#0e7490', 104, 0.26, 0.64);
-    api.rect(30, 0, 2, TILE_PX, '#0e7490', 104, 0.26, 0.64);
-    api.emitRect(9, 9, 12, 12, '#38e8f7');
+    paintMineralBlock16(
+      api,
+      { highlight: '#a6fff8', light: '#6bf2e8', base: '#45dbcf', bevel: '#2bb8ad', midDark: '#239e94', dark: '#187870' },
+      840,
+      0.18,
+      0.74,
+    );
   },
 
   [TILE.BEACON_CORE]: (api) => {
@@ -2685,12 +2436,12 @@ export function createBlockAtlasTextures(renderer: THREE.WebGLRenderer): AtlasBu
 
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
-  // Albedo atlas with ZERO-BLEED per-tile mipmap pyramid: razor-sharp pixel art up close (Nearest),
-  // silky-smooth anti-aliased terrain & coverage-preserved foliage at distance (LinearMipmapLinear + 8x Aniso)!
+  // Albedo atlas with ZERO-BLEED per-tile mipmap pyramid: authentic Minecraft crisp pixel art
+  // (NearestFilter mag + NearestMipmapLinearFilter min + 8x Aniso — sharp up close, zero shimmer far away)
   const colorTexture = new THREE.CanvasTexture(colorCanvas);
   colorTexture.colorSpace = THREE.SRGBColorSpace;
   colorTexture.magFilter = THREE.NearestFilter;
-  colorTexture.minFilter = THREE.LinearMipmapLinearFilter;
+  colorTexture.minFilter = THREE.NearestMipmapLinearFilter;
   colorTexture.generateMipmaps = false;
   colorTexture.mipmaps = buildMipCanvases(colorBuf, 'albedo') as unknown as THREE.Texture['mipmaps'];
   colorTexture.anisotropy = maxAniso;

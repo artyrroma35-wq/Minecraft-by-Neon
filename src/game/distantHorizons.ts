@@ -245,27 +245,27 @@ function sampleLodSurfaceColors(
   if (biome === 'Oak Forest' || biome === 'Birch Forest') {
     const isCanopy = cellHash01(ix - 31, iz + 13) > 0.46;
     if (biome === 'Birch Forest') {
-      outTop.r = (isCanopy ? 0.30 : 0.36) + jitter * 0.4;
-      outTop.g = (isCanopy ? 0.64 : 0.68) + jitter * 0.45;
-      outTop.b = (isCanopy ? 0.24 : 0.26) + jitter * 0.25;
+      outTop.r = (isCanopy ? 0.32 : 0.36) + jitter * 0.35;
+      outTop.g = (isCanopy ? 0.56 : 0.59) + jitter * 0.4;
+      outTop.b = (isCanopy ? 0.24 : 0.24) + jitter * 0.22;
     } else {
-      outTop.r = (isCanopy ? 0.21 : 0.30) + jitter * 0.4;
-      outTop.g = (isCanopy ? 0.55 : 0.66) + jitter * 0.45;
-      outTop.b = (isCanopy ? 0.18 : 0.22) + jitter * 0.25;
+      outTop.r = (isCanopy ? 0.24 : 0.33) + jitter * 0.35;
+      outTop.g = (isCanopy ? 0.48 : 0.56) + jitter * 0.4;
+      outTop.b = (isCanopy ? 0.19 : 0.22) + jitter * 0.22;
     }
-    outCliff.r = 0.46;
-    outCliff.g = 0.36;
-    outCliff.b = 0.26;
+    outCliff.r = 0.50;
+    outCliff.g = 0.39;
+    outCliff.b = 0.28;
     return;
   }
 
-  // Plains (vibrant sunlit emerald meadow matching Faithful-32+ grass)
-  outTop.r = 0.32 + jitter * 0.45;
-  outTop.g = 0.64 + jitter * 0.5;
-  outTop.b = 0.21 + jitter * 0.25;
-  outCliff.r = 0.46;
-  outCliff.g = 0.35;
-  outCliff.b = 0.25;
+  // Plains (natural vanilla Minecraft meadow green matching calibrated grass top)
+  outTop.r = 0.35 + jitter * 0.38;
+  outTop.g = 0.56 + jitter * 0.42;
+  outTop.b = 0.23 + jitter * 0.22;
+  outCliff.r = 0.50;
+  outCliff.g = 0.39;
+  outCliff.b = 0.28;
 }
 
 function sampleLinearLodColors(

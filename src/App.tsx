@@ -50,6 +50,9 @@ const TradeModal = lazy(() => import('./components/TradeModal').then((m) => ({ d
 const WorldMapModal = lazy(() =>
   import('./components/WorldMapModal').then((m) => ({ default: m.WorldMapModal })),
 );
+const WorldsModal = lazy(() =>
+  import('./components/WorldsModal').then((m) => ({ default: m.WorldsModal })),
+);
 import {
   GameMode,
   hasSavedWorld,
@@ -222,6 +225,9 @@ export default function App() {
   const [debugOverlayVisible, setDebugOverlayVisible] = useState<boolean>(false);
   const [cinematicHudHidden, setCinematicHudHidden] = useState<boolean>(false);
   const [screenshotFlash, setScreenshotFlash] = useState<boolean>(false);
+  const [worldsOpen, setWorldsOpen] = useState<boolean>(false);
+  const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
+  const [activeWorldName, setActiveWorldName] = useState<string | null>(null);
   const [coordsVisible, setCoordsVisible] = useState<boolean>(() => {
     try {
       return parseCoordsVisiblePref(window.localStorage.getItem(COORDS_PREF_STORAGE_KEY), true);
@@ -322,6 +328,47 @@ export default function App() {
   const handleOpenAdvancements = useCallback(() => {
     engineRef.current?.openAdvancements();
   }, []);
+
+  const handleOpenWorlds = useCallback(() => {
+    setWorldsOpen(true);
+  }, []);
+
+  const handleCloseWorlds = useCallback(() => {
+    setWorldsOpen(false);
+  }, []);
+
+  const handleStartNewWorldFromSlots = useCallback(
+    (mode: GameMode, seed: string, worldName: string) => {
+      setWorldsOpen(false);
+      setActiveWorldId(null);
+      setActiveWorldName(worldName);
+      engineRef.current?.startGame(mode, seed);
+    },
+    [],
+  );
+
+  const handleLoadWorldSlot = useCallback((id: string, name: string, data: SavedWorldData) => {
+    setWorldsOpen(false);
+    setActiveWorldId(id);
+    setActiveWorldName(name);
+    const ok = engineRef.current?.importWorldSnapshot(data);
+    if (ok) {
+      setSaveExists(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!worldsOpen) return;
+    const onEscapeWorlds = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setWorldsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEscapeWorlds, true);
+    return () => window.removeEventListener('keydown', onEscapeWorlds, true);
+  }, [worldsOpen]);
 
   useEffect(() => {
     const onResize = () => {
@@ -789,6 +836,7 @@ export default function App() {
           hasSave={saveExists}
           onStart={handleStart}
           onContinue={handleContinue}
+          onOpenWorlds={handleOpenWorlds}
           onOpenMultiplayer={handleOpenMultiplayerFromTitle}
           onOpenGoogleDrive={handleOpenGoogleDrive}
           onOpenIntegrations={handleOpenWorkspace}
@@ -1131,6 +1179,7 @@ export default function App() {
           onToggleCoords={handleToggleCoords}
           onOpenWorldMap={handleOpenWorldMap}
           onOpenAdvancements={handleOpenAdvancements}
+          onOpenWorlds={handleOpenWorlds}
           onOpenMultiplayer={handleOpenMultiplayer}
           onOpenGoogleDrive={handleOpenGoogleDrive}
           onOpenIntegrations={handleOpenWorkspace}
@@ -1153,6 +1202,25 @@ export default function App() {
             hud={hud}
             onRespawn={handleRespawn}
             onReturnToTitle={handleReturnToTitle}
+          />
+        )}
+
+        {worldsOpen && (
+          <WorldsModal
+            isPlayingWorld={hud.appState !== 'title'}
+            currentSeed={hud.seed}
+            currentMode={hud.mode}
+            activeWorldId={activeWorldId}
+            activeWorldName={activeWorldName}
+            onExportCurrentWorld={handleExportWorld}
+            onStartNewWorld={handleStartNewWorldFromSlots}
+            onLoadWorldSlot={handleLoadWorldSlot}
+            onWorldSaved={(meta) => {
+              setActiveWorldId(meta.id);
+              setActiveWorldName(meta.name);
+              setSaveExists(true);
+            }}
+            onClose={handleCloseWorlds}
           />
         )}
       </Suspense>

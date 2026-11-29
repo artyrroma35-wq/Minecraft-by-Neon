@@ -13,7 +13,7 @@
 [![Three.js](https://img.shields.io/badge/Three.js-WebGL2-111827.svg)](https://threejs.org/)
 [![React](https://img.shields.io/badge/React-19-0ea5e9.svg)](https://react.dev/)
 
-**[Играть онлайн (Демо)](https://minecraft-by-neon.ai.studio)** · **[Архитектура и диаграммы](docs/ARCHITECTURE.md)** · **[Разработчикам](docs/DEVELOPMENT.md)** · **[История изменений](CHANGELOG.md)** · **[Контрибьюторам](CONTRIBUTING.md)**
+**[Играть онлайн (Демо)](https://minecraft-by-neon.ai.studio)** · **[Архитектура и диаграммы](docs/ARCHITECTURE.md)** · **[Контракты модулей](docs/CONTRACTS.md)** · **[Разработчикам](docs/DEVELOPMENT.md)** · **[История изменений](CHANGELOG.md)** · **[Контрибьюторам](CONTRIBUTING.md)**
 
 </div>
 
@@ -55,6 +55,8 @@
 - **3 измерения**: Обычный мир с биомами, пещерами, океанами и деревнями; **Незер** через портал из обсидиана; **Край** с обсидиановыми башнями, кристаллами и Эндер-драконом.
 - **Глубокие механики**: верстак, печь, наковальня, стол зачарований, кузнечный стол (незерит), маяки с пирамидами и аурами, редстоун и скалк-сенсоры, рельсы, вагонетки, лодки, лошади, фермерство, рыбалка, торговля с жителями, рейды и мобы.
 - **Гео-мир по реальным координатам**: генерация воксельного рельефа и 3D-ориентиров по координатам через Google Maps (`geoWorld.ts`).
+- **Менеджер миров («Мои миры»)**: хранение множества именованных миров в локальном IndexedDB (с авто-миграцией старых сохранений) + экспорт и импорт офлайн-архивов `.mcworld.json`.
+- **Пространственный 3D-звук**: процедурный Web Audio синтезатор с дистанционным затуханием и стерео-панорамированием взрывов (`StereoPannerNode`).
 - **Мультиплеер и облако**: кооперативные комнаты по WebSocket (`/ws`, `/api/rooms`), облачные сохранения на PostgreSQL + Drizzle ORM, строгие правила `firestore.rules` (default-deny), rate limiting и заголовки безопасности.
 
 ---
@@ -104,6 +106,7 @@
 │   │   ├── chunkMesherCore.ts       # Greedy Meshing + буферы геометрии для Web Worker
 │   │   ├── lighting.ts              # 3D BFS-освещение (небесное + блочное)
 │   │   ├── debugHud.ts              # Координаты чанков F3, автодополнение чата, категории достижений
+│   │   ├── spatialAudio.ts          # Чистый расчёт 3D-затухания и стерео-панорамирования звука
 │   │   └── world.ts / blocks.ts     # Генератор мира, биомы, структуры, каталог блоков
 │   ├── engine/                      # 3D-движок на Three.js
 │   │   ├── MinecraftEngine.ts       # Координатор сцены, ввода, физики и цикла кадра
@@ -111,7 +114,7 @@
 │   │   ├── ChunkWorkerManager.ts    # Пул воркеров, приоритет по дистанции, Transferables и generation-fencing
 │   │   ├── distantHorizons.ts       # Дальние LOD-кольца до 32 чанков
 │   │   ├── postProcessing.ts        # God rays, bloom, подводные эффекты
-│   │   └── systems/                 # 15 изолированных подсистем движка
+│   │   └── systems/                 # 16 изолированных подсистем движка
 │   │       ├── terrainMaterials.ts  # LabPBR + Шейдеры+ материалы рельефа и воды
 │   │       ├── dropSystem.ts        # 3D-дропы, слияние стаков, физика и магнит подбора
 │   │       ├── mapSampler.ts        # Кэшируемый сэмплер миникарты и карты мира
@@ -126,11 +129,12 @@
 │   │       ├── worldSimulationSystem.ts # Рост культур, клеточные жидкости и тики редстоуна
 │   │       ├── beaconSystem.ts      # 3D-лучи маяков и расчёт аур
 │   │       ├── geoMarkers.ts        # 3D-указатели и маяки Google Maps мест
-│   │       └── savePersistence.ts   # Сериализация и локальное хранение миров
+│   │       ├── savePersistence.ts   # Сериализация и быстрые локальные сохранения
+│   │       └── worldStorage.ts      # IndexedDB менеджер слотов миров + .mcworld.json экспорт/импорт
 │   ├── services/                    # Облачные сохранения, санитайзеры, Google-интеграции
 │   └── db/                          # Схема PostgreSQL + Drizzle ORM
 ├── scripts/                         # bench.ts (бенчмарк движка) и check-project.ts (единый quality gate)
-└── docs/                            # Архитектура, руководство разработчика и скриншоты игры
+└── docs/                            # Архитектура, контракты модулей, руководство разработчика и скриншоты
 ```
 
 ---
@@ -174,6 +178,7 @@ npm start           # Запуск продакшен-сервера (Express + 
 ## Участие в разработке, безопасность и лицензия
 
 - **Архитектура:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Контракты модулей:** [docs/CONTRACTS.md](docs/CONTRACTS.md)
 - **Руководство разработчика:** [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 - **История версий:** [CHANGELOG.md](CHANGELOG.md)
 - **Вклад в проект:** [CONTRIBUTING.md](CONTRIBUTING.md)

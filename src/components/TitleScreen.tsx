@@ -8,6 +8,7 @@ interface TitleScreenProps {
   hasSave: boolean;
   onStart: (mode: GameMode, seed: string) => void;
   onContinue: () => void;
+  onOpenWorlds?: () => void;
   onOpenMultiplayer?: () => void;
   onOpenGoogleDrive?: () => void;
   onOpenIntegrations?: () => void;
@@ -21,6 +22,7 @@ export const TitleScreen = memo(function TitleScreen({
   hasSave,
   onStart,
   onContinue,
+  onOpenWorlds,
   onOpenMultiplayer,
   onOpenGoogleDrive,
   onOpenIntegrations,
@@ -168,15 +170,29 @@ export const TitleScreen = memo(function TitleScreen({
           </button>
         )}
 
-        {onOpenMultiplayer && (
-          <button
-            type="button"
-            data-testid="title-multiplayer-btn"
-            onClick={onOpenMultiplayer}
-            className="mc-btn w-full py-2.5 px-6 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
-          >
-            Сетевая игра (Кооператив)
-          </button>
+        {(onOpenWorlds || onOpenMultiplayer) && (
+          <div className="grid grid-cols-2 gap-3 w-full">
+            {onOpenWorlds && (
+              <button
+                type="button"
+                data-testid="title-worlds-btn"
+                onClick={onOpenWorlds}
+                className="mc-btn py-2.5 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
+              >
+                Мои миры
+              </button>
+            )}
+            {onOpenMultiplayer && (
+              <button
+                type="button"
+                data-testid="title-multiplayer-btn"
+                onClick={onOpenMultiplayer}
+                className="mc-btn py-2.5 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
+              >
+                Сетевая игра
+              </button>
+            )}
+          </div>
         )}
 
         {(onOpenGoogleDrive || onOpenIntegrations) && (

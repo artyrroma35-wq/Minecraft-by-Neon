@@ -13,7 +13,7 @@
 [![Three.js](https://img.shields.io/badge/Three.js-WebGL2-111827.svg)](https://threejs.org/)
 [![React](https://img.shields.io/badge/React-19-0ea5e9.svg)](https://react.dev/)
 
-**[Play Live Demo](https://minecraft-by-neon.ai.studio)** · **[Architecture & Diagrams](docs/ARCHITECTURE.md)** · **[Developer Guide](docs/DEVELOPMENT.md)** · **[Changelog](CHANGELOG.md)** · **[Contributing](CONTRIBUTING.md)**
+**[Play Live Demo](https://minecraft-by-neon.ai.studio)** · **[Architecture & Diagrams](docs/ARCHITECTURE.md)** · **[Module Contracts](docs/CONTRACTS.md)** · **[Developer Guide](docs/DEVELOPMENT.md)** · **[Changelog](CHANGELOG.md)** · **[Contributing](CONTRIBUTING.md)**
 
 </div>
 
@@ -48,6 +48,8 @@ Three playable dimensions (**Overworld**, **The Nether**, and **The End** with t
 - **3 Dimensions**: Overworld with biomes, caves, oceans, and villages; **The Nether** via obsidian portals; **The End** with obsidian pillars, End Crystals, Ender Dragon boss AI, and return portal + Elytra rewards.
 - **Deep Sandbox Mechanics**: Crafting table, furnace, anvil, enchanting table, smithing table (Netherite), beacon pyramids & auras, redstone circuits & sculk sensors, rails, minecarts, boats, rideable horses, campfires, jukebox music discs, farming, fishing, villager trading, pillager raids, and mobs.
 - **Real-World Geo Terrain**: Generate voxel landscapes and 3D landmarks from real coordinates using Google Maps (`geoWorld.ts`).
+- **Multi-World Manager & Offline Export**: Store unlimited named world slots locally in IndexedDB (with automatic legacy save migration) and export/import portable `.mcworld.json` archives.
+- **3D Spatial Stereo Audio**: Procedural Web Audio synthesizer with distance rolloff and stereo panning (`StereoPannerNode`) for explosions and world events.
 - **Multiplayer & Cloud Persistence**: Express + WebSocket (`/ws`) cooperative rooms with 30s ping/pong heartbeat & graceful shutdown, PostgreSQL + Drizzle ORM cloud saves, strict default-deny `firestore.rules`, rate limiting, and hardened security headers.
 
 ---
@@ -111,6 +113,7 @@ npm run build       # Production Vite bundle build
 ## Documentation, Security & License
 
 - **Architecture & Mermaid Diagrams:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Module Contracts & Boundaries:** [docs/CONTRACTS.md](docs/CONTRACTS.md)
 - **Developer Guide:** [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)

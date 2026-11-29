@@ -41,7 +41,7 @@ export function createTerrainMaterials(
   const opaqueMaterial = new THREE.MeshStandardMaterial({
     map: atlas.colorTexture,
     normalMap: atlas.normalTexture,
-    normalScale: new THREE.Vector2(0.84, 0.84),
+    normalScale: new THREE.Vector2(0.18, 0.18),
     roughnessMap: atlas.roughnessTexture,
     metalnessMap: atlas.metalnessTexture,
     emissive: new THREE.Color(0xffffff),
@@ -169,20 +169,20 @@ export function createTerrainMaterials(
           diffuseColor *= sampledDiffuseColor;
         #endif
 
-        // World-space macro anti-tiling variation breaks up grid repetition across large terrains
+        // World-space macro anti-tiling variation breaks up grid repetition subtly across large terrains
         float macroWave = sin(vVoxelWorldPos.x * 0.21 + cos(vVoxelWorldPos.z * 0.19)) * cos(vVoxelWorldPos.z * 0.24 - sin(vVoxelWorldPos.y * 0.17));
-        float macroShade = 1.0 + macroWave * 0.042;
+        float macroShade = 1.0 + macroWave * 0.022;
         diffuseColor.rgb *= macroShade;
 
-        // Close-range sub-texel micro-grain adds crisp tactile grit within 8.5m
+        // Subtle close-range micro-grain keeps 16x16 Minecraft pixels crisp without noise clutter
         if (camDist < 8.5) {
-          float microFade = (1.0 - smoothstep(4.5, 8.5, camDist)) * 0.028;
+          float microFade = (1.0 - smoothstep(4.5, 8.5, camDist)) * 0.012;
           float microGrain = fract(sin(dot(floor(vVoxelWorldPos * 32.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453) - 0.5;
           diffuseColor.rgb *= (1.0 + microGrain * microFade);
         }
 
-        // Baked Micro-Cavity Ambient Occlusion (ORM.r) deepens mortar joints & bark fissures
-        diffuseColor.rgb *= mix(0.76, 1.04, ormSample.r);
+        // Subtle Micro-Cavity Ambient Occlusion (prevents harsh black cartoon outlines on seams)
+        diffuseColor.rgb *= mix(0.95, 1.01, ormSample.r);
 
         // Dynamic Rain Wetness & Glossy Puddle Pools on upward-facing porous surfaces
         float wetMask = 0.0;
@@ -361,7 +361,7 @@ export function createTerrainMaterials(
   const cutoutMaterial = new THREE.MeshStandardMaterial({
     map: atlas.colorTexture,
     normalMap: atlas.normalTexture,
-    normalScale: new THREE.Vector2(0.52, 0.52),
+    normalScale: new THREE.Vector2(0.14, 0.14),
     roughnessMap: atlas.roughnessTexture,
     metalnessMap: atlas.metalnessTexture,
     emissive: new THREE.Color(0xffffff),
@@ -431,7 +431,7 @@ export function createTerrainMaterials(
           cutoutCavityAo = texelRoughness.r;
           roughnessFactor *= texelRoughness.g;
         #endif
-        diffuseColor.rgb *= mix(0.82, 1.04, cutoutCavityAo);
+        diffuseColor.rgb *= mix(0.93, 1.02, cutoutCavityAo);
         if (uWetness > 0.01) {
           roughnessFactor = mix(roughnessFactor, max(0.24, roughnessFactor * 0.56), uWetness * 0.72);
           diffuseColor.rgb *= mix(1.0, 0.84, uWetness * 0.55);
@@ -622,7 +622,7 @@ export function createTerrainMaterials(
   const dropBlockOpaqueMat = new THREE.MeshStandardMaterial({
     map: atlas.colorTexture,
     normalMap: atlas.normalTexture,
-    normalScale: new THREE.Vector2(0.75, 0.75),
+    normalScale: new THREE.Vector2(0.3, 0.3),
     roughnessMap: atlas.roughnessTexture,
     metalnessMap: atlas.metalnessTexture,
     emissive: new THREE.Color(0xffffff),
@@ -635,7 +635,7 @@ export function createTerrainMaterials(
   const dropBlockCutoutMat = new THREE.MeshStandardMaterial({
     map: atlas.colorTexture,
     normalMap: atlas.normalTexture,
-    normalScale: new THREE.Vector2(0.45, 0.45),
+    normalScale: new THREE.Vector2(0.2, 0.2),
     roughnessMap: atlas.roughnessTexture,
     metalnessMap: atlas.metalnessTexture,
     emissive: new THREE.Color(0xffffff),

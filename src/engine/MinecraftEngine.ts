@@ -1318,6 +1318,7 @@ export class MinecraftEngine {
       this.appState === 'beacon' ||
       this.appState === 'smithing' ||
       this.appState === 'worldmap' ||
+      this.appState === 'advancements' ||
       this.appState === 'multiplayer' ||
       this.appState === 'gdrive' ||
       this.appState === 'gsheets' ||
@@ -4843,7 +4844,14 @@ export class MinecraftEngine {
       world: this.world,
       mobs: this.mobs.mobs,
       player: this.player,
-      onPlayExplosion: () => this.sound.playExplosion(),
+      onPlayExplosion: () => {
+        this.sound.playSpatial(
+          { x: this.player.x, y: this.player.y, z: this.player.z, yaw: this.player.yaw },
+          { x: cx, y: cy, z: cz },
+          42,
+          () => this.sound.playExplosion(),
+        );
+      },
       onAddCameraTrauma: (amount) => {
         this.cameraTrauma = Math.min(1, this.cameraTrauma + amount);
       },

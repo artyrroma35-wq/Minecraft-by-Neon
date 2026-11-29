@@ -1,6 +1,6 @@
 # Архитектура Minecraft by Neon
 
-Документ описывает устройство рендера, многопоточного мешера, игровой симуляции и фуллстек-сервисов проекта.
+Документ описывает устройство рендера, многопоточного мешера, игровой симуляции и фуллстек-сервисов проекта. Строгие инварианты и интерфейсы межмодульного взаимодействия зафиксированы в **[docs/CONTRACTS.md](CONTRACTS.md)**.
 
 ---
 
@@ -11,7 +11,7 @@ flowchart TB
   subgraph Browser["Браузер (React 19 + Three.js WebGL2)"]
     UI["src/App.tsx + ленивые модалки<br/>(HUD, Инвентарь, Карта, Чат, Google UI)"]
     Engine["src/engine/MinecraftEngine.ts<br/>Координатор сцены, ввода, физики и кадра"]
-    Subsystems["src/engine/systems/* (15 подсистем)<br/>terrainMaterials · dropSystem · mapSampler · tntSystem<br/>projectileSystem · vehicleSystem · horseSystem · beaconSystem<br/>campfireJukeboxSystem · endDimensionSystem · worldSimulationSystem<br/>explosionLightSystem · chatCommandSystem · geoMarkers · savePersistence"]
+    Subsystems["src/engine/systems/* (16 подсистем)<br/>terrainMaterials · dropSystem · mapSampler · tntSystem<br/>projectileSystem · vehicleSystem · horseSystem · beaconSystem<br/>campfireJukeboxSystem · endDimensionSystem · worldSimulationSystem<br/>explosionLightSystem · chatCommandSystem · geoMarkers · savePersistence · worldStorage"]
     DH["src/engine/distantHorizons.ts<br/>Многоуровневые LOD-кольца до 32 чанков"]
     Post["src/engine/postProcessing.ts<br/>God Rays, Bloom, подводные эффекты"]
     Workers["Пул Web Workers (ChunkWorkerManager)<br/>chunkWorker.ts → chunkMesherCore.ts + lighting.ts<br/>(0 КБ Three.js внутри воркера, приоритет по дистанции)"]
@@ -75,8 +75,8 @@ sequenceDiagram
 
 | Слой | Каталог | Зависимость от Three.js / DOM | Назначение |
 | --- | --- | --- | --- |
-| **Чистая игровая логика** | `src/game/` | Нет | Генерация мира, биомы, структуры, физика, крафт, редстоун, рельсы, освещение, ядро Greedy Mesher (`chunkMesherCore.ts`), протокол мультиплеера. Покрыта модульными тестами (`node:test`). |
-| **Подсистемы 3D-движка** | `src/engine/systems/` | Three.js (кроме чистых подсистем) | 15 изолированных подсистем: LabPBR-материалы (`terrainMaterials.ts`), дропы (`dropSystem.ts`), TNT (`tntSystem.ts`), взрывы и динамический свет (`explosionLightSystem.ts`), чат и слэш-команды (`chatCommandSystem.ts`), снаряды (`projectileSystem.ts`), лодки/вагонетки (`vehicleSystem.ts`), верховая езда (`horseSystem.ts`), костры и проигрыватель (`campfireJukeboxSystem.ts`), битва в Краю (`endDimensionSystem.ts`), симуляция культур/жидкостей/редстоуна (`worldSimulationSystem.ts`), маяки (`beaconSystem.ts`), гео-маркеры (`geoMarkers.ts`), миникарта (`mapSampler.ts`), сохранения (`savePersistence.ts`). |
+| **Чистая игровая логика** | `src/game/` | Нет | Генерация мира, биомы, структуры, физика, крафт, редстоун, рельсы, освещение, 3D-звук (`spatialAudio.ts`), ядро Greedy Mesher (`chunkMesherCore.ts`), протокол мультиплеера. Покрыта модульными тестами (`node:test`). |
+| **Подсистемы 3D-движка** | `src/engine/systems/` | Three.js (кроме чистых подсистем) | 16 изолированных подсистем: LabPBR-материалы (`terrainMaterials.ts`), дропы (`dropSystem.ts`), TNT (`tntSystem.ts`), взрывы и динамический свет (`explosionLightSystem.ts`), чат и слэш-команды (`chatCommandSystem.ts`), снаряды (`projectileSystem.ts`), лодки/вагонетки (`vehicleSystem.ts`), верховая езда (`horseSystem.ts`), костры и проигрыватель (`campfireJukeboxSystem.ts`), битва в Краю (`endDimensionSystem.ts`), симуляция культур/жидкостей/редстоуна (`worldSimulationSystem.ts`), маяки (`beaconSystem.ts`), гео-маркеры (`geoMarkers.ts`), миникарта (`mapSampler.ts`), быстрые сохранения (`savePersistence.ts`), менеджер миров IndexedDB + `.mcworld.json` (`worldStorage.ts`). |
 | **Рендер и воркеры** | `src/engine/` | Three.js / WebGL2 | Координатор `MinecraftEngine.ts`, пул воркеров (`ChunkWorkerManager.ts`, `chunkWorker.ts`), `distantHorizons.ts`, `postProcessing.ts`, `textures.ts`, `sky.ts`, `mobs.ts`, `audio.ts`. |
-| **Интерфейс** | `src/components/` | React 19 | Лёгкий HUD + `DebugOverlay` (`F3`), `AdvancementsModal` (`L`) и 15+ модалок, подключаемых через `React.lazy()`. |
+| **Интерфейс** | `src/components/` | React 19 | Лёгкий HUD + `DebugOverlay` (`F3`), `AdvancementsModal` (`L`), `WorldsModal` («Мои миры») и 15+ модалок, подключаемых через `React.lazy()`. |
 | **Сервер, тесты и CI** | `server.ts`, `server.test.ts`, `scripts/*`, `src/db/`, `src/middleware/` | Node.js | Фабрика `createMinecraftServer()`, живые E2E HTTP+WS тесты, CLI-бенчмарк (`scripts/bench.ts`), единый quality gate (`scripts/check-project.ts`), Drizzle ORM + PostgreSQL 16. |
