@@ -61,13 +61,13 @@ export const DebugOverlay = memo(function DebugOverlay({ hud }: DebugOverlayProp
   const bz = Math.floor(hud.z);
 
   const leftLines: string[] = [
-    `Minecraft by Neon v1.4.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'})`,
+    `Minecraft by Neon v1.5.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'})`,
     perf
       ? `${Math.round(perf.fps)} FPS (${perf.avgFrameMs.toFixed(1)} ms) · DPR ${perf.pixelRatio.toFixed(2)}${perf.isSoftwareGl ? ' · SwiftShader' : ''}`
       : 'FPS: измерение...',
     `XYZ: ${hud.x.toFixed(1)} / ${hud.y.toFixed(1)} / ${hud.z.toFixed(1)}`,
     `Блок: ${bx} ${by} ${bz} · Чанк: ${chunk.cx}, ${chunk.cz} [${chunk.localX} ${chunk.localZ}]`,
-    `Направление: ${hud.facing} (${Math.round(hud.headingDeg)}°) · Камера: ${hud.cameraView === 'third' ? '3-е лицо' : '1-е лицо'}`,
+    `Направление: ${hud.facing} (${Math.round(hud.headingDeg)}°) · Камера: ${hud.cameraView === 'third' ? '3-е лицо' : '1-е лицо'} · FOV ${hud.playerSettings.fov}°`,
     `Измерение: ${tDimension(hud.dimension)} · Биом: ${tBiome(hud.biome)}`,
     `Время: День ${hud.dayCount} (${tTime(hud.timeLabel)}) · Погода: ${WEATHER_RU[hud.weather]}`,
     `Сид: ${hud.seed}`,

@@ -1,0 +1,11 @@
+{
+  "name": "Minecraft by Neon — 3D Воксельная Песочница",
+  "short_name": "Minecraft Neon",
+  "description": "Полноценная 3D-песочница Minecraft в браузере с классическими 16×16 текстурами, шейдерами Vibrant Visuals, Distant Horizons (32 чанка), локальным менеджером миров и кооперативным мультиплеером.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1b1f23",
+  "theme_color": "#3d8b37",
+  "orientation": "any",
+  "categories": ["games", "entertainment"]
+}

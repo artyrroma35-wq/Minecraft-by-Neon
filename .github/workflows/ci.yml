@@ -34,7 +34,7 @@ jobs:
           bun-version: latest
 
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Check TypeScript types
         run: npm run lint
@@ -48,9 +48,9 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
-      - name: Verify lazy-loading, bundle budgets & public directory hygiene
+      - name: Verify lazy-loading, bundle budgets, version parity & public directory hygiene
         run: |
-          if find public -type f \( -iname 'screenshot*' -o -iname '*.env*' -o -iname '*.pem' -o -iname '*.key' \) | grep -q .; then
+          if find public -type f \( -iname 'screenshot*' -o -iname '*.html' -o -iname '*.htm' -o -iname '*.env*' -o -iname '*.pem' -o -iname '*.key' \) | grep -q .; then
             echo "::error::Sensitive or unintended files detected in public/"
             exit 1
           fi

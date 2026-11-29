@@ -47,12 +47,24 @@ function verifyBuildBudgetsAndHygiene(): void {
     const publicFiles = fs.readdirSync(publicDir, { recursive: true });
     for (const file of publicFiles) {
       const name = String(file);
-      if (/Screenshot_|\.(jpg|jpeg|png)$/i.test(name)) {
-        throw new Error(`Unexpected screenshot or stray image in public/: ${name}`);
+      if (/Screenshot_|\.(jpg|jpeg|png|html|htm)$/i.test(name)) {
+        throw new Error(`Unexpected screenshot, HTML, or stray image in public/: ${name}`);
       }
     }
   }
-  console.log('  ✓ Bundle budgets, lazy loading, and public/ hygiene passed!');
+
+  // Enforce version parity across package.json, CHANGELOG.md, and DebugOverlay.tsx
+  const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as { version: string };
+  const changelog = fs.readFileSync(path.resolve('CHANGELOG.md'), 'utf8');
+  const debugOverlay = fs.readFileSync(path.resolve('src/components/DebugOverlay.tsx'), 'utf8');
+  if (!changelog.includes(`## [${pkg.version}]`)) {
+    throw new Error(`CHANGELOG.md is missing top release entry for v${pkg.version}`);
+  }
+  if (!debugOverlay.includes(`v${pkg.version}`)) {
+    throw new Error(`DebugOverlay.tsx version banner is out of sync with package.json (v${pkg.version})`);
+  }
+
+  console.log(`  ✓ Bundle budgets, lazy loading, public/ hygiene, and v${pkg.version} parity passed!`);
 }
 
 function main(): void {

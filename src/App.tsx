@@ -53,6 +53,7 @@ const WorldMapModal = lazy(() =>
 const WorldsModal = lazy(() =>
   import('./components/WorldsModal').then((m) => ({ default: m.WorldsModal })),
 );
+import { DEFAULT_PLAYER_SETTINGS, type PlayerSettings } from './game/playerSettings';
 import {
   GameMode,
   hasSavedWorld,
@@ -173,6 +174,7 @@ const INITIAL_HUD: HudSnapshot = {
   hasCustomSpawn: false,
   muted: false,
   audioSettings: { ...DEFAULT_AUDIO_SETTINGS },
+  playerSettings: { ...DEFAULT_PLAYER_SETTINGS },
   renderDistance: 3,
   toastMessage: null,
   advancementBanner: null,
@@ -665,6 +667,10 @@ export default function App() {
 
   const handleChangeShaderMode = useCallback((mode: ShaderMode) => {
     engineRef.current?.setShaderMode(mode);
+  }, []);
+
+  const handleUpdatePlayerSettings = useCallback((patch: Partial<PlayerSettings>) => {
+    engineRef.current?.setPlayerSettings(patch);
   }, []);
 
   const handleVillagerTrade = useCallback((offer: TradeOffer) => {
@@ -1193,6 +1199,7 @@ export default function App() {
           onChangeGraphicsQuality={handleChangeGraphicsQuality}
           onChangeShaderMode={handleChangeShaderMode}
           onChangeRenderDistance={handleChangeRenderDistance}
+          onUpdatePlayerSettings={handleUpdatePlayerSettings}
           onReturnToTitle={handleReturnToTitle}
         />
       )}

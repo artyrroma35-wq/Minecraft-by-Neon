@@ -38,6 +38,14 @@ import {
 import { AdaptivePerformanceController } from '../game/perfOptimizer';
 import { AudioChannel, AudioSettings, getMovementSfxKind } from '../game/audioMixer';
 import {
+  computeEffectiveBaseFov,
+  computeMouseLookStep,
+  loadPlayerSettings,
+  type PlayerSettings,
+  savePlayerSettings,
+  shouldTriggerAutoJump,
+} from '../game/playerSettings';
+import {
   AdvancementDef,
   AdvancementId,
   computeDropThrowVelocity,
@@ -322,6 +330,7 @@ export interface HudSnapshot {
   hasCustomSpawn: boolean;
   muted: boolean;
   audioSettings: AudioSettings;
+  playerSettings: PlayerSettings;
   renderDistance: number;
   toastMessage: string | null;
   advancementBanner: AdvancementDef | null;
@@ -640,6 +649,7 @@ export class MinecraftEngine {
   private cameraTrauma = 0;
   private hitstopTimer = 0;
   private cameraFeel = createCameraFeelState();
+  private playerSettings: PlayerSettings = loadPlayerSettings();
   private doubleTapSprint: DoubleTapState = { lastTapMs: 0, active: false };
   private quickZooming = false;
   private hitMarkerTimer = 0;
@@ -2348,6 +2358,16 @@ export class MinecraftEngine {
     this.applyGraphicsQuality(quality, true);
   }
 
+  setPlayerSettings(patch: Partial<PlayerSettings>): void {
+    this.playerSettings = savePlayerSettings({ ...this.playerSettings, ...patch });
+    const nextBaseFov = computeEffectiveBaseFov(this.playerSettings.fov, this.camera.aspect);
+    if (!this.spyglassZooming && !this.quickZooming) {
+      this.camera.fov = nextBaseFov;
+      this.camera.updateProjectionMatrix();
+    }
+    this.emitHud(true);
+  }
+
   travelToDimension(target: DimensionId): void {
     if (target === this.dimension) return;
     this.switchDimension(target);
@@ -3119,7 +3139,8 @@ export class MinecraftEngine {
 
   private readonly onMouseMove = (e: MouseEvent) => {
     if (this.appState !== 'playing') return;
-    const sens = this.spyglassZooming ? 0.0022 * 0.28 : this.quickZooming ? 0.0022 * 0.48 : 0.0022;
+    const zoomMode = this.spyglassZooming ? 'spyglass' : this.quickZooming ? 'quick' : 'none';
+    const { yawRadPerPx, pitchRadPerPx } = computeMouseLookStep(this.playerSettings, zoomMode);
     if (this.pointerLocked) {
       if (this.pointerLockGraceMoves > 0) {
         this.pointerLockGraceMoves--;
@@ -3128,15 +3149,23 @@ export class MinecraftEngine {
       if (Math.abs(e.movementX) > 180 || Math.abs(e.movementY) > 180) {
         return;
       }
-      this.player.yaw -= e.movementX * sens;
-      this.player.pitch = THREE.MathUtils.clamp(this.player.pitch - e.movementY * sens, -Math.PI / 2 + 0.03, Math.PI / 2 - 0.03);
+      this.player.yaw -= e.movementX * yawRadPerPx;
+      this.player.pitch = THREE.MathUtils.clamp(
+        this.player.pitch - e.movementY * pitchRadPerPx,
+        -Math.PI / 2 + 0.03,
+        Math.PI / 2 - 0.03,
+      );
     } else if (this.dragLooking) {
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-      this.player.yaw -= dx * sens * 1.4;
-      this.player.pitch = THREE.MathUtils.clamp(this.player.pitch - dy * sens * 1.4, -Math.PI / 2 + 0.03, Math.PI / 2 - 0.03);
+      this.player.yaw -= dx * yawRadPerPx * 1.4;
+      this.player.pitch = THREE.MathUtils.clamp(
+        this.player.pitch - dy * pitchRadPerPx * 1.4,
+        -Math.PI / 2 + 0.03,
+        Math.PI / 2 - 0.03,
+      );
     }
   };
 
@@ -5486,20 +5515,36 @@ export class MinecraftEngine {
         this.player.y + 0.35,
         this.player.z,
       );
+      const sneakInput = activePlay && (this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.virtualSneak);
+      const autoJumpTrigger =
+        activePlay &&
+        shouldTriggerAutoJump({
+          enabled: this.playerSettings.autoJump,
+          onGround: this.player.onGround,
+          flying: this.player.flying,
+          sneaking: sneakInput,
+          inWater: this.player.inWater,
+          forwardInput: forward,
+          x: this.player.x,
+          y: this.player.y,
+          z: this.player.z,
+          yaw: this.player.yaw,
+          isSolidAt: this.boundIsSolidAt,
+        });
       stepPlayerPhysics(
         this.player,
         {
           forward,
           strafe,
-          jumpHeld: activePlay && (this.keys.has('Space') || this.virtualJumpHeld),
-          jumpJustPressed: activePlay && this.jumpJustPressed,
+          jumpHeld: activePlay && (this.keys.has('Space') || this.virtualJumpHeld || autoJumpTrigger),
+          jumpJustPressed: activePlay && (this.jumpJustPressed || autoJumpTrigger),
           sprint:
             activePlay &&
             (this.keys.has('ShiftLeft') ||
               this.keys.has('ShiftRight') ||
               this.doubleTapSprint.active ||
               this.virtualSprint),
-          sneak: activePlay && (this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.virtualSneak),
+          sneak: sneakInput,
           creative: this.mode === 'creative',
           wearingElytra: isWearingElytra(this.armor),
           speedMultiplier: swiftnessMultiplier,
@@ -5730,7 +5775,7 @@ export class MinecraftEngine {
 
     // Camera position (1st or 3rd person with collision pull-in), sneak dip, sprint FOV & trauma shake
     const eyeHeight = this.player.sneaking ? PLAYER_EYE_HEIGHT - 0.22 : PLAYER_EYE_HEIGHT;
-    const baseFov = this.camera.aspect < 1 ? 82 : 72;
+    const baseFov = computeEffectiveBaseFov(this.playerSettings.fov, this.camera.aspect);
     const justLandedImpact = !prevOnGround && this.player.onGround && !this.player.inWater;
     const camFeel = stepCameraFeel(this.cameraFeel, {
       dt,
@@ -6344,6 +6389,7 @@ export class MinecraftEngine {
       hasCustomSpawn: this.customSpawn !== null,
       muted: this.sound.muted,
       audioSettings: this.sound.getSettings(),
+      playerSettings: { ...this.playerSettings },
       renderDistance: this.renderDistance,
       toastMessage: this.toastMessage,
       advancementBanner: this.advancementBanner,

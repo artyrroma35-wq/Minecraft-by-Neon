@@ -3,6 +3,7 @@ import { WeatherType } from '../engine/sky';
 import { AudioChannel } from '../game/audioMixer';
 import { GraphicsQuality } from '../game/dimensions';
 import { tTime } from '../game/i18n';
+import type { PlayerSettings } from '../game/playerSettings';
 import type { ShaderMode } from '../game/shaderPack';
 
 interface PauseModalProps {
@@ -30,6 +31,7 @@ interface PauseModalProps {
   onChangeGraphicsQuality: (quality: GraphicsQuality) => void;
   onChangeShaderMode: (mode: ShaderMode) => void;
   onChangeRenderDistance: (chunks: number) => void;
+  onUpdatePlayerSettings: (patch: Partial<PlayerSettings>) => void;
   onReturnToTitle: () => void;
 }
 
@@ -58,6 +60,7 @@ export function PauseModal({
   onChangeGraphicsQuality,
   onChangeShaderMode,
   onChangeRenderDistance,
+  onUpdatePlayerSettings,
   onReturnToTitle,
 }: PauseModalProps) {
   return (
@@ -416,6 +419,84 @@ export function PauseModal({
                 {chunks} ч.
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Camera & Controls (FOV, Mouse Sensitivity, Invert Y, Auto-Jump) */}
+        <div
+          className="flex flex-col gap-1.5 pt-1.5 border-t border-[#8a8a8a]/50"
+          data-testid="pause-controls-settings"
+        >
+          <span className="font-pixel text-[11px] text-[#3b3b3b]">Камера и управление</span>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+            <div className="flex flex-col gap-0.5">
+              <label
+                htmlFor="setting-fov"
+                className="flex items-center justify-between text-[10px] font-pixel text-[#3b3b3b]"
+              >
+                <span>Поле зрения</span>
+                <span className="font-mono-num" data-testid="setting-fov-value">
+                  {hud.playerSettings.fov}°
+                </span>
+              </label>
+              <input
+                id="setting-fov"
+                data-testid="setting-fov-slider"
+                type="range"
+                min={60}
+                max={110}
+                step={2}
+                value={hud.playerSettings.fov}
+                onChange={(e) => onUpdatePlayerSettings({ fov: Number(e.target.value) })}
+                className="w-full accent-[#4c8c38] cursor-pointer"
+              />
+            </div>
+
+            <div className="flex flex-col gap-0.5">
+              <label
+                htmlFor="setting-sens"
+                className="flex items-center justify-between text-[10px] font-pixel text-[#3b3b3b]"
+              >
+                <span>Чувств. мыши</span>
+                <span className="font-mono-num" data-testid="setting-sens-value">
+                  {Math.round(hud.playerSettings.mouseSensitivity * 100)}%
+                </span>
+              </label>
+              <input
+                id="setting-sens"
+                data-testid="setting-sens-slider"
+                type="range"
+                min={25}
+                max={200}
+                step={5}
+                value={Math.round(hud.playerSettings.mouseSensitivity * 100)}
+                onChange={(e) =>
+                  onUpdatePlayerSettings({ mouseSensitivity: Number(e.target.value) / 100 })
+                }
+                className="w-full accent-[#4c8c38] cursor-pointer"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              data-testid="toggle-autojump-btn"
+              aria-pressed={hud.playerSettings.autoJump}
+              onClick={() => onUpdatePlayerSettings({ autoJump: !hud.playerSettings.autoJump })}
+              className={`${hud.playerSettings.autoJump ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-2 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+            >
+              Автопрыжок: {hud.playerSettings.autoJump ? 'ВКЛ' : 'ВЫКЛ'}
+            </button>
+            <button
+              type="button"
+              data-testid="toggle-inverty-btn"
+              aria-pressed={hud.playerSettings.invertY}
+              onClick={() => onUpdatePlayerSettings({ invertY: !hud.playerSettings.invertY })}
+              className={`${hud.playerSettings.invertY ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-2 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+            >
+              Инверсия Y: {hud.playerSettings.invertY ? 'ВКЛ' : 'ВЫКЛ'}
+            </button>
           </div>
         </div>
 
