@@ -112,16 +112,21 @@ function verifyBuildBudgetsAndHygiene(): void {
 
   const checkedLinks = verifyMarkdownLocalLinks(['README.md', 'README.en.md']);
 
-  // Enforce version parity across package.json, CHANGELOG.md, sw.js, and DebugOverlay.tsx
+  // Enforce version parity across package.json, CHANGELOG.md, sw.js, README.md, README.en.md, and DebugOverlay.tsx
   const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as { version: string };
   verifyPwaAndSeoAssets(pkg.version);
   const changelog = fs.readFileSync(path.resolve('CHANGELOG.md'), 'utf8');
   const debugOverlay = fs.readFileSync(path.resolve('src/components/DebugOverlay.tsx'), 'utf8');
+  const readmeRu = fs.readFileSync(path.resolve('README.md'), 'utf8');
+  const readmeEn = fs.readFileSync(path.resolve('README.en.md'), 'utf8');
   if (!changelog.includes(`## [${pkg.version}]`)) {
     throw new Error(`CHANGELOG.md is missing top release entry for v${pkg.version}`);
   }
   if (!debugOverlay.includes(`v${pkg.version}`)) {
     throw new Error(`DebugOverlay.tsx version banner is out of sync with package.json (v${pkg.version})`);
+  }
+  if (!readmeRu.includes(`v${pkg.version}`) || !readmeEn.includes(`v${pkg.version}`)) {
+    throw new Error(`README.md or README.en.md is out of sync with package.json (v${pkg.version})`);
   }
 
   console.log(

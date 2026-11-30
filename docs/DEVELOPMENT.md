@@ -41,13 +41,17 @@ curl http://localhost:3000/api/health
 Проект использует встроенный раннер `node:test` через `tsx`:
 
 ```bash
-# Полный прогон всех проверок (как в GitHub Actions CI)
+# Полный 6-этапный quality gate (как в GitHub Actions CI)
+npm run check:all
+
+# Базовая сборка + проверки без бенчмарка
 npm run check
 
 # Отдельные проверки
 npm run typecheck    # Проверка типов TypeScript (tsc --noEmit)
 npm run lint:rules   # Аудит правил безопасности firestore.rules
-npm test             # Все модульные тесты (109+ тестов)
+npm test             # Все модульные и E2E HTTP/WS тесты (154+ тестов)
+npm run bench        # Бенчмарк генерации миров, мешера и миникарты
 npm run build        # Продакшен-сборка Vite 8 / Rolldown
 ```
 

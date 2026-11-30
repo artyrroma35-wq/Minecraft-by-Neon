@@ -6,6 +6,7 @@
 
 [🇷🇺 Русский](README.md) · **🇬🇧 English**
 
+[![Version](https://img.shields.io/badge/Version-v1.7.0-3d8b37.svg)](CHANGELOG.md)
 [![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
@@ -19,7 +20,7 @@
 
 ---
 
-Three playable dimensions (**Overworld**, **The Nether**, and **The End** with the Ender Dragon boss fight), procedural **32×32 Faithful Minecraft** LabPBR texture atlas, **Vibrant Visuals (Shaders+)** rendering, up to **32-chunk Distant Horizons LOD** draw distance, multi-threaded **Web Worker** Greedy Meshing, 4-tier difficulty (**Peaceful / Easy / Normal / Hard**), WAILA target block inspector, one-click backpack sorting & bulk crafting, local Multi-World Manager, customizable FOV/sensitivity/auto-jump controls, cooperative **WebSocket multiplayer**, PostgreSQL cloud saves, and real-world coordinate terrain generation via Google Maps.
+Three playable dimensions (**Overworld**, **The Nether**, and **The End** with the Ender Dragon boss fight), procedural **32×32 Faithful Minecraft** LabPBR texture atlas, **Vibrant Visuals (Shaders+)** rendering, up to **32-chunk Distant Horizons LOD** draw distance, multi-threaded **Web Worker** Greedy Meshing, 4-tier difficulty (**Peaceful / Easy / Normal / Hard**), world **`/gamerule`** toggles, live HUD compass waypoint navigation, persistent World Statistics & 5-tier Explorer Rank, WAILA target block inspector, one-click backpack sorting & bulk crafting, local Multi-World Manager, customizable FOV/sensitivity/auto-jump controls, offline-ready PWA Service Worker, cooperative **WebSocket multiplayer**, PostgreSQL cloud saves, and real-world coordinate terrain generation via Google Maps.
 
 ---
 
@@ -31,7 +32,7 @@ Three playable dimensions (**Overworld**, **The Nether**, and **The End** with t
 ### Overworld — Ultra Graphics, Shaders+ (Vibrant Visuals) & 32-Chunk Horizon
 ![Overworld Vibrant Visuals & Distant Horizons](docs/screenshots/overworld-vibrant.png)
 
-### Interactive World Map, Landmarks & Waypoints
+### Interactive World Map, Click-to-Pin & Live Waypoint Navigation
 ![Interactive World Map](docs/screenshots/world-map.png)
 
 ---
@@ -39,22 +40,22 @@ Three playable dimensions (**Overworld**, **The Nether**, and **The End** with t
 ## Key Features
 
 ### Rendering & Performance
-- **Multi-Threaded Chunk Mesher (`Web Workers`)**: Seam-free Greedy Meshing (`aTileRect` + mip-aware inset) and 3D BFS skylight/blocklight propagation run in a dedicated worker pool with **zero Three.js** (~87 KB worker bundle), zero-copy `Transferable ArrayBuffers`, player-distance prioritization, worker error recovery, and generation fencing.
-- **Shaders+ (Vibrant Visuals)**: Procedural LabPBR maps (`normal`, `roughness`, `metalness`, `emissive`), planar water reflections, underwater caustics, volumetric god rays, bloom, and dynamic biome atmosphere.
+- **Multi-Threaded Chunk Mesher (`Web Workers`)**: Seam-free Greedy Meshing (`aTileRect` + mip-aware inset) and 3D BFS skylight/blocklight propagation run in a dedicated worker pool with **zero Three.js** (**~87 KB** worker bundle, **20.6 KB** gzip), zero-copy `Transferable ArrayBuffers`, player-distance prioritization, worker error recovery, and generation fencing.
+- **32×32 Faithful Minecraft Atlas & Shaders+ (Vibrant Visuals)**: Procedural LabPBR maps (`normal`, `roughness`, `metalness`, `emissive`), planar water reflections, underwater caustics, volumetric god rays, bloom, and dynamic biome atmosphere.
 - **Distant Horizons (Up to 32 Chunks)**: Multi-ring distant LOD terrain (`distantHorizons.ts`) paired with an `AdaptivePerformanceController` that dynamically balances frame budgets for smooth 60 FPS gameplay.
-- **Strict Bundle & Lazy-Loading Discipline**: Vite 8 / Rolldown code splitting keeps `vendor-firebase`, `vendor-maps`, multiplayer, and all Google integration modals strictly lazy-loaded on demand (enforced by automated CI bundle budgets).
+- **Strict Bundle Discipline & Offline-Ready PWA**: Vite 8 / Rolldown code splitting (`game-textures`, `game-worldgen`, `game-entities`, `game-catalog`) keeps `vendor-firebase`, `vendor-maps`, multiplayer, and all modals strictly lazy-loaded on demand (enforced by automated CI bundle budgets), while `public/sw.js` caches static assets for offline play.
 
 ### Gameplay & Full-Stack
 - **3 Dimensions**: Overworld with biomes, caves, oceans, and villages; **The Nether** via obsidian portals; **The End** with obsidian pillars, End Crystals, Ender Dragon boss AI, and return portal + Elytra rewards.
 - **Deep Sandbox Mechanics**: Crafting table, furnace, anvil, enchanting table, smithing table (Netherite), beacon pyramids & auras, redstone circuits & sculk sensors, rails, minecarts, boats, rideable horses, campfires, jukebox music discs, farming, fishing, villager trading, pillager raids, and mobs.
 - **Real-World Geo Terrain**: Generate voxel landscapes and 3D landmarks from real coordinates using Google Maps (`geoWorld.ts`).
-- **Multi-World Manager & Offline Export**: Store unlimited named world slots locally in IndexedDB (with automatic legacy save migration) and export/import portable `.mcworld.json` archives.
+- **Multi-World Manager & Custom Seed**: Store unlimited named world slots locally in IndexedDB (with automatic legacy save migration), enter custom seeds directly on the Title Screen, and export/import portable `.mcworld.json` archives.
 - **4-Tier Difficulty & `/difficulty`**: Full **Peaceful, Easy, Normal, and Hard** support with hostile mob suppression & rapid regeneration on Peaceful, scaled combat damage & hunger drain, selectable on the Title Screen, in Pause, and via `/difficulty`.
-- **World Game Rules (`/gamerule`)**: Toggle `keepInventory`, `doDaylightCycle`, `doWeatherCycle`, and `doMobSpawning` from chat or the Pause menu, persisted per world and surfaced in the `F3` debug overlay.
-- **Compass Waypoint Navigation & World Statistics**: Click anywhere on the World Map (`M`) to drop a custom `(X, Z)` pin and track any waypoint or landmark live under the HUD compass (directional arrow + distance), plus a **Statistics** tab in `L` with persistent playtime/distance/jumps/deaths and a 5-tier Explorer Rank.
+- **World Game Rules (`/gamerule`)**: Toggle `keepInventory` (preserve inventory & XP on survival death), `doDaylightCycle`, `doWeatherCycle`, and `doMobSpawning` from chat or the Pause menu, persisted per world and surfaced in the `F3` debug overlay.
+- **Compass Waypoint Navigation & World Statistics**: Click anywhere on the World Map (`M`) to drop a custom `(X, Z)` pin and track any waypoint or landmark live under the HUD compass (directional arrow, distance & elevation delta), plus a **Statistics** tab in `L` with persistent playtime/distance/jumps/deaths and a 5-tier Explorer Rank.
 - **WAILA Block Inspector & Smart Inventory**: Top-center target block inspector (icon, coordinates, optimal tool indicator & break time), one-click backpack stack consolidation & sorting (preserving hotbar `1–9`), `×N` bulk quick-crafting, live item durability/stats/enchantment strip, and Controls Guide (`H`).
-- **Camera, Offline-Ready PWA & 3D Spatial Audio**: Persistent **FOV (60°–110°)**, mouse sensitivity, invert-Y, auto-jump, production Service Worker (`public/sw.js`), and procedural Web Audio with stereo panning (`StereoPannerNode`).
-- **Multiplayer & Cloud Persistence**: Express + WebSocket (`/ws`) cooperative rooms with 30s ping/pong heartbeat & graceful shutdown, PostgreSQL + Drizzle ORM cloud saves, strict default-deny `firestore.rules`, rate limiting, and hardened security headers.
+- **Camera, Offline-Ready PWA & 3D Spatial Audio**: Persistent **FOV (60°–110°)**, mouse sensitivity (**25%–200%**), invert-Y, auto-jump, production Service Worker (`public/sw.js`), and procedural Web Audio with stereo panning (`StereoPannerNode`).
+- **Multiplayer & Cloud Persistence**: Express + WebSocket (`/ws`) cooperative rooms with 30s ping/pong heartbeat & graceful shutdown, PostgreSQL + Drizzle ORM cloud saves, Google Drive/Sheets/Maps/Gmail/Workspace integrations, strict default-deny `firestore.rules`, rate limiting, and hardened security headers.
 
 ---
 
@@ -72,19 +73,40 @@ Three playable dimensions (**Overworld**, **The Nether**, and **The End** with t
 | Swap Offhand | `F` |
 | Drop Item | `Q` |
 | Inventory & Crafting | `E` |
-| World Map & Waypoints | `M` |
-| Advancements Journal (29 Goals) | `L` |
+| World Map, Click-to-Pin & Compass Waypoint Tracking | `M` |
+| Advancements Journal (29 Goals) & World Statistics | `L` |
 | Controls & Commands Quick Guide | `H` |
 | Chat & Commands (`Tab` autocomplete, `↑`/`↓` history) | `T` or `/` |
 | Cinematic Mode (Hide HUD) | `F1` |
 | Instant PNG Screenshot | `F2` |
-| Debug & Telemetry Overlay (FPS, chunks, workers, target block) | `F3` |
+| Debug Overlay v1.7.0 (FPS, chunks, workers, FOV, gamerules, target block) | `F3` |
 | Camera (1st / 3rd Person) | `F5` |
 | Zoom | `Z` or `C` |
 | Mute Audio | `N` |
-| Pause & Graphics Settings | `Esc` |
+| Pause, Difficulty, Game Rules & Graphics Settings | `Esc` |
 
 Full mobile touch controls are also built in.
+
+---
+
+## Slash Commands (`/`)
+
+Press `T` or `/` to open chat with `Tab` autocomplete, live hints, and `↑`/`↓` command history:
+
+| Command | Description |
+| --- | --- |
+| `/help` | List all available commands |
+| `/gamerule <rule> [true\|false]` | Toggle `keepInventory`, `doDaylightCycle`, `doWeatherCycle`, or `doMobSpawning` |
+| `/difficulty <peaceful\|easy\|normal\|hard>` | Change world difficulty |
+| `/gamemode <survival\|creative>` | Switch game mode |
+| `/time <dawn\|day\|sunset\|night>` · `/day` · `/night` | Set time of day |
+| `/weather <clear\|rain\|snow>` | Set world weather |
+| `/tp <x> <y> <z>` · `/spawn` | Teleport to coordinates or return to spawn |
+| `/give <item> [count]` | Give a block or item |
+| `/summon <mob>` · `/raid` | Spawn a mob or start a pillager raid |
+| `/dim <overworld\|nether\|end>` | Switch dimension |
+| `/waypoint <name>` · `/locate` | Save a waypoint or locate nearest structures |
+| `/heal` · `/seed` · `/clear` | Restore health/hunger, show world seed, or clear chat |
 
 ---
 
@@ -104,13 +126,13 @@ docker compose up --build
 
 ### Verification & Benchmarks
 ```bash
-npm run check:all   # Full quality gate: TypeScript, Firestore rules, tests, benchmark, build & bundle budgets
+npm run check:all   # Full quality gate: TypeScript, 154+ tests, Firestore rules, benchmark, build, bundle budgets, PWA/SEO & version parity
 npm run check       # CI gate: TypeScript, Firestore rules, all unit & HTTP/WS tests, production build
-npm test            # Run all unit & live HTTP/WebSocket integration tests (node:test via tsx)
+npm test            # Run all 154+ unit & live HTTP/WebSocket integration tests (node:test via tsx)
 npm run bench       # Run deterministic Voxel World, Greedy Mesher & Minimap throughput benchmarks
 npm run typecheck   # TypeScript type checking (tsc --noEmit)
 npm run lint:rules  # Firestore security rules audit (ESLint)
-npm run build       # Production Vite bundle build
+npm run build       # Production Vite 8 / Rolldown bundle build
 ```
 
 ---
