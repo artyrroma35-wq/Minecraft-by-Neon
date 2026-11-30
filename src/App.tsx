@@ -14,6 +14,9 @@ const AnvilModal = lazy(() => import('./components/AnvilModal').then((m) => ({ d
 const BeaconModal = lazy(() => import('./components/BeaconModal').then((m) => ({ default: m.BeaconModal })));
 const ChatConsole = lazy(() => import('./components/ChatConsole').then((m) => ({ default: m.ChatConsole })));
 const ChestModal = lazy(() => import('./components/ChestModal').then((m) => ({ default: m.ChestModal })));
+const ControlsModal = lazy(() =>
+  import('./components/ControlsModal').then((m) => ({ default: m.ControlsModal })),
+);
 const DebugOverlay = lazy(() =>
   import('./components/DebugOverlay').then((m) => ({ default: m.DebugOverlay })),
 );
@@ -80,6 +83,12 @@ import { EnchantOption } from './game/enchanting';
 import { createRaidState } from './game/expansions';
 import { formatScreenshotFilename } from './game/debugHud';
 import {
+  BLOCK_INSPECTOR_PREF_STORAGE_KEY,
+  parseBlockInspectorPref,
+  serializeBlockInspectorPref,
+} from './game/blockInspector';
+import type { DifficultyId } from './game/difficulty';
+import {
   COORDS_PREF_STORAGE_KEY,
   parseCoordsVisiblePref,
   serializeCoordsVisiblePref,
@@ -105,6 +114,7 @@ function detectMobileDevice(): boolean {
 const INITIAL_HUD: HudSnapshot = {
   appState: 'title',
   mode: 'survival',
+  difficulty: 'normal',
   dimension: 'overworld',
   graphicsQuality: 'high',
   shaderPackEnabled: true,
@@ -162,6 +172,7 @@ const INITIAL_HUD: HudSnapshot = {
   activeEnchantBookshelves: 0,
   damageFlash: 0,
   pointerLocked: false,
+  targetBlockId: null,
   targetBlockName: null,
   targetBlockPos: null,
   targetInteractionHint: null,
@@ -228,11 +239,22 @@ export default function App() {
   const [cinematicHudHidden, setCinematicHudHidden] = useState<boolean>(false);
   const [screenshotFlash, setScreenshotFlash] = useState<boolean>(false);
   const [worldsOpen, setWorldsOpen] = useState<boolean>(false);
+  const [controlsOpen, setControlsOpen] = useState<boolean>(false);
   const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
   const [activeWorldName, setActiveWorldName] = useState<string | null>(null);
   const [coordsVisible, setCoordsVisible] = useState<boolean>(() => {
     try {
       return parseCoordsVisiblePref(window.localStorage.getItem(COORDS_PREF_STORAGE_KEY), true);
+    } catch {
+      return true;
+    }
+  });
+  const [blockInspectorVisible, setBlockInspectorVisible] = useState<boolean>(() => {
+    try {
+      return parseBlockInspectorPref(
+        window.localStorage.getItem(BLOCK_INSPECTOR_PREF_STORAGE_KEY),
+        true,
+      );
     } catch {
       return true;
     }
@@ -308,6 +330,29 @@ export default function App() {
     });
   }, []);
 
+  const handleToggleBlockInspector = useCallback(() => {
+    setBlockInspectorVisible((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(
+          BLOCK_INSPECTOR_PREF_STORAGE_KEY,
+          serializeBlockInspectorPref(next),
+        );
+      } catch {
+        // Ignore storage quota / privacy restrictions
+      }
+      return next;
+    });
+  }, []);
+
+  const handleOpenControls = useCallback(() => {
+    setControlsOpen(true);
+  }, []);
+
+  const handleCloseControls = useCallback(() => {
+    setControlsOpen(false);
+  }, []);
+
   const handleQuickScreenshot = useCallback(async () => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -373,6 +418,19 @@ export default function App() {
   }, [worldsOpen]);
 
   useEffect(() => {
+    if (!controlsOpen) return;
+    const onEscapeControls = (e: KeyboardEvent) => {
+      if (e.code === 'Escape' || e.code === 'KeyH') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setControlsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEscapeControls, true);
+    return () => window.removeEventListener('keydown', onEscapeControls, true);
+  }, [controlsOpen]);
+
+  useEffect(() => {
     const onResize = () => {
       const mobile = detectMobileDevice();
       if (!manualTouchPrefRef.current) {
@@ -387,6 +445,11 @@ export default function App() {
       if (e.code === 'KeyB') {
         manualMinimapPrefRef.current = true;
         setMinimapVisible((v) => !v);
+      } else if (e.code === 'KeyH') {
+        if (!hudRef.current.chatOpen && (hudRef.current.appState === 'playing' || hudRef.current.appState === 'paused')) {
+          e.preventDefault();
+          setControlsOpen((v) => !v);
+        }
       } else if (e.code === 'F1') {
         e.preventDefault();
         setCinematicHudHidden((v) => !v);
@@ -505,8 +568,8 @@ export default function App() {
     return engineRef.current?.getMinimapData() ?? null;
   }, []);
 
-  const handleStart = useCallback((mode: GameMode, seed: string) => {
-    engineRef.current?.startGame(mode, seed);
+  const handleStart = useCallback((mode: GameMode, seed: string, difficulty: DifficultyId) => {
+    engineRef.current?.startGame(mode, seed, difficulty);
   }, []);
 
   const handleContinue = useCallback(() => {
@@ -639,6 +702,10 @@ export default function App() {
 
   const handleChangeMode = useCallback((mode: GameMode) => {
     engineRef.current?.setGameMode(mode);
+  }, []);
+
+  const handleChangeDifficulty = useCallback((difficulty: DifficultyId) => {
+    engineRef.current?.setDifficulty(difficulty);
   }, []);
 
   const handleSetTime = useCallback((preset: 'dawn' | 'day' | 'sunset' | 'night') => {
@@ -839,6 +906,7 @@ export default function App() {
         <TitleScreen
           initialMode={hud.mode}
           initialSeed={hud.seed}
+          initialDifficulty={hud.difficulty}
           hasSave={saveExists}
           onStart={handleStart}
           onContinue={handleContinue}
@@ -879,6 +947,7 @@ export default function App() {
             touchControlsEnabled={touchControlsEnabled}
             minimapVisible={minimapVisible}
             coordsVisible={coordsVisible}
+            blockInspectorVisible={blockInspectorVisible}
             getMinimapData={getMinimapData}
             onToggleTouchControls={handleToggleTouchControls}
             onToggleCameraView={handleToggleCameraView}
@@ -1179,10 +1248,13 @@ export default function App() {
           touchControlsEnabled={touchControlsEnabled}
           minimapVisible={minimapVisible}
           coordsVisible={coordsVisible}
+          blockInspectorVisible={blockInspectorVisible}
           onToggleTouchControls={handleToggleTouchControls}
           onToggleCameraView={handleToggleCameraView}
           onToggleMinimap={handleToggleMinimap}
           onToggleCoords={handleToggleCoords}
+          onToggleBlockInspector={handleToggleBlockInspector}
+          onOpenControls={handleOpenControls}
           onOpenWorldMap={handleOpenWorldMap}
           onOpenAdvancements={handleOpenAdvancements}
           onOpenWorlds={handleOpenWorlds}
@@ -1195,6 +1267,7 @@ export default function App() {
           onResume={handleResume}
           onSave={handleSave}
           onChangeMode={handleChangeMode}
+          onChangeDifficulty={handleChangeDifficulty}
           onSetTime={handleSetTime}
           onChangeGraphicsQuality={handleChangeGraphicsQuality}
           onChangeShaderMode={handleChangeShaderMode}
@@ -1230,6 +1303,8 @@ export default function App() {
             onClose={handleCloseWorlds}
           />
         )}
+
+        {controlsOpen && <ControlsModal onClose={handleCloseControls} />}
       </Suspense>
     </main>
   );

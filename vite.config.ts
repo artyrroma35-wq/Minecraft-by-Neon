@@ -83,8 +83,18 @@ export default defineConfig(({mode}) => {
               },
               {
                 name: 'game-catalog',
-                test: /src[\\/]game[\\/](blocks|crafting)\.ts$/,
+                test: /src[\\/]game[\\/](blocks|crafting|i18n)\.ts$/,
                 priority: 20,
+              },
+              {
+                name: 'game-worldgen',
+                test: /src[\\/](game[\\/](world|noise|dimensions|distantHorizons|geoWorld|lighting)|engine[\\/]distantHorizons)\.ts$/,
+                priority: 18,
+              },
+              {
+                name: 'game-entities',
+                test: /src[\\/]engine[\\/](mobs|sky|particles|audio|postProcessing)\.ts$/,
+                priority: 18,
               },
             ],
           },

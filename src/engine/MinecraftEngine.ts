@@ -123,6 +123,14 @@ import {
   isMusicDisc,
 } from '../game/jukebox';
 import { isRailBlock } from '../game/rails';
+import {
+  DIFFICULTY_STORAGE_KEY,
+  type DifficultyId,
+  getDifficultyConfig,
+  parseStoredDifficulty,
+  scaleHungerDrain,
+  scaleIncomingDamage,
+} from '../game/difficulty';
 import { executeTrade, TradeOffer } from '../game/trading';
 import { BiomeType, CHUNK_SIZE, SEA_LEVEL, VoxelWorld, WorldModification, worldToChunk } from '../game/world';
 import { AudioManager } from './audio';
@@ -254,6 +262,7 @@ export type CameraView = 'first' | 'third';
 export interface HudSnapshot {
   appState: AppState;
   mode: GameMode;
+  difficulty: DifficultyId;
   dimension: DimensionId;
   graphicsQuality: GraphicsQuality;
   shaderPackEnabled: boolean;
@@ -318,6 +327,7 @@ export interface HudSnapshot {
   activeEnchantBookshelves: number;
   damageFlash: number;
   pointerLocked: boolean;
+  targetBlockId: BlockId | null;
   targetBlockName: string | null;
   targetBlockPos: { x: number; y: number; z: number } | null;
   targetInteractionHint: string | null;
@@ -613,6 +623,16 @@ export class MinecraftEngine {
   // Game state
   private appState: AppState = 'title';
   private mode: GameMode = 'survival';
+  private difficulty: DifficultyId = (() => {
+    try {
+      return parseStoredDifficulty(
+        typeof window !== 'undefined' ? window.localStorage.getItem(DIFFICULTY_STORAGE_KEY) : null,
+        'normal',
+      );
+    } catch {
+      return 'normal';
+    }
+  })();
   private player: PlayerPhysicsState;
   private customSpawn: { x: number; y: number; z: number } | null = null;
   private hp = 20;
@@ -1271,8 +1291,11 @@ export class MinecraftEngine {
     }
   }
 
-  startGame(mode?: GameMode, seed?: string): void {
+  startGame(mode?: GameMode, seed?: string, difficulty?: DifficultyId): void {
     if (mode) this.mode = mode;
+    if (difficulty) {
+      this.setDifficulty(difficulty, false);
+    }
     if (seed && seed !== this.world.seed) {
       this.resetWorldWithSeed(seed, this.mode);
     } else if (this.appState === 'title') {
@@ -1282,12 +1305,34 @@ export class MinecraftEngine {
       this.oxygen = this.maxOxygen;
     }
 
+    if (!getDifficultyConfig(this.difficulty).hostilesAllowed) {
+      this.mobs.despawnHostiles();
+    }
+
     this.clearAllInputs();
     this.usingCraftingTable = false;
     this.appState = 'playing';
     this.viewmodelGroup.visible = true;
     this.syncDocumentState();
     this.requestPointerLockSafe();
+    this.emitHud(true);
+  }
+
+  setDifficulty(next: DifficultyId, announce = true): void {
+    this.difficulty = next;
+    try {
+      window.localStorage.setItem(DIFFICULTY_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage quota restrictions
+    }
+    const cfg = getDifficultyConfig(next);
+    if (!cfg.hostilesAllowed) {
+      this.mobs.despawnHostiles();
+      this.hunger = this.maxHunger;
+    }
+    if (announce) {
+      this.showToast(`Сложность: ${cfg.labelRu}`);
+    }
     this.emitHud(true);
   }
 
@@ -2002,6 +2047,9 @@ export class MinecraftEngine {
       setGameMode: (mode) => {
         this.setGameMode(mode);
       },
+      setDifficulty: (diff) => {
+        this.setDifficulty(diff, false);
+      },
       healPlayer: () => {
         this.hp = this.maxHp;
         this.hunger = this.maxHunger;
@@ -2706,6 +2754,7 @@ export class MinecraftEngine {
     return {
       seed: this.world.seed,
       mode: this.mode,
+      difficulty: this.difficulty,
       player: {
         x: this.player.x,
         y: this.player.y,
@@ -2767,6 +2816,9 @@ export class MinecraftEngine {
       }
       if (data.weather === 'rain' || data.weather === 'snow' || data.weather === 'clear') {
         this.sky.setWeather(data.weather, true);
+      }
+      if (data.difficulty) {
+        this.setDifficulty(parseStoredDifficulty(data.difficulty, this.difficulty), false);
       }
       this.hp = data.hp ?? 20;
       this.hunger = data.hunger ?? 20;
@@ -5148,9 +5200,10 @@ export class MinecraftEngine {
     }
   }
 
-  private damagePlayer(amount: number, bypassArmor = false): void {
+  private damagePlayer(amount: number, bypassArmor = false, isHostileSource = false): void {
     if (this.mode === 'creative' || amount <= 0 || this.appState !== 'playing') return;
-    let finalDamage = amount;
+    let finalDamage = scaleIncomingDamage(amount, this.difficulty, isHostileSource);
+    if (finalDamage <= 0) return;
 
     // Active Shield blocking (main hand or offhand) reduces non-environmental attacks by 70%
     const hasShield = this.getHeldItem() === BlockId.Shield || this.offhandSlot?.id === BlockId.Shield;
@@ -5710,15 +5763,30 @@ export class MinecraftEngine {
 
     // Survival hunger, natural regen, and underwater oxygen
     if (this.mode === 'survival' && activePlay) {
-      this.hungerDrainDist += stepDist * (this.player.sprinting ? 1.8 : 0.7);
-      if (this.hungerDrainDist >= 38) {
+      const diffCfg = getDifficultyConfig(this.difficulty);
+      if (diffCfg.hungerDrainMultiplier <= 0) {
+        this.hunger = this.maxHunger;
         this.hungerDrainDist = 0;
-        this.hunger = Math.max(0, this.hunger - 1);
+      } else {
+        this.hungerDrainDist += scaleHungerDrain(
+          stepDist * (this.player.sprinting ? 1.8 : 0.7),
+          this.difficulty,
+        );
+        if (this.hungerDrainDist >= 38) {
+          this.hungerDrainDist = 0;
+          this.hunger = Math.max(0, this.hunger - 1);
+        }
       }
 
-      if (this.hunger >= 16 && this.hp < this.maxHp) {
+      const regenInterval =
+        diffCfg.peacefulRegenIntervalSec > 0
+          ? diffCfg.peacefulRegenIntervalSec
+          : this.hunger >= 16
+            ? 4.0
+            : 0;
+      if (regenInterval > 0 && this.hp < this.maxHp) {
         this.regenTimer += dt;
-        if (this.regenTimer >= 4.0) {
+        if (this.regenTimer >= regenInterval) {
           this.regenTimer = 0;
           this.hp = Math.min(this.maxHp, this.hp + 1);
         }
@@ -5973,6 +6041,7 @@ export class MinecraftEngine {
     this.streamChunks();
 
     this.camera.getWorldDirection(_camDir);
+    const peacefulMode = !getDifficultyConfig(this.difficulty).hostilesAllowed;
     const mobResult = this.mobs.update(
       dt,
       this.world,
@@ -5982,6 +6051,7 @@ export class MinecraftEngine {
       this.dimension !== 'overworld' ? true : this.sky.isNight(),
       this.mode === 'creative',
       { x: _camDir.x, y: _camDir.y, z: _camDir.z },
+      peacefulMode,
     );
     this.activeBoss = mobResult.activeBoss;
     if (mobResult.creeperHiss) this.sound.playCreeperHiss();
@@ -6033,7 +6103,7 @@ export class MinecraftEngine {
       this.totemFlash = Math.max(0, this.totemFlash - dt * 0.72);
     }
     if (mobResult.playerDamage > 0) {
-      this.damagePlayer(mobResult.playerDamage);
+      this.damagePlayer(mobResult.playerDamage, false, true);
     }
     if (mobResult.slainByEnvironment.length > 0) {
       for (const slain of mobResult.slainByEnvironment) {
@@ -6257,7 +6327,7 @@ export class MinecraftEngine {
         ? this.statusEffects.map((e) => `${e.id}:${Math.ceil(e.remainingSec)}`).join(',')
         : '';
 
-    const sig = `${this.appState}|${this.mode}|${this.dimension}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockSig}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}|${this.unlockedAdvancements.size}`;
+    const sig = `${this.appState}|${this.mode}|${this.difficulty}|${this.dimension}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockSig}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}|${this.unlockedAdvancements.size}`;
 
     // Skip React re-render completely on periodic 10Hz ticks when zero visible HUD fields changed!
     if (!immediate && sig === this.lastHudSignature) {
@@ -6307,6 +6377,7 @@ export class MinecraftEngine {
     this.onHudUpdate({
       appState: this.appState,
       mode: this.mode,
+      difficulty: this.difficulty,
       dimension: this.dimension,
       graphicsQuality: this.graphicsQuality,
       shaderPackEnabled: this.shaderPackEnabled,
@@ -6375,6 +6446,7 @@ export class MinecraftEngine {
       activeEnchantBookshelves: this.activeEnchantBookshelves,
       damageFlash: this.damageFlash,
       pointerLocked: this.pointerLocked,
+      targetBlockId: this.currentTarget ? this.currentTarget.blockId : null,
       targetBlockName: this.currentTarget ? tItemName(this.currentTarget.blockId) : null,
       targetBlockPos: this.currentTarget
         ? { x: this.currentTarget.x, y: this.currentTarget.y, z: this.currentTarget.z }

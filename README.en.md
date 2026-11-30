@@ -19,7 +19,7 @@
 
 ---
 
-Three playable dimensions (**Overworld**, **The Nether**, and **The End** with the Ender Dragon boss fight), procedural **authentic 16×16 Minecraft pixel-art** LabPBR texture atlas, **Vibrant Visuals (Shaders+)** rendering, up to **32-chunk Distant Horizons LOD** draw distance, multi-threaded **Web Worker** Greedy Meshing, local Multi-World Manager, customizable FOV/sensitivity/auto-jump controls, cooperative **WebSocket multiplayer**, PostgreSQL cloud saves, and real-world coordinate terrain generation via Google Maps.
+Three playable dimensions (**Overworld**, **The Nether**, and **The End** with the Ender Dragon boss fight), procedural **32×32 Faithful Minecraft** LabPBR texture atlas, **Vibrant Visuals (Shaders+)** rendering, up to **32-chunk Distant Horizons LOD** draw distance, multi-threaded **Web Worker** Greedy Meshing, 4-tier difficulty (**Peaceful / Easy / Normal / Hard**), WAILA target block inspector, one-click backpack sorting & bulk crafting, local Multi-World Manager, customizable FOV/sensitivity/auto-jump controls, cooperative **WebSocket multiplayer**, PostgreSQL cloud saves, and real-world coordinate terrain generation via Google Maps.
 
 ---
 
@@ -49,6 +49,8 @@ Three playable dimensions (**Overworld**, **The Nether**, and **The End** with t
 - **Deep Sandbox Mechanics**: Crafting table, furnace, anvil, enchanting table, smithing table (Netherite), beacon pyramids & auras, redstone circuits & sculk sensors, rails, minecarts, boats, rideable horses, campfires, jukebox music discs, farming, fishing, villager trading, pillager raids, and mobs.
 - **Real-World Geo Terrain**: Generate voxel landscapes and 3D landmarks from real coordinates using Google Maps (`geoWorld.ts`).
 - **Multi-World Manager & Offline Export**: Store unlimited named world slots locally in IndexedDB (with automatic legacy save migration) and export/import portable `.mcworld.json` archives.
+- **4-Tier Difficulty & `/difficulty`**: Full **Peaceful, Easy, Normal, and Hard** support with hostile mob suppression & rapid regeneration on Peaceful, scaled combat damage & hunger drain, selectable on the Title Screen, in Pause, and via `/difficulty`.
+- **WAILA Block Inspector & Smart Inventory**: Top-center target block inspector (icon, coordinates, optimal tool indicator & break time), one-click backpack stack consolidation & sorting (preserving hotbar `1–9`), `×N` bulk quick-crafting, live item durability/stats/enchantment strip, and Controls Guide (`H`).
 - **Camera & Controls Customization**: Persistent **FOV (60°–110°)**, **mouse sensitivity (25%–200%)**, **invert-Y**, and **auto-jump** settings in the pause menu (`playerSettings.ts`).
 - **3D Spatial Stereo Audio**: Procedural Web Audio synthesizer with distance rolloff and stereo panning (`StereoPannerNode`) for explosions and world events.
 - **Multiplayer & Cloud Persistence**: Express + WebSocket (`/ws`) cooperative rooms with 30s ping/pong heartbeat & graceful shutdown, PostgreSQL + Drizzle ORM cloud saves, strict default-deny `firestore.rules`, rate limiting, and hardened security headers.
@@ -71,6 +73,7 @@ Three playable dimensions (**Overworld**, **The Nether**, and **The End** with t
 | Inventory & Crafting | `E` |
 | World Map & Waypoints | `M` |
 | Advancements Journal (29 Goals) | `L` |
+| Controls & Commands Quick Guide | `H` |
 | Chat & Commands (`Tab` autocomplete, `↑`/`↓` history) | `T` or `/` |
 | Cinematic Mode (Hide HUD) | `F1` |
 | Instant PNG Screenshot | `F2` |

@@ -25,6 +25,12 @@ import {
   RECIPES,
 } from '../game/crafting';
 import { tItemName } from '../game/i18n';
+import {
+  computeMaxCraftableBatches,
+  describeInventoryStack,
+  quickCraftMaxRecipe,
+  sortAndConsolidateBackpack,
+} from '../game/inventorySort';
 import { GameMode } from '../engine/MinecraftEngine';
 import { ItemIcon } from './ItemIcon';
 
@@ -99,6 +105,7 @@ export function InventoryModal({
   const [recipeQuery, setRecipeQuery] = useState('');
   const [creativeQuery, setCreativeQuery] = useState('');
   const [cursorStack, setCursorStack] = useState<ItemStack | null>(null);
+  const [hoveredStack, setHoveredStack] = useState<ItemStack | null>(null);
   const [expandTo3x3, setExpandTo3x3] = useState(usingCraftingTable);
 
   const armorTotals = useMemo(() => computeArmorTotals(armor), [armor]);
@@ -381,6 +388,21 @@ export function InventoryModal({
       onUpdateInventory(nextInv);
     }
   };
+
+  const handleQuickCraftMax = (recipe: CraftingRecipe) => {
+    const nextInv = cloneInv();
+    if (quickCraftMaxRecipe(nextInv, recipe, hasTableAccess) > 0) {
+      onUpdateInventory(nextInv);
+    }
+  };
+
+  const handleSortBackpack = () => {
+    const sorted = sortAndConsolidateBackpack(inventory);
+    onUpdateInventory(sorted);
+  };
+
+  const inspectedStack = cursorStack ?? hoveredStack;
+  const inspectedInfo = useMemo(() => describeInventoryStack(inspectedStack), [inspectedStack]);
 
   return (
     <div
@@ -672,11 +694,55 @@ export function InventoryModal({
                 </button>
               </div>
 
+              {/* Live Item Tooltip / Inspector Strip */}
+              <div
+                className="min-h-[38px] px-2.5 py-1.5 bg-[#20242c] border-2 border-[#4b5563] text-white flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]"
+                data-testid="inventory-item-inspector"
+              >
+                {inspectedInfo ? (
+                  <>
+                    <span className="font-pixel text-[#fef08a]">{inspectedInfo.title}</span>
+                    <span className="text-[10px] text-white/60">({inspectedInfo.categoryLabel})</span>
+                    {inspectedInfo.stats.map((st) => (
+                      <span key={st} className="font-mono-num text-[10px] text-[#86efac]">
+                        {st}
+                      </span>
+                    ))}
+                    {inspectedInfo.durabilityText && (
+                      <span
+                        className={`font-mono-num text-[10px] ${
+                          (inspectedInfo.durabilityPct ?? 100) <= 25 ? 'text-[#fca5a5]' : 'text-[#93c5fd]'
+                        }`}
+                      >
+                        {inspectedInfo.durabilityText}
+                      </span>
+                    )}
+                    {inspectedInfo.enchants.map((en) => (
+                      <span key={en} className="font-mono-num text-[10px] text-[#d8b4fe]">
+                        ✦ {en}
+                      </span>
+                    ))}
+                  </>
+                ) : (
+                  <span className="text-[10px] text-white/55">
+                    Наведите на слот для характеристик · Shift/ПКМ по броне — надеть
+                  </span>
+                )}
+              </div>
+
               {/* Main 27-slot Inventory + 9-slot Hotbar */}
               <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="font-pixel text-xs text-[#3b3b3b]">Рюкзак</span>
-                  <span className="text-[10px] text-[#4f4f4f]">Shift или ПКМ по броне — надеть</span>
+                  <button
+                    type="button"
+                    data-testid="sort-backpack-btn"
+                    onClick={handleSortBackpack}
+                    className="mc-btn px-2.5 py-1 font-pixel text-[10px] cursor-pointer whitespace-nowrap"
+                    title="Объединить стаки и упорядочить рюкзак по категориям (панель 1–9 не затрагивается)"
+                  >
+                    Сортировать
+                  </button>
                 </div>
                 <div className="grid grid-cols-9 gap-1">
                   {Array.from({ length: INVENTORY_SIZE - HOTBAR_SIZE }, (_, i) => {
@@ -687,6 +753,9 @@ export function InventoryModal({
                         key={idx}
                         type="button"
                         onClick={(e) => handleInventorySlotClick(idx, false, e.shiftKey)}
+                        onMouseEnter={() => setHoveredStack(slot ?? null)}
+                        onFocus={() => setHoveredStack(slot ?? null)}
+                        onMouseLeave={() => setHoveredStack(null)}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           handleInventorySlotClick(idx, true, e.shiftKey);
@@ -718,6 +787,9 @@ export function InventoryModal({
                         key={idx}
                         type="button"
                         onClick={(e) => handleInventorySlotClick(idx, false, e.shiftKey)}
+                        onMouseEnter={() => setHoveredStack(slot ?? null)}
+                        onFocus={() => setHoveredStack(slot ?? null)}
+                        onMouseLeave={() => setHoveredStack(null)}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           handleInventorySlotClick(idx, true, e.shiftKey);
@@ -768,6 +840,10 @@ export function InventoryModal({
               <div className="flex flex-col gap-1.5 overflow-y-auto pr-0.5 flex-1">
                 {sortedRecipes.map((recipe) => {
                   const craftable = canQuickCraft(inventory, recipe, hasTableAccess);
+                  const maxBatches = craftable
+                    ? computeMaxCraftableBatches(inventory, recipe, hasTableAccess)
+                    : 0;
+                  const maxProduced = maxBatches * recipe.output.count;
                   const reqs = Array.from(getRecipeIngredients(recipe).entries());
                   const reqText = reqs
                     .map(([id, cnt]) => `${cnt}× ${tItemName(id)}`)
@@ -775,27 +851,45 @@ export function InventoryModal({
                   const outName = tItemName(recipe.output.id);
 
                   return (
-                    <button
+                    <div
                       key={recipe.id}
-                      type="button"
-                      disabled={!craftable}
-                      onClick={() => handleQuickCraft(recipe)}
-                      aria-label={`Скрафтить ${outName}`}
-                      title={craftable ? `Нажмите, чтобы быстро скрафтить: ${outName}` : `Нужно: ${reqText}`}
-                      className={`flex items-center gap-2 p-1.5 text-left border-2 transition-colors ${
+                      className={`flex items-stretch gap-1 border-2 transition-colors ${
                         craftable
-                          ? 'bg-[#d8e6d2] border-[#3d702c] hover:bg-[#c4deb9] cursor-pointer text-[#1d2b18]'
-                          : 'bg-[#9a9a9a] border-[#666666] opacity-70 cursor-not-allowed text-[#3b3b3b]'
+                          ? 'bg-[#d8e6d2] border-[#3d702c] text-[#1d2b18]'
+                          : 'bg-[#9a9a9a] border-[#666666] opacity-70 text-[#3b3b3b]'
                       }`}
                     >
-                      <div className="w-8 h-8 shrink-0 mc-slot flex items-center justify-center">
-                        <ItemIcon id={recipe.output.id} count={recipe.output.count} size={24} />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="font-pixel text-[11px] truncate">{outName}</div>
-                        <div className="text-[10px] truncate opacity-85">{reqText}</div>
-                      </div>
-                    </button>
+                      <button
+                        type="button"
+                        disabled={!craftable}
+                        onClick={() => handleQuickCraft(recipe)}
+                        aria-label={`Скрафтить ${outName}`}
+                        title={craftable ? `Нажмите, чтобы быстро скрафтить: ${outName}` : `Нужно: ${reqText}`}
+                        className={`flex-1 min-w-0 flex items-center gap-2 p-1.5 text-left ${
+                          craftable ? 'hover:bg-[#c4deb9] cursor-pointer' : 'cursor-not-allowed'
+                        }`}
+                      >
+                        <div className="w-8 h-8 shrink-0 mc-slot flex items-center justify-center">
+                          <ItemIcon id={recipe.output.id} count={recipe.output.count} size={24} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-pixel text-[11px] truncate">{outName}</div>
+                          <div className="text-[10px] truncate opacity-85">{reqText}</div>
+                        </div>
+                      </button>
+                      {craftable && maxBatches > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleQuickCraftMax(recipe)}
+                          data-testid={`quick-craft-max-${recipe.id}`}
+                          aria-label={`Скрафтить максимум ${outName} (${maxProduced} шт.)`}
+                          title={`Скрафтить сразу ${maxProduced} шт.`}
+                          className="px-2 font-pixel text-[10px] bg-[#3d702c] hover:bg-[#2f5a21] text-white cursor-pointer shrink-0 border-l-2 border-[#2a4f1e]"
+                        >
+                          ×{maxProduced}
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>

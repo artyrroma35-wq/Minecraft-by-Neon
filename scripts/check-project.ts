@@ -1,6 +1,7 @@
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 const MAX_WORKER_BYTES = 133_120; // 130 KB
 const MAX_INDEX_BYTES = 696_320; // 680 KB
@@ -10,8 +11,42 @@ function runStep(title: string, command: string): void {
   execSync(command, { stdio: 'inherit' });
 }
 
+function verifyManifest(): void {
+  const manifestPath = path.resolve('public/manifest.webmanifest');
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error('public/manifest.webmanifest is missing');
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+  for (const key of ['name', 'short_name', 'start_url', 'display']) {
+    if (typeof manifest[key] !== 'string' || String(manifest[key]).trim().length === 0) {
+      throw new Error(`public/manifest.webmanifest is missing required string field "${key}"`);
+    }
+  }
+}
+
+function verifyMarkdownLocalLinks(files: string[]): number {
+  let checked = 0;
+  const linkPattern = /!?\[[^\]]*\]\(([^)]+)\)/g;
+  for (const file of files) {
+    const absFile = path.resolve(file);
+    if (!fs.existsSync(absFile)) continue;
+    const content = fs.readFileSync(absFile, 'utf8');
+    let match: RegExpExecArray | null;
+    while ((match = linkPattern.exec(content)) !== null) {
+      const target = match[1].split('#')[0].split('?')[0].trim();
+      if (!target || /^(https?:|mailto:|data:)/i.test(target)) continue;
+      const resolved = path.resolve(path.dirname(absFile), target);
+      if (!fs.existsSync(resolved)) {
+        throw new Error(`Broken local link in ${file}: "${target}" does not exist on disk`);
+      }
+      checked++;
+    }
+  }
+  return checked;
+}
+
 function verifyBuildBudgetsAndHygiene(): void {
-  console.log('\n▶ Checking production bundle budgets & public/ hygiene');
+  console.log('\n▶ Checking production bundle budgets, PWA manifest, docs links & public/ hygiene');
   const distAssetsDir = path.resolve('dist/assets');
   const assets = fs.readdirSync(distAssetsDir);
   const workerFile = assets.find((f) => f.startsWith('chunkWorker-') && f.endsWith('.js'));
@@ -20,14 +55,18 @@ function verifyBuildBudgetsAndHygiene(): void {
   if (!workerFile) throw new Error('chunkWorker-*.js bundle is missing from dist/assets');
   if (!indexFile) throw new Error('index-*.js bundle is missing from dist/assets');
 
-  const workerBytes = fs.statSync(path.join(distAssetsDir, workerFile)).size;
-  const indexBytes = fs.statSync(path.join(distAssetsDir, indexFile)).size;
+  const workerRaw = fs.readFileSync(path.join(distAssetsDir, workerFile));
+  const indexRaw = fs.readFileSync(path.join(distAssetsDir, indexFile));
+  const workerBytes = workerRaw.length;
+  const indexBytes = indexRaw.length;
+  const workerGzipKb = (gzipSync(workerRaw).length / 1024).toFixed(1);
+  const indexGzipKb = (gzipSync(indexRaw).length / 1024).toFixed(1);
 
   console.log(
-    `  • ${workerFile}: ${(workerBytes / 1024).toFixed(1)} KB (budget <= ${(MAX_WORKER_BYTES / 1024).toFixed(0)} KB)`,
+    `  • ${workerFile}: ${(workerBytes / 1024).toFixed(1)} KB (${workerGzipKb} KB gzip, budget <= ${(MAX_WORKER_BYTES / 1024).toFixed(0)} KB)`,
   );
   console.log(
-    `  • ${indexFile}: ${(indexBytes / 1024).toFixed(1)} KB (budget <= ${(MAX_INDEX_BYTES / 1024).toFixed(0)} KB)`,
+    `  • ${indexFile}: ${(indexBytes / 1024).toFixed(1)} KB (${indexGzipKb} KB gzip, budget <= ${(MAX_INDEX_BYTES / 1024).toFixed(0)} KB)`,
   );
 
   if (workerBytes > MAX_WORKER_BYTES) {
@@ -53,6 +92,9 @@ function verifyBuildBudgetsAndHygiene(): void {
     }
   }
 
+  verifyManifest();
+  const checkedLinks = verifyMarkdownLocalLinks(['README.md', 'README.en.md']);
+
   // Enforce version parity across package.json, CHANGELOG.md, and DebugOverlay.tsx
   const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as { version: string };
   const changelog = fs.readFileSync(path.resolve('CHANGELOG.md'), 'utf8');
@@ -64,7 +106,9 @@ function verifyBuildBudgetsAndHygiene(): void {
     throw new Error(`DebugOverlay.tsx version banner is out of sync with package.json (v${pkg.version})`);
   }
 
-  console.log(`  ✓ Bundle budgets, lazy loading, public/ hygiene, and v${pkg.version} parity passed!`);
+  console.log(
+    `  ✓ Bundle budgets, PWA manifest, ${checkedLinks} README links, lazy loading, public/ hygiene, and v${pkg.version} parity passed!`,
+  );
 }
 
 function main(): void {

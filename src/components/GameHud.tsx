@@ -1,7 +1,9 @@
 import { memo } from 'react';
 import { BEACON_EFFECTS } from '../game/beacon';
+import { inspectTargetBlock } from '../game/blockInspector';
 import { BlockId } from '../game/blocks';
 import { HOTBAR_SIZE } from '../game/crafting';
+import { getEfficiencySpeedMultiplier } from '../game/enchanting';
 import { computeLowHealthUrgency } from '../game/gameplayPolish';
 import { formatCoordinates } from '../game/hudPrefs';
 import { tBeaconEffect, tBiome, tDimension, tEffect, tItemName, tTime } from '../game/i18n';
@@ -19,6 +21,7 @@ interface GameHudProps {
   touchControlsEnabled: boolean;
   minimapVisible: boolean;
   coordsVisible: boolean;
+  blockInspectorVisible: boolean;
   getMinimapData: () => MinimapData | null;
   onToggleTouchControls: () => void;
   onToggleCameraView: () => void;
@@ -145,6 +148,7 @@ export const GameHud = memo(function GameHud({
   touchControlsEnabled,
   minimapVisible,
   coordsVisible,
+  blockInspectorVisible,
   getMinimapData,
   onToggleTouchControls,
   onToggleCameraView,
@@ -169,6 +173,15 @@ export const GameHud = memo(function GameHud({
   const ry = Math.round(hud.y) || 0;
   const rz = Math.round(hud.z) || 0;
   const lowHealthUrgency = computeLowHealthUrgency(hud.hp, hud.maxHp, hud.mode);
+  const targetBlockInfo =
+    blockInspectorVisible && hud.appState === 'playing' && hud.targetBlockId !== null
+      ? inspectTargetBlock(
+          hud.targetBlockId,
+          activeSlot?.id ?? null,
+          hud.mode === 'creative',
+          getEfficiencySpeedMultiplier(activeSlot),
+        )
+      : null;
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none select-none">
@@ -409,6 +422,58 @@ export const GameHud = memo(function GameHud({
                     : '#4ade80',
               }}
             />
+          </div>
+        </div>
+      )}
+
+      {/* Top-Center WAILA / Jade Target Block Inspector */}
+      {targetBlockInfo && !hud.targetMob && !hud.activeBoss && hud.appState === 'playing' && (
+        <div
+          className={`fixed left-1/2 -translate-x-1/2 flex items-center gap-2 px-2.5 py-1.5 pointer-events-none ${
+            hud.raid.active ? 'top-14' : 'top-3'
+          }`}
+          style={{
+            backgroundColor: 'rgba(18, 22, 28, 0.78)',
+            border: '2px solid rgba(255, 255, 255, 0.22)',
+            boxShadow: '0 2px 0 rgba(0, 0, 0, 0.45)',
+          }}
+          data-testid="target-block-inspector"
+        >
+          <div className="w-7 h-7 shrink-0 flex items-center justify-center bg-black/35 border border-white/15">
+            <ItemIcon id={targetBlockInfo.blockId} size={24} showCount={false} />
+          </div>
+          <div className="flex flex-col leading-tight min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="font-pixel text-[11px] text-white mc-text-shadow truncate max-w-[160px] sm:max-w-[210px]">
+                {targetBlockInfo.name}
+              </span>
+              {coordsVisible && hud.targetBlockPos && (
+                <span className="hidden sm:inline font-mono-num text-[10px] text-white/55">
+                  {hud.targetBlockPos.x}, {hud.targetBlockPos.y}, {hud.targetBlockPos.z}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 text-[10px] font-mono-num">
+              <span
+                className={
+                  targetBlockInfo.unbreakable
+                    ? 'text-[#f87171]'
+                    : targetBlockInfo.optimalHeld
+                      ? 'text-[#4ade80]'
+                      : 'text-[#fbbf24]'
+                }
+              >
+                {targetBlockInfo.unbreakable
+                  ? '✕ Неразрушим'
+                  : `${targetBlockInfo.optimalHeld ? '✓ ' : ''}${targetBlockInfo.preferredToolLabel}`}
+              </span>
+              {!targetBlockInfo.unbreakable && (
+                <>
+                  <span className="text-white/40" aria-hidden="true">·</span>
+                  <span className="text-white/80">{targetBlockInfo.breakLabel}</span>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

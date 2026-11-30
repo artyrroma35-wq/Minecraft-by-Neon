@@ -1,4 +1,5 @@
 import { BlockId, ITEMS } from './blocks';
+import { type DifficultyId, parseDifficultyToken } from './difficulty';
 import { getMaxDurability } from './enchanting';
 import type { InventorySlot, ItemStack } from './crafting';
 import { RU_ITEM_NAMES } from './i18n';
@@ -375,6 +376,7 @@ export type ParsedCommand =
   | { type: 'time'; preset: 'day' | 'sunset' | 'night' | 'dawn' }
   | { type: 'weather'; weather: 'clear' | 'rain' | 'snow' }
   | { type: 'gamemode'; mode: 'survival' | 'creative' }
+  | { type: 'difficulty'; difficulty: DifficultyId }
   | { type: 'summon'; mob: string }
   | { type: 'raid' }
   | { type: 'locate'; structure: string }
@@ -505,6 +507,17 @@ export function parseChatCommand(raw: string): ParsedCommand | null {
         return { type: 'gamemode', mode: 'survival' };
       }
       return { type: 'error', message: 'Использование: /gamemode <survival|creative>' };
+    }
+
+    case 'difficulty':
+    case 'diff':
+    case 'сложность': {
+      const diff = parseDifficultyToken(parts[1]);
+      if (diff) return { type: 'difficulty', difficulty: diff };
+      return {
+        type: 'error',
+        message: 'Использование: /difficulty <peaceful|easy|normal|hard>',
+      };
     }
 
     case 'summon': {

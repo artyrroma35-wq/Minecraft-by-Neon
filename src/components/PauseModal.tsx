@@ -1,6 +1,12 @@
 import { GameMode, HudSnapshot } from '../engine/MinecraftEngine';
 import { WeatherType } from '../engine/sky';
 import { AudioChannel } from '../game/audioMixer';
+import {
+  DIFFICULTIES,
+  DIFFICULTY_ORDER,
+  type DifficultyId,
+  getDifficultyConfig,
+} from '../game/difficulty';
 import { GraphicsQuality } from '../game/dimensions';
 import { tTime } from '../game/i18n';
 import type { PlayerSettings } from '../game/playerSettings';
@@ -11,10 +17,13 @@ interface PauseModalProps {
   touchControlsEnabled: boolean;
   minimapVisible: boolean;
   coordsVisible: boolean;
+  blockInspectorVisible: boolean;
   onToggleTouchControls: () => void;
   onToggleCameraView: () => void;
   onToggleMinimap: () => void;
   onToggleCoords: () => void;
+  onToggleBlockInspector: () => void;
+  onOpenControls: () => void;
   onOpenWorldMap: () => void;
   onOpenAdvancements: () => void;
   onOpenWorlds: () => void;
@@ -27,6 +36,7 @@ interface PauseModalProps {
   onResume: () => void;
   onSave: () => void;
   onChangeMode: (mode: GameMode) => void;
+  onChangeDifficulty: (difficulty: DifficultyId) => void;
   onSetTime: (preset: 'dawn' | 'day' | 'sunset' | 'night') => void;
   onChangeGraphicsQuality: (quality: GraphicsQuality) => void;
   onChangeShaderMode: (mode: ShaderMode) => void;
@@ -40,10 +50,13 @@ export function PauseModal({
   touchControlsEnabled,
   minimapVisible,
   coordsVisible,
+  blockInspectorVisible,
   onToggleTouchControls,
   onToggleCameraView,
   onToggleMinimap,
   onToggleCoords,
+  onToggleBlockInspector,
+  onOpenControls,
   onOpenWorldMap,
   onOpenAdvancements,
   onOpenWorlds,
@@ -56,6 +69,7 @@ export function PauseModal({
   onResume,
   onSave,
   onChangeMode,
+  onChangeDifficulty,
   onSetTime,
   onChangeGraphicsQuality,
   onChangeShaderMode,
@@ -63,6 +77,7 @@ export function PauseModal({
   onUpdatePlayerSettings,
   onReturnToTitle,
 }: PauseModalProps) {
+  const activeDiff = getDifficultyConfig(hud.difficulty);
   return (
     <div
       className="fixed inset-0 z-30 flex items-center justify-center p-4"
@@ -172,13 +187,52 @@ export function PauseModal({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onChangeMode(hud.mode === 'survival' ? 'creative' : 'survival')}
-          className="mc-btn w-full py-1.5 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
-        >
-          Режим: {hud.mode === 'survival' ? 'Выживание' : 'Творческий'}
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => onChangeMode(hud.mode === 'survival' ? 'creative' : 'survival')}
+            className="mc-btn py-1.5 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap"
+          >
+            Режим: {hud.mode === 'survival' ? 'Выживание' : 'Творческий'}
+          </button>
+
+          <button
+            type="button"
+            data-testid="pause-controls-guide-btn"
+            onClick={onOpenControls}
+            className="mc-btn py-1.5 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap"
+          >
+            Управление [H]
+          </button>
+        </div>
+
+        {/* 4-tier Difficulty Selector */}
+        <div className="flex flex-col gap-1 pt-1 border-t border-[#8a8a8a]/50" data-testid="pause-difficulty-selector">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-pixel text-[11px] text-[#3b3b3b]">Сложность</span>
+            <span className="text-[10px] font-semibold text-[#2d2d2d]">{activeDiff.labelRu}</span>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {DIFFICULTY_ORDER.map((id) => {
+              const cfg = DIFFICULTIES[id];
+              const active = hud.difficulty === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`difficulty-btn-${id}`}
+                  aria-pressed={active}
+                  onClick={() => onChangeDifficulty(id)}
+                  title={cfg.descriptionRu}
+                  className={`${active ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-1 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+                >
+                  {cfg.shortRu}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[10px] text-[#454545] leading-snug">{activeDiff.descriptionRu}</p>
+        </div>
 
         <div className="grid grid-cols-2 gap-1.5">
           <button
@@ -189,6 +243,16 @@ export function PauseModal({
             className={`${coordsVisible ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap`}
           >
             Коорд.: {coordsVisible ? 'ВКЛ' : 'ВЫКЛ'}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleBlockInspector}
+            aria-pressed={blockInspectorVisible}
+            data-testid="toggle-block-inspector-btn"
+            className={`${blockInspectorVisible ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap`}
+          >
+            Инспектор: {blockInspectorVisible ? 'ВКЛ' : 'ВЫКЛ'}
           </button>
 
           <button
@@ -212,9 +276,9 @@ export function PauseModal({
             type="button"
             onClick={onToggleTouchControls}
             aria-pressed={touchControlsEnabled}
-            className="mc-btn py-1.5 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
+            className="mc-btn py-1.5 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap col-span-2"
           >
-            Сенсор: {touchControlsEnabled ? 'ВКЛ' : 'ВЫКЛ'}
+            Сенсорное управление: {touchControlsEnabled ? 'ВКЛ' : 'ВЫКЛ'}
           </button>
         </div>
 

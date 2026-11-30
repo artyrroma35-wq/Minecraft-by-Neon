@@ -55,7 +55,7 @@ export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsolePr
   };
 
   const applySuggestion = (command: string) => {
-    const needsArg = command === '/tp' || command === '/give' || command === '/time' || command === '/weather' || command === '/gamemode' || command === '/summon' || command === '/dim' || command === '/waypoint';
+    const needsArg = command === '/tp' || command === '/give' || command === '/time' || command === '/weather' || command === '/gamemode' || command === '/difficulty' || command === '/summon' || command === '/dim' || command === '/waypoint';
     setText(needsArg ? `${command} ` : command);
     setHistoryCursor(-1);
     inputRef.current?.focus();

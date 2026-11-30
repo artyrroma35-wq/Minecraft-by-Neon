@@ -1423,6 +1423,7 @@ export class MobManager {
     isNight: boolean,
     creative: boolean,
     playerLook?: { x: number; y: number; z: number },
+    peaceful = false,
   ): MobUpdateResult {
     this.animFrameTick = (this.animFrameTick + 1) & 0x3fffffff;
     const result = this.updateResult;
@@ -1439,8 +1440,12 @@ export class MobManager {
     result.nearDolphin = false;
     result.guardianLaser = undefined;
 
+    if (peaceful) {
+      this.despawnHostiles();
+    }
+
     // Nighttime hostile spawning in Overworld (zero-alloc count loop) + End Island Enderman repopulation
-    if (world.dimension === 'overworld' && isNight && !creative) {
+    if (world.dimension === 'overworld' && isNight && !creative && !peaceful) {
       let hostiles = 0;
       for (let i = 0; i < this.mobs.length; i++) {
         const mob = this.mobs[i];
@@ -2080,6 +2085,18 @@ export class MobManager {
     m.dead = true;
     this.scene.remove(m.mesh);
     // Geometries, textures, and materials are shared across MobResourceCache — never dispose per mob!
+  }
+
+  despawnHostiles(): number {
+    let removed = 0;
+    for (let i = this.mobs.length - 1; i >= 0; i--) {
+      const m = this.mobs[i];
+      if (m.hostile || m.kind === 'warden' || m.kind === 'wither_boss') {
+        this.removeMobAt(i);
+        removed++;
+      }
+    }
+    return removed;
   }
 
   clearAll(): void {

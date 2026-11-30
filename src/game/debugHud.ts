@@ -53,6 +53,7 @@ export const SLASH_COMMAND_CATALOG: readonly ChatCommandSuggestion[] = [
   { command: '/time', usage: '/time <dawn|day|sunset|night>', description: 'Сменить время суток' },
   { command: '/weather', usage: '/weather <clear|rain|snow>', description: 'Сменить погоду' },
   { command: '/gamemode', usage: '/gamemode <survival|creative>', description: 'Переключить режим игры' },
+  { command: '/difficulty', usage: '/difficulty <peaceful|easy|normal|hard>', description: 'Изменить сложность мира' },
   { command: '/summon', usage: '/summon <моб>', description: 'Призвать моба перед собой' },
   { command: '/raid', usage: '/raid', description: 'Начать рейд разбойников' },
   { command: '/dim', usage: '/dim <overworld|nether|end>', description: 'Перейти в измерение' },

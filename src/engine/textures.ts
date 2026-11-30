@@ -104,225 +104,241 @@ function fillLayeredNoise(
 }
 
 /**
- * Authentic 16×16 Minecraft pixel-art raster helpers targeting 32×32 atlas slots
- * (each classic Minecraft texel maps cleanly to a razor-sharp 2×2 pixel block).
+ * Faithful-32+ Minecraft stone strata: smooth medium gray rock with iconic
+ * horizontal Minecraft rock smears, subtle interlocking fissures, and crisp 32x32 grain.
  */
-function px16(
-  api: TileCanvasApi,
-  x: number,
-  y: number,
-  color: string,
-  height?: number,
-  rough?: number,
-  metal?: number,
-): void {
-  if (x < 0 || x >= 16 || y < 0 || y >= 16) return;
-  api.rect(x * 2, y * 2, 2, 2, color, height, rough, metal);
-}
-
-function rect16(
-  api: TileCanvasApi,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  color: string,
-  height?: number,
-  rough?: number,
-  metal?: number,
-): void {
-  api.rect(x * 2, y * 2, w * 2, h * 2, color, height, rough, metal);
-}
-
-function emit16(api: TileCanvasApi, x: number, y: number, color: string): void {
-  if (x < 0 || x >= 16 || y < 0 || y >= 16) return;
-  api.emitRect(x * 2, y * 2, 2, 2, color);
-}
-
-function emitRect16(api: TileCanvasApi, x: number, y: number, w: number, h: number, color: string): void {
-  api.emitRect(x * 2, y * 2, w * 2, h * 2, color);
-}
-
-function clearRect16(api: TileCanvasApi, x: number, y: number, w: number, h: number): void {
-  api.clearRect(x * 2, y * 2, w * 2, h * 2);
-}
-
-function fillNoise16(
-  api: TileCanvasApi,
-  palette: readonly string[],
-  seed: number,
-  heightBase = 128,
-  heightSpread = 10,
-  rough?: number,
-  metal?: number,
-): void {
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      const n = api.rnd(x, y, seed);
-      const idx = Math.min(palette.length - 1, Math.floor(n * palette.length));
-      const h = clampByte(heightBase + (n - 0.5) * heightSpread * 2);
-      px16(api, x, y, palette[idx], h, rough, metal);
-    }
-  }
-}
-
-function drawGrid16(
-  api: TileCanvasApi,
-  rows: readonly string[],
-  palette: Record<string, string>,
-  heightBase = 138,
-  rough?: number,
-  emitPalette?: Record<string, string>,
-): void {
-  for (let y = 0; y < 16; y++) {
-    const row = rows[y] ?? '';
-    for (let x = 0; x < 16; x++) {
-      const ch = row[x];
-      if (!ch || ch === '.' || ch === ' ') continue;
-      const col = palette[ch];
-      if (!col) continue;
-      px16(api, x, y, col, heightBase, rough);
-      const em = emitPalette?.[ch];
-      if (em) emit16(api, x, y, em);
-    }
-  }
-}
-
 function paintStoneBase(api: TileCanvasApi, seed: number): void {
-  // Classic horizontal-mottled 16x16 vanilla Minecraft stone strata
-  const grays = ['#7d7d7d', '#757575', '#878787', '#6e6e6e', '#8f8f8f'];
-  const heights = [128, 122, 134, 116, 138];
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      const streak = api.rnd(x >> 1, y, seed);
-      const fine = api.rnd(x, y, seed + 9);
-      const v = streak * 0.65 + fine * 0.35;
-      const idx = Math.min(grays.length - 1, Math.floor(v * grays.length));
-      px16(api, x, y, grays[idx], heights[idx]);
+  const [br, bg, bb] = parseHex('#7e7e7e');
+  for (let y = 0; y < TILE_PX; y++) {
+    const rowShift = Math.floor(api.rnd(0, y >> 1, seed + 5) * 6);
+    for (let x = 0; x < TILE_PX; x++) {
+      // Iconic horizontal Minecraft stone stratification (stretched 2.4x horizontally)
+      const strata = valueNoise2D((x + rowShift) / 6.5, y / 2.6, 8, seed);
+      const broad = api.fbm(x, y, 7, seed + 11);
+      const crack = worleyNoise2D(x / 10, y / 10, 4, seed + 23);
+      const fine = (api.rnd(x, y, seed + 37) - 0.5) * 9;
+      let delta = (strata - 0.5) * 24 + (broad - 0.5) * 14 + fine;
+      let h = 132 + (strata - 0.5) * 34 + (broad - 0.5) * 18;
+      if (crack < 0.085) {
+        delta -= 16;
+        h -= 24;
+      } else if (strata > 0.76) {
+        delta += 7;
+        h += 10;
+      }
+      const r = clampByte(br + delta);
+      const g = clampByte(bg + delta);
+      const b = clampByte(bb + delta);
+      api.px(x, y, `rgb(${r},${g},${b})`, clampByte(h), 0.85);
     }
   }
 }
 
+/**
+ * Faithful-32+ Minecraft Ore painter: distinctive faceted mineral clusters embedded in
+ * recessed stone pockets with authentic shadow rims, specular catchlights & calibrated metalness.
+ */
 function paintOreTile(
   api: TileCanvasApi,
   darkHex: string,
   midHex: string,
   brightHex: string,
-  _specHex: string,
+  specHex: string,
   crystalRough: number,
   seed: number,
   emissiveHex?: string,
 ): void {
-  paintStoneBase(api, 40);
-  // Classic 16x16 clustered Minecraft ore veins
-  const clusterSeeds: Array<[number, number]> = [
-    [3, 3],
-    [11, 2],
-    [7, 7],
-    [2, 11],
-    [12, 11],
-    [6, 13],
+  paintStoneBase(api, 404);
+  const clusters: Array<[number, number, number, number]> = [
+    [4, 4, 6, 4],
+    [19, 3, 7, 5],
+    [11, 13, 7, 5],
+    [3, 21, 6, 5],
+    [21, 18, 6, 5],
+    [13, 25, 6, 4],
   ];
-  const metal = crystalRough < 0.36 ? 0.52 : 0.14;
-  for (let i = 0; i < clusterSeeds.length; i++) {
-    const [cx, cy] = clusterSeeds[i];
-    const jx = Math.floor(api.rnd(i, 0, seed) * 3) - 1;
-    const jy = Math.floor(api.rnd(0, i, seed) * 3) - 1;
-    const ox = Math.max(1, Math.min(13, cx + jx));
-    const oy = Math.max(1, Math.min(13, cy + jy));
-    px16(api, ox, oy, brightHex, 152, Math.max(0.16, crystalRough - 0.08), metal);
-    px16(api, ox + 1, oy, midHex, 146, crystalRough, metal);
-    px16(api, ox, oy + 1, midHex, 144, crystalRough, metal);
-    if (emissiveHex) {
-      emit16(api, ox, oy, emissiveHex);
+  const metal = crystalRough < 0.34 ? 0.62 : 0.16;
+  for (let i = 0; i < clusters.length; i++) {
+    const [bx, by, bw, bh] = clusters[i];
+    const jx = Math.round((api.rnd(i, 1, seed) - 0.5) * 3);
+    const jy = Math.round((api.rnd(1, i, seed) - 0.5) * 3);
+    const ox = Math.max(1, Math.min(TILE_PX - bw - 2, bx + jx));
+    const oy = Math.max(1, Math.min(TILE_PX - bh - 2, by + jy));
+
+    // Recessed dark stone socket underneath the mineral chunk
+    for (let dy = 0; dy <= bh; dy++) {
+      for (let dx = 0; dx <= bw; dx++) {
+        if ((dx === 0 || dx === bw) && (dy === 0 || dy === bh)) continue;
+        const px = ox + dx;
+        const py = oy + dy;
+        if (dy === bh || dx === bw) {
+          api.px(px, py, '#565656', 102, 0.9);
+        }
+      }
     }
-    if (api.rnd(ox, oy, seed + 3) > 0.35) {
-      px16(api, ox + 1, oy + 1, darkHex, 132, crystalRough + 0.08, metal * 0.6);
-    }
-    if (api.rnd(ox, oy, seed + 7) > 0.5) {
-      px16(api, ox - 1, oy + 1, darkHex, 130, crystalRough + 0.08, metal * 0.6);
+    // Faceted ore body (classic angled Minecraft crystal nugget)
+    for (let dy = 0; dy < bh; dy++) {
+      for (let dx = 0; dx < bw; dx++) {
+        const cornerCut =
+          (dx === 0 && dy === 0) ||
+          (dx === bw - 1 && dy === bh - 1) ||
+          (dx === bw - 1 && dy === 0 && api.rnd(i, dx, seed + 7) > 0.45) ||
+          (dx === 0 && dy === bh - 1 && api.rnd(i, dy, seed + 13) > 0.45);
+        if (cornerCut) continue;
+        const px = ox + dx;
+        const py = oy + dy;
+        const isSpec = dx <= 1 && dy <= 1 && (dx + dy === 1);
+        const isBright = dy === 0 || (dx === 1 && dy <= 1);
+        const isDark = dy === bh - 1 || dx === bw - 1;
+        const col = isSpec ? specHex : isBright ? brightHex : isDark ? darkHex : midHex;
+        const h = isSpec ? 228 : isBright ? 204 : isDark ? 156 : 184;
+        api.px(px, py, col, h, isSpec ? Math.max(0.12, crystalRough - 0.1) : crystalRough, metal);
+        if (emissiveHex && !isDark) {
+          api.emit(px, py, isSpec ? brightHex : emissiveHex);
+        }
+      }
     }
   }
 }
 
+/**
+ * Faithful-32+ Minecraft Oak Planks: 4 crisp 8px horizontal honey-oak boards with
+ * 1px recessed board seams, staggered vertical end-joints, subtle top catchlight & smooth wood grain.
+ */
 function paintOakPlanks(api: TileCanvasApi, seed: number): void {
-  // Authentic 16x16 4-board vanilla Minecraft oak planks (warm natural honey-oak, gentle seams)
-  const palette = {
-    base: '#b38c56',
-    light: '#c29b63',
-    dark: '#a07c4a',
-    seam: '#836236',
-  };
+  const boardTones = ['#b6915a', '#ae8953', '#bc9760', '#a8834d'];
+  const joints = [10, 24, 6, 19];
   for (let row = 0; row < 4; row++) {
-    const y0 = row * 4;
-    const joint = ((row * 5 + 3) % 14) + 1;
-    for (let y = y0; y < y0 + 4; y++) {
-      for (let x = 0; x < 16; x++) {
-        if (y === y0 + 3 || x === joint) {
-          px16(api, x, y, palette.seam, 122, 0.85);
-        } else if (y === y0) {
-          const c = api.rnd(x, y, seed) > 0.32 ? palette.light : palette.base;
-          px16(api, x, y, c, 134, 0.79);
-        } else {
-          const grain = api.rnd(x >> 1, y, seed + 13);
-          const c = grain > 0.64 ? palette.light : grain < 0.28 ? palette.dark : palette.base;
-          px16(api, x, y, c, 129, 0.81);
+    const y0 = row * 8;
+    const joint = joints[row];
+    const [br, bg, bb] = parseHex(boardTones[row]);
+    for (let ly = 0; ly < 8; ly++) {
+      const y = y0 + ly;
+      for (let x = 0; x < TILE_PX; x++) {
+        // 1px recessed horizontal & staggered vertical plank seams
+        if (ly === 7 || x === joint) {
+          const seamJ = (api.rnd(x, y, seed + 3) - 0.5) * 10;
+          api.px(x, y, shiftRgb('#6f5129', seamJ), 88, 0.88);
+          continue;
         }
+        // Subtle 1px shaded edge right above seam / beside joint
+        const nearDark = ly === 6 || x === (joint + TILE_PX - 1) % TILE_PX;
+        // Soft 1px top-bevel highlight on each plank
+        const topBevel = ly === 0 || x === (joint + 1) % TILE_PX;
+        // Flowing horizontal 32x32 wood-grain streaks
+        const grain =
+          (valueNoise2D((x + row * 7) / 8, y / 1.8, 8, seed + 17) - 0.5) * 20 +
+          (ridgeNoise2D((x + row * 11) / 10, y / 2.2, 8, seed + 29) - 0.5) * 10;
+        const fine = (api.rnd(x, y, seed + 41) - 0.5) * 6;
+        let delta = grain + fine;
+        let h = 136 + grain * 0.8;
+        if (topBevel) {
+          delta += 12;
+          h += 18;
+        } else if (nearDark) {
+          delta -= 10;
+          h -= 14;
+        }
+        const r = clampByte(br + delta);
+        const g = clampByte(bg + delta * 0.92);
+        const b = clampByte(bb + delta * 0.78);
+        api.px(x, y, `rgb(${r},${g},${b})`, clampByte(h), 0.79);
       }
     }
   }
 }
 
+/**
+ * Faithful-32+ Minecraft Interlocking Cobblestone (and Mossy Cobblestone):
+ * 16 organically rounded interlocking cobbles matching classic Minecraft's iconic stone rhythm,
+ * shaded with sunlit top-left bevels, micro-textured faces, and recessed dark mortar crevices.
+ */
 function paintCobblestone(api: TileCanvasApi, seed: number, mossy = false): void {
-  // Authentic 16x16 classic Minecraft interlocking cobblestone (dense irregular stones, soft grey mortar)
-  const rows = [
-    'MLHHHMLMHHHHMLHM',
-    'HMMMMMHMMMMMMHMH',
-    'MDDDDMMDDDDDDMMD',
-    'LMHHHLMHHMLMHHML',
-    'MHMMMHMMMHMMMHMM',
-    'MDMMMMDDMMMMDMDD',
-    'MDLLDMLHHHLMHHML',
-    'LHHHLHMMMMMHMMMH',
-    'HMMMMMMDDDDMMDDM',
-    'MMDDDMLMHHHMLMHH',
-    'LMHHHLHMMMMMHMMM',
-    'HMMMMMMDDDDMMDDD',
-    'MDMMMMDLMHHMLMHH',
-    'LHHHLMHHMMMMHMMM',
-    'HMMMMHMMMDDMMMDM',
-    'MDDDDMDDDDMDDDDM',
+  // Deterministic stone cells on a 32x32 toroidal grid matching Minecraft cobblestone proportions
+  const stones: Array<[number, number, number, number, number]> = [
+    // [cx, cy, rx, ry, toneOffset]
+    [4, 3, 5.2, 3.6, 6],
+    [14, 3, 6.0, 3.6, -4],
+    [25, 3, 6.2, 3.8, 9],
+    [9, 10, 5.8, 3.8, 3],
+    [20, 10, 5.6, 3.6, -6],
+    [30, 10, 5.4, 3.7, 5],
+    [3, 17, 5.4, 3.9, -5],
+    [13, 17, 6.0, 3.8, 8],
+    [24, 17, 5.8, 3.7, -2],
+    [7, 24, 5.8, 3.7, 7],
+    [18, 24, 5.8, 3.8, -4],
+    [28, 24, 5.4, 3.7, 2],
+    [2, 30, 5.2, 3.4, 4],
+    [12, 30, 5.6, 3.4, -5],
+    [22, 30, 5.8, 3.4, 6],
   ];
-  const palette: Record<string, { col: string; h: number }> = {
-    H: { col: '#9a9a9a', h: 136 },
-    L: { col: '#8b8b8b', h: 132 },
-    M: { col: '#7b7b7b', h: 128 },
-    D: { col: '#636363', h: 121 },
-  };
-  for (let y = 0; y < 16; y++) {
-    const row = rows[y];
-    for (let x = 0; x < 16; x++) {
-      const ch = row[x];
-      const base = palette[ch] ?? palette.M;
-      const jitter = Math.round((api.rnd(x, y, seed) - 0.5) * 14);
-      px16(api, x, y, shiftRgb(base.col, jitter), base.h, 0.88);
-    }
-  }
-  if (mossy) {
-    const mossCols = ['#4d7b33', '#5f913f', '#3d6628', '#6ca14a'];
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const isMortar = rows[y][x] === 'D';
-        const cluster = api.rnd(x >> 1, y >> 1, seed + 55);
-        const fine = api.rnd(x, y, seed + 59);
-        if ((isMortar && fine > 0.36) || (cluster > 0.56 && fine > 0.34)) {
-          px16(api, x, y, mossCols[Math.floor(fine * mossCols.length)], 133, 0.92);
+
+  for (let y = 0; y < TILE_PX; y++) {
+    for (let x = 0; x < TILE_PX; x++) {
+      // Find closest & second-closest stone center toroidally (weighted elliptical Voronoi)
+      let d1 = 99;
+      let d2 = 99;
+      let bestTone = 0;
+      let bestDx = 0;
+      let bestDy = 0;
+      const warpX = (valueNoise2D(x / 5, y / 5, 8, seed + 13) - 0.5) * 1.35;
+      const warpY = (valueNoise2D(x / 5, y / 5, 8, seed + 27) - 0.5) * 1.15;
+
+      for (let i = 0; i < stones.length; i++) {
+        const [sx, sy, rx, ry, tone] = stones[i];
+        let dx = x + warpX - sx;
+        let dy = y + warpY - sy;
+        if (dx > 16) dx -= 32;
+        if (dx < -16) dx += 32;
+        if (dy > 16) dy -= 32;
+        if (dy < -16) dy += 32;
+        const d = Math.hypot(dx / rx, dy / ry);
+        if (d < d1) {
+          d2 = d1;
+          d1 = d;
+          bestTone = tone;
+          bestDx = dx / rx;
+          bestDy = dy / ry;
+        } else if (d < d2) {
+          d2 = d;
+        }
+      }
+
+      const seamDist = d2 - d1;
+      const grain = (api.rnd(x, y, seed + 51) - 0.5) * 11 + (api.fbm(x, y, 6, seed + 61) - 0.5) * 12;
+
+      if (seamDist < 0.13) {
+        // Recessed cobblestone mortar crack (natural dark gray, not black)
+        const mortar = clampByte(92 + grain * 0.55);
+        api.px(x, y, `rgb(${mortar},${mortar},${mortar})`, 92, 0.93);
+      } else {
+        // Raised sculpted cobble face with top-left catchlight & bottom-right bevel shadow
+        const bevel = (-bestDx * 0.42 - bestDy * 0.68) * 16;
+        const rimBoost = seamDist < 0.25 ? (bevel > 0 ? 9 : -10) : 0;
+        const lum = clampByte(132 + bestTone + bevel + rimBoost + grain);
+        const h = clampByte(142 + Math.min(1, seamDist * 2.2) * 30 + bevel * 0.6);
+        api.px(x, y, `rgb(${lum},${lum},${lum})`, h, 0.85);
+      }
+
+      if (mossy) {
+        const mossPatch = api.fbm(x, y, 5, seed + 91);
+        const fineM = api.rnd(x, y, seed + 97);
+        const inMortar = seamDist < 0.24;
+        if ((inMortar && mossPatch > 0.36 && fineM > 0.25) || (mossPatch > 0.59 && fineM > 0.28)) {
+          const mCol =
+            fineM > 0.72 ? '#6ca148' : fineM > 0.38 ? '#528336' : '#3c6626';
+          api.px(x, y, shiftRgb(mCol, (fineM - 0.5) * 12), inMortar ? 124 : 158, 0.93);
         }
       }
     }
   }
 }
 
+/**
+ * Faithful-32+ Minecraft Leaf Canopy: overlapping crisp 32x32 miniature foliage tufts
+ * with sunlit upper leaf clusters, shaded inner clusters, and organic cutout breathing holes.
+ */
 function paintLeafCanopy(
   api: TileCanvasApi,
   darkHex: string,
@@ -331,113 +347,218 @@ function paintLeafCanopy(
   tipHex: string,
   seed: number,
 ): void {
-  // Authentic crunchy 16x16 vanilla Minecraft leaves with crisp square cutout gaps
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      const clump = api.rnd(x >> 1, y >> 1, seed);
-      const fine = api.rnd(x, y, seed + 19);
-      const hole = clump < 0.23 && fine < 0.64;
-      if (hole) continue; // crisp alpha=0 cutout gap
-      const v = clump * 0.4 + fine * 0.6;
-      if (v > 0.78) px16(api, x, y, tipHex, 144);
-      else if (v > 0.52) px16(api, x, y, brightHex, 136);
-      else if (v > 0.26) px16(api, x, y, midHex, 128);
-      else px16(api, x, y, darkHex, 118);
+  // Base sparse leafy clusters with crisp alpha=0 Minecraft canopy holes
+  for (let y = 0; y < TILE_PX; y++) {
+    for (let x = 0; x < TILE_PX; x++) {
+      const f = api.fbm(x, y, 5, seed);
+      const cell = worleyNoise2D(x / 5.5, y / 5.5, 6, seed + 13);
+      const fine = api.rnd(x, y, seed + 29);
+      // Organic cutout gaps (~18% transparent holes so sunlight filters through trees)
+      if (f < 0.27 && cell > 0.34 && fine < 0.76) continue;
+      // Layered 32x32 leaf cluster shading
+      const leafVal = f * 0.52 + (1 - cell) * 0.28 + fine * 0.2;
+      const jitter = (fine - 0.5) * 10;
+      if (leafVal > 0.72) {
+        api.px(x, y, shiftRgb(tipHex, jitter, 3), 178, 0.84);
+      } else if (leafVal > 0.54) {
+        api.px(x, y, shiftRgb(brightHex, jitter, 2), 156, 0.86);
+      } else if (leafVal > 0.36) {
+        api.px(x, y, shiftRgb(midHex, jitter), 134, 0.89);
+      } else {
+        api.px(x, y, shiftRgb(darkHex, jitter), 108, 0.92);
+      }
     }
+  }
+  // Crisp individual overlapping 3x3 leaf Sprigs for unmistakable Faithful-32 Minecraft texture
+  for (let i = 0; i < 26; i++) {
+    const lx = Math.floor(api.rnd(i, 0, seed + 71) * TILE_PX);
+    const ly = Math.floor(api.rnd(0, i, seed + 73) * TILE_PX);
+    const lit = api.rnd(i, i, seed + 79) > 0.45;
+    const put = (dx: number, dy: number, col: string, h: number) => {
+      const px = (lx + dx + TILE_PX) % TILE_PX;
+      const py = (ly + dy + TILE_PX) % TILE_PX;
+      api.px(px, py, col, h, 0.85);
+    };
+    put(0, 0, lit ? tipHex : brightHex, 184);
+    put(1, 0, lit ? brightHex : midHex, 168);
+    put(0, 1, lit ? brightHex : midHex, 164);
+    put(1, 1, midHex, 146);
+    put(2, 1, darkHex, 122);
+    put(1, 2, darkHex, 118);
   }
 }
 
+/**
+ * Faithful-32+ Minecraft Woven Wool: soft 32x32 cross-woven knitted yarn fibers.
+ */
 function paintWoolWeave(api: TileCanvasApi, baseHex: string, seed: number): void {
-  const light = shiftRgb(baseHex, 14);
-  const dark = shiftRgb(baseHex, -16);
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      const weave = ((x >> 1) + (y >> 1)) % 2 === 0;
-      const n = api.rnd(x, y, seed);
-      const col = weave
-        ? n > 0.55
-          ? light
-          : baseHex
-        : n > 0.65
-          ? baseHex
-          : dark;
-      px16(api, x, y, col, weave ? 134 : 124);
+  const [br, bg, bb] = parseHex(baseHex);
+  for (let y = 0; y < TILE_PX; y++) {
+    for (let x = 0; x < TILE_PX; x++) {
+      const cellX = x % 4;
+      const cellY = y % 4;
+      const warpOver = ((x >> 2) + (y >> 2)) % 2 === 0;
+      const threadProfile = warpOver
+        ? Math.sin(((cellX + 0.5) / 4) * Math.PI)
+        : Math.sin(((cellY + 0.5) / 4) * Math.PI);
+      const fuzz = (api.rnd(x, y, seed) - 0.5) * 14 + (api.fbm(x, y, 6, seed + 17) - 0.5) * 10;
+      const delta = (threadProfile - 0.55) * 24 + fuzz;
+      const h = clampByte(116 + threadProfile * 46 + (api.rnd(x, y, seed + 5) - 0.5) * 10);
+      api.px(
+        x,
+        y,
+        `rgb(${clampByte(br + delta)},${clampByte(bg + delta)},${clampByte(bb + delta)})`,
+        h,
+        0.95,
+      );
     }
   }
 }
 
-function paintLogTop16(
+/**
+ * Faithful-32+ Minecraft Log End-Grain (Top/Bottom): bark rim + dark cambium + concentric growth rings.
+ */
+function paintLogTop32(
   api: TileCanvasApi,
   bark: { base: string; light: string; dark: string; innerEdge: string },
   wood: { base: string; light: string; dark: string },
   seed: number,
 ): void {
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      const dist = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
-      if (dist >= 6.5) {
-        const b = api.rnd(x, y, seed);
-        px16(api, x, y, b > 0.55 ? bark.light : b < 0.25 ? bark.dark : bark.base, 136);
-      } else if (dist >= 5.5) {
-        px16(api, x, y, bark.innerEdge, 122);
+  for (let y = 0; y < TILE_PX; y++) {
+    for (let x = 0; x < TILE_PX; x++) {
+      const dx = Math.abs(x - 15.5);
+      const dy = Math.abs(y - 15.5);
+      const boxDist = Math.max(dx, dy);
+      const radDist = Math.hypot(dx, dy);
+      const n = (api.rnd(x, y, seed) - 0.5) * 12;
+      if (boxDist >= 13.0) {
+        const b = api.fbm(x, y, 4, seed + 3);
+        const col = b > 0.6 ? bark.light : b < 0.34 ? bark.dark : bark.base;
+        api.px(x, y, shiftRgb(col, n), clampByte(142 + b * 24), 0.88);
+      } else if (boxDist >= 11.8) {
+        api.px(x, y, shiftRgb(bark.innerEdge, n * 0.6), 104, 0.9);
       } else {
-        const ring = Math.floor(dist) % 2;
-        const n = api.rnd(x, y, seed + 7);
-        if (dist < 1.5) px16(api, x, y, wood.dark, 122);
-        else if (ring === 0) px16(api, x, y, n > 0.5 ? wood.light : wood.base, 134);
-        else px16(api, x, y, n > 0.5 ? wood.base : wood.dark, 126);
+        // Blended rounded-square Minecraft growth rings
+        const ringCoord = radDist * 0.62 + boxDist * 0.38;
+        const ringWave = Math.sin(ringCoord * 1.95 + api.fbm(x, y, 6, seed + 9) * 1.1);
+        const col =
+          ringCoord < 2.2
+            ? wood.dark
+            : ringWave > 0.35
+              ? wood.light
+              : ringWave < -0.35
+                ? wood.dark
+                : wood.base;
+        api.px(x, y, shiftRgb(col, n * 0.8), clampByte(132 + ringWave * 16), 0.82);
       }
     }
   }
 }
 
-function paintLogSide16(
+/**
+ * Faithful-32+ Minecraft Vertical Bark (Oak / Spruce): natural undulating fibrous vertical
+ * bark ridges & crevices at full 32x32 detail — zero harsh zebra stripes!
+ */
+function paintLogSide32(
   api: TileCanvasApi,
-  bark: { base: string; light: string; dark: string },
+  bark: { base: string; light: string; dark: string; crevice: string },
   seed: number,
 ): void {
-  // Authentic vertical 16x16 vanilla oak/spruce bark texture with subtle natural ridges
-  for (let x = 0; x < 16; x++) {
-    const ridge = x % 4 === 0;
-    const highlightCol = x % 4 === 2;
-    for (let y = 0; y < 16; y++) {
-      const n = api.rnd(x, y >> 1, seed);
-      const fine = api.rnd(x, y, seed + 19);
-      if (ridge && n > 0.22) px16(api, x, y, bark.dark, 123);
-      else if ((highlightCol && n > 0.35) || fine > 0.78) px16(api, x, y, bark.light, 134);
-      else px16(api, x, y, bark.base, 128);
+  const [br, bg, bb] = parseHex(bark.base);
+  for (let y = 0; y < TILE_PX; y++) {
+    for (let x = 0; x < TILE_PX; x++) {
+      // Vertically elongated interlocking bark ridges + subtle horizontal bark breaks
+      const ridge = ridgeNoise2D(x / 3.4, y / 10.5, 16, seed);
+      const furrow = valueNoise2D(x / 4.2, y / 12.0, 8, seed + 19);
+      const knot = api.fbm(x, y, 6, seed + 31);
+      const fine = (api.rnd(x, y, seed + 47) - 0.5) * 10;
+      const v = ridge * 0.58 + furrow * 0.27 + knot * 0.15;
+
+      let col: string;
+      let h: number;
+      if (v < 0.24) {
+        col = shiftRgb(bark.crevice, fine * 0.6);
+        h = 104;
+      } else if (v < 0.46) {
+        col = shiftRgb(bark.dark, fine * 0.8);
+        h = 122;
+      } else if (v > 0.7) {
+        col = shiftRgb(bark.light, fine * 0.9);
+        h = 160;
+      } else {
+        const d = (v - 0.55) * 20 + fine;
+        col = `rgb(${clampByte(br + d)},${clampByte(bg + d * 0.92)},${clampByte(bb + d * 0.84)})`;
+        h = clampByte(136 + (v - 0.5) * 36);
+      }
+      api.px(x, y, col, h, 0.89);
     }
   }
 }
 
-function paintMineralBlock16(
+/**
+ * Faithful-32+ Minecraft Mineral Block (Iron, Gold, Diamond, Emerald):
+ * Multi-step chamfered specular border, authentic inner luster & subtle brushed/crystalline sheen.
+ */
+function paintMineralBlock32(
   api: TileCanvasApi,
   palette: { highlight: string; light: string; base: string; bevel: string; midDark: string; dark: string },
   seed: number,
   rough = 0.22,
   metal = 0.78,
+  emeraldCut = false,
 ): void {
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      const minEdge = Math.min(x, y);
-      const maxEdge = Math.max(x, y);
-      if (minEdge === 0) {
-        px16(api, x, y, palette.highlight, 146, rough * 0.85, metal);
-      } else if (maxEdge === 15) {
-        px16(api, x, y, palette.dark, 114, rough * 1.15, metal * 0.9);
-      } else if (minEdge === 1 || maxEdge === 14) {
-        px16(api, x, y, minEdge === 1 ? palette.light : palette.midDark, minEdge === 1 ? 140 : 120, rough, metal);
-      } else if (x === 2 || y === 2 || x === 13 || y === 13) {
-        px16(api, x, y, palette.bevel, 130, rough, metal);
+  for (let y = 0; y < TILE_PX; y++) {
+    for (let x = 0; x < TILE_PX; x++) {
+      const minE = Math.min(x, y);
+      const maxE = Math.max(x, y);
+      const fine = (api.rnd(x, y, seed) - 0.5) * 8;
+      if (minE === 0) {
+        api.px(x, y, palette.highlight, 196, rough * 0.78, metal);
+      } else if (maxE === 31) {
+        api.px(x, y, palette.dark, 96, rough * 1.15, metal * 0.9);
+      } else if (minE <= 2) {
+        api.px(x, y, shiftRgb(palette.light, fine * 0.5), 178, rough * 0.88, metal);
+      } else if (maxE >= 29) {
+        api.px(x, y, shiftRgb(palette.midDark, fine * 0.5), 112, rough * 1.08, metal * 0.92);
+      } else if (minE === 3 || maxE === 28) {
+        api.px(x, y, palette.bevel, 132, rough, metal);
+      } else if (emeraldCut) {
+        // Iconic stepped concentric Minecraft Emerald Block cut
+        const ring = Math.max(Math.abs(x - 15.5), Math.abs(y - 15.5));
+        const topLeft = x + y < 31;
+        const col =
+          ring < 4.5
+            ? topLeft
+              ? palette.highlight
+              : palette.light
+            : ring < 7.2
+              ? topLeft
+                ? palette.light
+                : palette.midDark
+              : ring < 10.2
+                ? topLeft
+                  ? palette.base
+                  : palette.bevel
+                : palette.base;
+        api.px(x, y, shiftRgb(col, fine * 0.6), clampByte(192 - ring * 5), rough, metal);
       } else {
+        // Classic Minecraft diagonal sheen across brushed iron / gleaming gold / faceted diamond
         const diag = Math.abs(x - y);
-        if (diag <= 1 && x >= 4 && x <= 11) {
-          px16(api, x, y, palette.highlight, 144, rough * 0.8, metal);
-        } else if (api.rnd(x, y, seed) > 0.65) {
-          px16(api, x, y, palette.light, 136, rough, metal);
-        } else {
-          px16(api, x, y, palette.base, 132, rough, metal);
-        }
+        const glint = diag <= 2 && x >= 7 && x <= 24;
+        const secondaryGlint = Math.abs(x - y - 9) <= 1 && x >= 14 && x <= 26;
+        const col = glint
+          ? palette.highlight
+          : secondaryGlint || api.fbm(x, y, 6, seed + 9) > 0.62
+            ? palette.light
+            : palette.base;
+        api.px(
+          x,
+          y,
+          shiftRgb(col, fine),
+          glint ? 186 : 156,
+          glint ? rough * 0.72 : rough,
+          metal,
+        );
       }
     }
   }
@@ -445,44 +566,80 @@ function paintMineralBlock16(
 
 const TILE_PAINTERS: Record<number, TilePainter> = {
   [TILE.GRASS_TOP]: (api) => {
-    // Authentic vanilla Minecraft Plains meadow grass (natural calm greens, calibrated for ACESFilmic daylight)
-    const greens = ['#5a8e3a', '#518233', '#639941', '#4a782d', '#6ba348', '#45702a'];
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const n = (api.rnd(x, y, 202) + api.rnd(x >> 1, y >> 1, 207)) * 0.5;
-        const idx = Math.min(greens.length - 1, Math.floor(n * greens.length));
-        px16(api, x, y, greens[idx], clampByte(124 + n * 12));
+    // Faithful-32+ Minecraft Plains Meadow Grass: natural calm greens with crisp 32x32 turf micro-blades
+    const [br, bg, bb] = parseHex('#5c8f3c');
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const clump = api.fbm(x, y, 5, 202);
+        const blades = ridgeNoise2D(x / 3.2, y / 3.2, 10, 207);
+        const fine = (api.rnd(x, y, 211) - 0.5) * 14;
+        const delta = (clump - 0.5) * 24 + (blades - 0.5) * 18 + fine;
+        const warm = (api.fbm(x, y, 8, 219) - 0.5) * 7;
+        const r = clampByte(br + delta * 0.84 + warm);
+        const g = clampByte(bg + delta * 1.04 + warm * 0.45);
+        const b = clampByte(bb + delta * 0.62 - warm * 0.35);
+        const h = clampByte(122 + clump * 24 + blades * 20);
+        api.px(x, y, `rgb(${r},${g},${b})`, h, 0.9);
       }
     }
   },
 
   [TILE.GRASS_SIDE]: (api) => {
+    // Faithful-32+ Minecraft Grass Side: authentic earthy dirt + lush 32x32 hanging grass fringe
     TILE_PAINTERS[TILE.DIRT](api);
-    // Crisp stepped 16x16 vanilla Minecraft grass overhang (2..4 px drops)
-    const topColors = ['#5e943d', '#548735', '#68a045', '#4c7c2f'];
-    for (let x = 0; x < 16; x++) {
-      const depth = 2 + Math.floor(api.rnd(x, 0, 303) * 3);
+    const [gr, gg, gb] = parseHex('#5d923d');
+    for (let x = 0; x < TILE_PX; x++) {
+      // Iconic organic stepped Minecraft grass overhang (5..11px at 32x32 resolution)
+      const wave = valueNoise2D(x / 3.2, 0.5, 10, 303);
+      const blade = api.rnd(x, 0, 307);
+      const depth = 5 + Math.floor(wave * 5 + blade * 2.2);
       for (let y = 0; y < depth; y++) {
-        const c = topColors[Math.floor(api.rnd(x, y, 307) * topColors.length)];
-        px16(api, x, y, c, 134);
+        const fine = (api.rnd(x, y, 311) - 0.5) * 12;
+        const topRim = y <= 1 ? 10 : 0;
+        const tipShade = y === depth - 1 ? -14 : y === depth - 2 ? -5 : 0;
+        const d = topRim + tipShade + fine;
+        api.px(
+          x,
+          y,
+          `rgb(${clampByte(gr + d * 0.85)},${clampByte(gg + d * 1.05)},${clampByte(gb + d * 0.65)})`,
+          clampByte(158 - y * 2 + (y === depth - 1 ? -10 : 6)),
+          0.88,
+        );
       }
-      px16(api, x, depth, '#46742b', 130);
-      if (api.rnd(x, 1, 309) > 0.55) {
-        px16(api, x, depth + 1, '#684c35', 124);
+      // Subtle 1-2px dark contact shadow cast by overhanging grass onto the soil below
+      if (depth < TILE_PX) {
+        api.px(x, depth, '#5b3f29', 102, 0.94);
+      }
+      if (depth + 1 < TILE_PX && api.rnd(x, 2, 317) > 0.45) {
+        api.px(x, depth + 1, '#6d4d34', 112, 0.92);
       }
     }
   },
 
   [TILE.DIRT]: (api) => {
-    const base = ['#8c6647', '#835e41', '#956d4d', '#7a573b', '#9e7655', '#704f35'];
-    fillNoise16(api, base, 101, 128, 7);
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const r = api.rnd(x, y, 118);
-        if (r < 0.07) px16(api, x, y, '#62442c', 121);
-        else if (r > 0.93) px16(api, x, y, '#aa815e', 135);
-        else if (r > 0.48 && r < 0.515) px16(api, x, y, '#847e78', 136);
+    // Faithful-32+ Minecraft Earthy Soil: layered warm loam clumps + classic subtle Minecraft pebbles
+    const [br, bg, bb] = parseHex('#855f42');
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const clod = api.fbm(x, y, 5, 101);
+        const fine = (api.rnd(x, y, 107) - 0.5) * 14;
+        const delta = (clod - 0.5) * 32 + fine;
+        const r = clampByte(br + delta);
+        const g = clampByte(bg + delta * 0.86);
+        const b = clampByte(bb + delta * 0.72);
+        const h = clampByte(118 + clod * 36 + fine * 0.5);
+        api.px(x, y, `rgb(${r},${g},${b})`, h, 0.92);
       }
+    }
+    // Iconic tiny Minecraft dirt pebbles & dark root flecks (2x2 shaded stones)
+    const pebbles: Array<[number, number]> = [
+      [4, 6], [19, 4], [26, 12], [11, 16], [22, 23], [6, 26], [15, 28],
+    ];
+    for (const [px, py] of pebbles) {
+      api.px(px, py, '#a09990', 158, 0.86);
+      api.px(px + 1, py, '#888078', 148, 0.88);
+      api.px(px, py + 1, '#7c746c', 142, 0.88);
+      api.px(px + 1, py + 1, '#5c422c', 112, 0.92);
     }
   },
 
@@ -495,20 +652,24 @@ const TILE_PAINTERS: Record<number, TilePainter> = {
   },
 
   [TILE.OAK_LOG_SIDE]: (api) => {
-    paintLogSide16(api, { base: '#6f583a', light: '#856b48', dark: '#59452c' }, 802);
+    paintLogSide32(
+      api,
+      { base: '#755c3e', light: '#8b704e', dark: '#634d33', crevice: '#4f3c26' },
+      802,
+    );
   },
 
   [TILE.OAK_LOG_TOP]: (api) => {
-    paintLogTop16(
+    paintLogTop32(
       api,
-      { base: '#6f583a', light: '#826846', dark: '#5a462d', innerEdge: '#4f3c25' },
-      { base: '#b8945e', light: '#caa670', dark: '#947345' },
+      { base: '#755c3e', light: '#8a6f4d', dark: '#5e4930', innerEdge: '#4b3822' },
+      { base: '#b99660', light: '#caa873', dark: '#967546' },
       801,
     );
   },
 
   [TILE.OAK_LEAVES]: (api) => {
-    paintLeafCanopy(api, '#2f5c1c', '#417629', '#528b36', '#619c42', 820);
+    paintLeafCanopy(api, '#315c1e', '#43772a', '#558e38', '#68a247', 820);
   },
 
   [TILE.OAK_PLANKS]: (api) => {
@@ -516,469 +677,550 @@ const TILE_PAINTERS: Record<number, TilePainter> = {
   },
 
   [TILE.SAND]: (api) => {
-    // Crisp 16x16 vanilla Minecraft desert sand speckles
-    fillNoise16(api, ['#dfd39a', '#e8dca5', '#d5c78b', '#cbb97b', '#eee2b0'], 701, 128, 7);
+    // Faithful-32+ Minecraft Desert Sand: warm golden cream with delicate wind-swept dune ripples
+    const [br, bg, bb] = parseHex('#ded29c');
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const ripple = ridgeNoise2D(x / 9, y / 5.5, 8, 701);
+        const f = api.fbm(x, y, 6, 703);
+        const grain = (api.rnd(x, y, 709) - 0.5) * 12;
+        const delta = (ripple - 0.5) * 14 + (f - 0.5) * 14 + grain;
+        const r = clampByte(br + delta);
+        const g = clampByte(bg + delta * 0.94);
+        const b = clampByte(bb + delta * 0.78);
+        api.px(x, y, `rgb(${r},${g},${b})`, clampByte(122 + ripple * 22 + f * 12), 0.9);
+      }
+    }
   },
 
   [TILE.WATER]: (api) => {
-    const cols = ['rgba(47,115,219,0.82)', 'rgba(60,131,232,0.82)', 'rgba(38,101,199,0.82)', 'rgba(84,155,245,0.86)'];
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const wave = Math.sin((x + y * 0.7) * 0.8) * 0.5 + 0.5;
-        const n = api.rnd(x, y, 850);
-        const idx = wave + n > 1.35 ? 3 : Math.floor(n * 3);
-        px16(api, x, y, cols[idx], 128 + (idx === 3 ? 8 : 0), 0.12);
+    // Smooth 32x32 layered Minecraft rippling water caustics
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const w1 = valueNoise2D(x / 5.5, y / 4.2, 8, 850);
+        const w2 = ridgeNoise2D(x / 6.5, y / 6.5, 8, 853);
+        const v = w1 * 0.55 + w2 * 0.45;
+        const r = clampByte(38 + v * 42);
+        const g = clampByte(106 + v * 58);
+        const b = clampByte(208 + v * 44);
+        const a = v > 0.74 ? 0.86 : 0.8;
+        api.px(x, y, `rgba(${r},${g},${b},${a})`, clampByte(118 + v * 34), 0.12);
       }
     }
   },
 
   [TILE.BEDROCK]: (api) => {
-    const cols = ['#161616', '#262626', '#3a3a3a', '#525252', '#6a6a6a', '#2d2d2d'];
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const block = api.rnd(x >> 1, y >> 1, 610);
-        const fine = api.rnd(x, y, 611);
-        const v = (block + fine) * 0.5;
-        const idx = Math.min(cols.length - 1, Math.floor(v * cols.length));
-        px16(api, x, y, cols[idx], clampByte(112 + v * 32));
+    // Iconic dark high-contrast fractured Minecraft Bedrock
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const cell = worleyNoise2D(x / 5, y / 5, 6, 610);
+        const f = api.fbm(x, y, 4, 611);
+        const fine = (api.rnd(x, y, 613) - 0.5) * 20;
+        const lum = clampByte(26 + (cell > 0.46 ? 56 : 0) + f * 48 + fine);
+        api.px(x, y, `rgb(${lum},${lum},${lum})`, clampByte(96 + lum * 0.8), 0.92);
       }
     }
   },
 
-  [TILE.COAL_ORE]: (api) => paintOreTile(api, '#101010', '#212121', '#383838', '#484848', 0.48, 830),
-  [TILE.IRON_ORE]: (api) => paintOreTile(api, '#9e7255', '#d4ab8e', '#eccab2', '#fff0de', 0.34, 831),
-  [TILE.GOLD_ORE]: (api) => paintOreTile(api, '#b88b14', '#f7d438', '#fff79e', '#fff9b8', 0.24, 832, '#5a430d'),
-  [TILE.DIAMOND_ORE]: (api) => paintOreTile(api, '#179e92', '#43e8d8', '#abfff8', '#e8ffff', 0.2, 833, '#187c85'),
+  [TILE.COAL_ORE]: (api) => paintOreTile(api, '#121212', '#242424', '#383838', '#4d4d4d', 0.52, 830),
+  [TILE.IRON_ORE]: (api) => paintOreTile(api, '#9b7054', '#cfa78a', '#ebc9b0', '#fff0df', 0.34, 831),
+  [TILE.GOLD_ORE]: (api) => paintOreTile(api, '#b58412', '#f2cb32', '#ffef85', '#fff9c4', 0.22, 832, '#5a410b'),
+  [TILE.DIAMOND_ORE]: (api) => paintOreTile(api, '#149a90', '#3ee4d6', '#9efff7', '#e8ffff', 0.18, 833, '#177c85'),
 
   [TILE.GLASS]: (api) => {
-    rect16(api, 1, 1, 14, 14, 'rgba(200,240,250,0.14)', 128, 0.14);
-    for (let i = 0; i < 16; i++) {
-      px16(api, i, 0, '#b5e3ee', 142, 0.18);
-      px16(api, i, 15, '#96cbd9', 136, 0.18);
-      px16(api, 0, i, '#b5e3ee', 142, 0.18);
-      px16(api, 15, i, '#96cbd9', 136, 0.18);
-    }
-    const glints: Array<[number, number]> = [
-      [2, 3], [3, 2], [2, 4], [4, 2],
-      [11, 13], [12, 12], [13, 11],
-      [5, 11], [6, 10],
+    // Ultra-clean 32x32 Faithful Minecraft Glass: crisp framed cyan-white border & diagonal glints
+    api.rect(2, 2, 28, 28, 'rgba(205,242,252,0.12)', 128, 0.12);
+    // Outer 1px rim & 1px inner bevel
+    api.rect(0, 0, TILE_PX, 1, '#c8edf5', 164, 0.16);
+    api.rect(0, 0, 1, TILE_PX, '#c8edf5', 164, 0.16);
+    api.rect(0, 31, TILE_PX, 1, '#93c9d8', 132, 0.18);
+    api.rect(31, 0, 1, TILE_PX, '#93c9d8', 132, 0.18);
+    api.rect(1, 1, 30, 1, '#a7d8e5', 148, 0.16);
+    api.rect(1, 1, 1, 30, '#a7d8e5', 148, 0.16);
+    api.rect(1, 30, 30, 1, '#7fb8c8', 126, 0.18);
+    api.rect(30, 1, 1, 30, '#7fb8c8', 126, 0.18);
+    // Crisp Minecraft diagonal specular sheen streaks
+    const streaks: Array<[number, number, number]> = [
+      [4, 7, 4], [5, 10, 5], [22, 24, 4], [24, 26, 3],
     ];
-    for (const [gx, gy] of glints) {
-      px16(api, gx, gy, '#eefaff', 146, 0.1);
+    for (const [sx, sy, len] of streaks) {
+      for (let i = 0; i < len; i++) {
+        api.px(sx + i, sy - i, 'rgba(242,252,255,0.88)', 160, 0.08);
+      }
     }
   },
 
   [TILE.BRICKS]: (api) => {
-    rect16(api, 0, 0, 16, 16, '#c7c1b8', 112, 0.9);
+    // Faithful-32+ Minecraft Running-Bond Terracotta Bricks with 1px recessed mortar
+    fillLayeredNoise(api, '#c2bbb1', 6, 4, 929, 92, 8);
+    const brickTones = ['#a34d3d', '#964435', '#ad5544', '#8b3d30'];
     for (let row = 0; row < 4; row++) {
-      const y0 = row * 4;
-      const offset = (row % 2) * 4;
-      for (let y = y0; y < y0 + 3; y++) {
-        for (let x = 0; x < 16; x++) {
-          if ((x + offset) % 8 === 0) continue;
-          const n = api.rnd(x, y, 930 + row);
-          const col = n > 0.65 ? '#b35443' : n < 0.25 ? '#873a2c' : '#9c4636';
-          px16(api, x, y, col, 136, 0.84);
+      const y0 = row * 8;
+      const offset = (row % 2) * 8;
+      for (let ly = 0; ly < 7; ly++) {
+        const y = y0 + ly;
+        for (let x = 0; x < TILE_PX; x++) {
+          const bx = (x + offset) % 16;
+          if (bx === 0) continue; // 1px vertical mortar seam
+          const brickId = Math.floor(((x + offset) % 32) / 16) + row * 2;
+          const base = brickTones[brickId % brickTones.length];
+          const n = (api.rnd(x, y, 931 + row) - 0.5) * 14 + (api.fbm(x, y, 5, 933) - 0.5) * 12;
+          const topEdge = ly === 0 || bx === 1 ? 11 : 0;
+          const botEdge = ly === 6 || bx === 15 ? -13 : 0;
+          const h = ly === 0 ? 164 : ly === 6 ? 128 : 148;
+          api.px(x, y, shiftRgb(base, n + topEdge + botEdge, 3), h, 0.84);
         }
       }
     }
   },
 
   [TILE.CRAFTING_TOP]: (api) => {
-    fillNoise16(api, ['#9e703c', '#ad7d45', '#8f6333'], 870, 132, 6);
-    for (let i = 0; i < 16; i++) {
-      px16(api, i, 0, '#6e4b25', 140);
-      px16(api, i, 15, '#6e4b25', 140);
-      px16(api, 0, i, '#6e4b25', 140);
-      px16(api, 15, i, '#6e4b25', 140);
-    }
-    for (let i = 1; i < 15; i++) {
-      px16(api, 5, i, '#593b1c', 114);
-      px16(api, 10, i, '#593b1c', 114);
-      px16(api, i, 5, '#593b1c', 114);
-      px16(api, i, 10, '#593b1c', 114);
+    // Faithful-32+ Minecraft Crafting Table Top: warm oak border + beveled 3x3 crafting grid
+    fillLayeredNoise(api, '#a97a44', 10, 5, 870, 140, 10);
+    // 2px dark oak outer frame
+    api.rect(0, 0, TILE_PX, 2, '#694722', 164);
+    api.rect(0, 30, TILE_PX, 2, '#5c3d1c', 132);
+    api.rect(0, 0, 2, TILE_PX, '#694722', 164);
+    api.rect(30, 0, 2, TILE_PX, '#5c3d1c', 132);
+    api.rect(2, 2, 28, 1, '#c7995e', 168);
+    api.rect(2, 2, 1, 28, '#c7995e', 168);
+    // Crisp 3x3 recessed crafting grid slots (at x/y = 11 and 20)
+    for (const g of [11, 20]) {
+      api.rect(g, 2, 1, 28, '#4f3316', 92);
+      api.rect(g + 1, 2, 1, 28, '#c7985e', 152);
+      api.rect(2, g, 28, 1, '#4f3316', 92);
+      api.rect(2, g + 1, 28, 1, '#c7985e', 152);
     }
   },
 
   [TILE.CRAFTING_SIDE]: (api) => {
+    // Faithful-32+ Minecraft Crafting Table Side: 32x32 oak planks + wooden lip + saw & hammer
     paintOakPlanks(api, 871);
-    rect16(api, 0, 0, 16, 3, '#6e4b25', 140);
-    rect16(api, 0, 3, 16, 1, '#523618', 118);
-    drawGrid16(
-      api,
-      [
-        '................',
-        '................',
-        '................',
-        '................',
-        '................',
-        '..III.....HH....',
-        '..I.I....HHHH...',
-        '..III.....BB....',
-        '..B.......BB....',
-        '..B.......BB....',
-        '..B.......BB....',
-        '................',
-        '................',
-        '................',
-        '................',
-        '................',
-      ],
-      { I: '#b8c0c8', H: '#595e66', B: '#5e3c1b' },
-      142,
-      0.38,
-    );
+    // Darker oak workbench tabletop overhang (y = 0..6)
+    api.rect(0, 0, TILE_PX, 5, '#734e26', 166);
+    api.rect(0, 0, TILE_PX, 1, '#946836', 176);
+    api.rect(0, 5, TILE_PX, 2, '#4d3216', 102);
+    // Hanging iron saw on left (x 5..11, y 9..22)
+    api.rect(6, 9, 4, 2, '#5c3b1c', 166);
+    api.rect(5, 11, 2, 3, '#784f27', 164);
+    api.rect(9, 11, 2, 3, '#784f27', 164);
+    api.rect(6, 13, 4, 9, '#b8c2cc', 176, 0.34, 0.72);
+    api.rect(6, 13, 1, 9, '#e2eaf2', 186, 0.24, 0.8);
+    for (let ty = 14; ty < 22; ty += 2) {
+      api.px(10, ty, '#dce4ec', 172, 0.3, 0.75);
+    }
+    // Hanging blacksmith hammer on right (x 19..26, y 10..23)
+    api.rect(19, 10, 8, 4, '#5e656e', 178, 0.36, 0.74);
+    api.rect(19, 10, 8, 1, '#9aa3ad', 188, 0.28, 0.8);
+    api.rect(22, 14, 2, 10, '#6e4720', 164, 0.8);
+    api.rect(22, 14, 1, 10, '#8f6030', 170, 0.78);
   },
 
   [TILE.FURNACE_FRONT]: (api) => {
+    // Faithful-32+ Minecraft Furnace Front: chiseled stone masonry + arched firebox + glowing embers
     TILE_PAINTERS[TILE.FURNACE_SIDE](api);
-    rect16(api, 4, 2, 8, 5, '#2b2b2b', 112);
-    rect16(api, 5, 3, 6, 4, '#1b1b1b', 102);
-    rect16(api, 3, 7, 10, 2, '#919191', 136);
-    rect16(api, 4, 10, 8, 5, '#2b2b2b', 112);
-    rect16(api, 5, 11, 6, 3, '#1a1a1a', 102);
-    // Warm glowing firebox embers
-    rect16(api, 5, 12, 6, 2, '#e86814', 124, 0.34);
-    emitRect16(api, 5, 12, 6, 2, '#d85c10');
-    rect16(api, 6, 12, 4, 1, '#ffcf48', 132, 0.28);
-    emitRect16(api, 6, 12, 4, 1, '#ffcf48');
+    // Upper smelting chamber recess
+    api.rect(7, 4, 18, 10, '#363636', 102);
+    api.rect(8, 5, 16, 8, '#1e1e1e', 78);
+    api.rect(9, 5, 14, 2, '#141414', 68);
+    // Stone shelf divider
+    api.rect(5, 14, 22, 4, '#8f8f8f', 162);
+    api.rect(5, 14, 22, 1, '#adadad', 174);
+    api.rect(5, 17, 22, 1, '#595959', 112);
+    // Lower fuel firebox with glowing embers & flickering flames
+    api.rect(7, 20, 18, 10, '#303030', 100);
+    api.rect(8, 21, 16, 8, '#1a1514', 76);
+    api.rect(9, 25, 14, 4, '#d94e0c', 132, 0.32);
+    api.emitRect(9, 25, 14, 4, '#cf4408');
+    api.rect(10, 23, 12, 4, '#ff8c1a', 152, 0.26);
+    api.emitRect(10, 23, 12, 4, '#f57e12');
+    api.rect(12, 24, 8, 3, '#ffe159', 168, 0.2);
+    api.emitRect(12, 24, 8, 3, '#ffd540');
+    api.rect(14, 25, 4, 2, '#fff9c4', 180, 0.16);
+    api.emitRect(14, 25, 4, 2, '#fff4ad');
   },
 
   [TILE.FURNACE_SIDE]: (api) => {
     paintStoneBase(api, 881);
-    for (let x = 0; x < 16; x++) {
-      px16(api, x, 0, '#5c5c5c', 118);
-      px16(api, x, 5, '#606060', 118);
-      px16(api, x, 10, '#606060', 118);
-      px16(api, x, 15, '#585858', 118);
+    // Chiseled horizontal furnace stone masonry bands
+    for (const sy of [0, 10, 20, 31]) {
+      api.rect(0, sy, TILE_PX, 1, '#545454', 96);
+      if (sy < 31) api.rect(0, sy + 1, TILE_PX, 1, '#9c9c9c', 156);
     }
+    api.rect(15, 0, 1, 10, '#5a5a5a', 100);
+    api.rect(7, 10, 1, 10, '#5a5a5a', 100);
+    api.rect(23, 10, 1, 10, '#5a5a5a', 100);
+    api.rect(15, 20, 1, 11, '#5a5a5a', 100);
   },
 
   [TILE.FURNACE_TOP]: (api) => {
     paintStoneBase(api, 880);
-    for (let i = 0; i < 16; i++) {
-      px16(api, i, 0, '#5a5a5a', 120);
-      px16(api, i, 15, '#5a5a5a', 120);
-      px16(api, 0, i, '#5a5a5a', 120);
-      px16(api, 15, i, '#5a5a5a', 120);
-      if (i > 1 && i < 14) {
-        px16(api, i, 2, '#999999', 136);
-        px16(api, 2, i, '#999999', 136);
-      }
-    }
+    // Iconic smooth Minecraft furnace top stone slab with mitered inner border
+    api.rect(0, 0, TILE_PX, 2, '#5a5a5a', 104);
+    api.rect(0, 30, TILE_PX, 2, '#5a5a5a', 104);
+    api.rect(0, 0, 2, TILE_PX, '#5a5a5a', 104);
+    api.rect(30, 0, 2, TILE_PX, '#5a5a5a', 104);
+    api.rect(3, 3, 26, 1, '#a6a6a6', 162);
+    api.rect(3, 3, 1, 26, '#a6a6a6', 162);
+    api.rect(3, 28, 26, 1, '#666666', 118);
+    api.rect(28, 3, 1, 26, '#666666', 118);
   },
 
   [TILE.SNOW]: (api) => {
-    fillNoise16(api, ['#f2f7fc', '#ffffff', '#e8f0f8', '#dce8f5'], 980, 130, 6);
+    // Crisp winter Minecraft snow with delicate cool blue-white powder contours
+    const [br, bg, bb] = parseHex('#f0f6fc');
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const f = api.fbm(x, y, 6, 980);
+        const sparkle = api.rnd(x, y, 981) > 0.94 ? 10 : 0;
+        const delta = (f - 0.5) * 16 + sparkle;
+        api.px(
+          x,
+          y,
+          `rgb(${clampByte(br + delta * 0.85)},${clampByte(bg + delta * 0.95)},${clampByte(bb + delta)})`,
+          clampByte(126 + f * 26 + sparkle),
+          sparkle > 0 ? 0.52 : 0.94,
+        );
+      }
+    }
   },
 
   [TILE.SNOW_SIDE]: (api) => {
     TILE_PAINTERS[TILE.DIRT](api);
-    const topColors = ['#f4f8fc', '#e8f0f7', '#ffffff', '#dbe6f2'];
-    for (let x = 0; x < 16; x++) {
-      const depth = 2 + Math.floor(api.rnd(x, 0, 333) * 3);
+    for (let x = 0; x < TILE_PX; x++) {
+      const wave = valueNoise2D(x / 3.4, 0.5, 10, 333);
+      const depth = 6 + Math.floor(wave * 5 + api.rnd(x, 0, 335) * 2);
       for (let y = 0; y < depth; y++) {
-        px16(api, x, y, topColors[Math.floor(api.rnd(x, y, 307) * topColors.length)], 138);
+        const cool = y === depth - 1 ? -18 : y === depth - 2 ? -8 : 0;
+        const n = (api.rnd(x, y, 337) - 0.5) * 8;
+        api.px(
+          x,
+          y,
+          `rgb(${clampByte(242 + cool + n)},${clampByte(248 + cool * 0.7 + n)},${clampByte(255 + cool * 0.4 + n)})`,
+          clampByte(162 - y * 2),
+          0.93,
+        );
       }
-      px16(api, x, depth, '#c9d7e6', 132);
+      if (depth < TILE_PX) api.px(x, depth, '#5b4331', 102, 0.94);
     }
   },
 
   [TILE.ICE]: (api) => {
-    fillNoise16(api, ['rgba(150,202,250,0.82)', 'rgba(166,212,252,0.82)', 'rgba(136,191,245,0.82)'], 985, 128, 6, 0.16);
-    for (let i = 1; i < 14; i++) {
-      if (i < 9) px16(api, i, i + 2, 'rgba(223,242,255,0.92)', 136, 0.1);
-      if (i > 4 && i < 13) px16(api, i, i - 3, 'rgba(239,249,255,0.92)', 136, 0.1);
+    // Translucent Minecraft Glacial Ice with delicate diagonal crystal fractures
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const f = api.fbm(x, y, 6, 985);
+        const crack = worleyNoise2D(x / 9, y / 9, 4, 987);
+        const diag = Math.abs((x - y + 32) % 16 - 5) <= 0.6 && y > 3 && y < 27;
+        const bright = crack < 0.09 || diag;
+        const r = clampByte((bright ? 220 : 146) + (f - 0.5) * 22);
+        const g = clampByte((bright ? 242 : 198) + (f - 0.5) * 18);
+        const b = clampByte((bright ? 255 : 248) + (f - 0.5) * 12);
+        api.px(x, y, `rgba(${r},${g},${b},${bright ? 0.9 : 0.8})`, bright ? 168 : 132, bright ? 0.1 : 0.18);
+      }
     }
   },
 
   [TILE.BIRCH_LOG_SIDE]: (api) => {
-    fillNoise16(api, ['#ebeae6', '#dfded8', '#f5f4f0', '#d3d2cb'], 804, 130, 6);
-    const scars: Array<[number, number, number]> = [
-      [1, 2, 5], [10, 3, 4], [4, 6, 6], [12, 7, 3],
-      [0, 10, 4], [7, 11, 5], [3, 14, 6], [11, 14, 4],
+    // Faithful-32+ Minecraft Birch Bark: creamy papery white bark with dark horizontal lenticel scars
+    fillLayeredNoise(api, '#e7e5de', 9, 5, 804, 138, 12);
+    const scars: Array<[number, number, number, number]> = [
+      [2, 3, 9, 2], [19, 5, 8, 2], [7, 11, 11, 2], [23, 14, 7, 2],
+      [1, 19, 8, 2], [14, 21, 10, 2], [5, 27, 11, 2], [22, 28, 7, 2],
     ];
-    for (const [sx, sy, sw] of scars) {
-      for (let i = 0; i < sw; i++) {
-        px16(api, (sx + i) % 16, sy, i === 0 || i === sw - 1 ? '#575754' : '#2b2b29', 114);
-        if (api.rnd(sx + i, sy, 813) > 0.55) {
-          px16(api, (sx + i) % 16, (sy + 1) % 16, '#7a7a75', 122);
+    for (const [sx, sy, sw, sh] of scars) {
+      for (let dy = 0; dy < sh; dy++) {
+        for (let dx = 0; dx < sw; dx++) {
+          const px = (sx + dx) % TILE_PX;
+          const py = (sy + dy) % TILE_PX;
+          const edge = dx === 0 || dx === sw - 1;
+          const col = edge ? '#6e6a62' : dy === 0 ? '#2b2a27' : '#43413c';
+          api.px(px, py, col, edge ? 116 : 96, 0.9);
         }
       }
     }
   },
 
   [TILE.BIRCH_LOG_TOP]: (api) => {
-    paintLogTop16(
+    paintLogTop32(
       api,
-      { base: '#e5e5df', light: '#f2f2ed', dark: '#333330', innerEdge: '#807a68' },
-      { base: '#d9c897', light: '#e8d8aa', dark: '#b5a271' },
+      { base: '#e6e5de', light: '#f4f3ee', dark: '#363532', innerEdge: '#807966' },
+      { base: '#d9c896', light: '#e8d8aa', dark: '#b5a170' },
       803,
     );
   },
 
   [TILE.BIRCH_LEAVES]: (api) => {
-    paintLeafCanopy(api, '#4b782b', '#669d3f', '#7eb651', '#94c965', 821);
+    paintLeafCanopy(api, '#4b782b', '#669d3f', '#7eb651', '#95ca66', 821);
   },
 
   [TILE.CACTUS_SIDE]: (api) => {
-    for (let x = 0; x < 16; x++) {
-      const ribDark = x % 4 === 0;
-      const ribLight = x % 4 === 2;
-      for (let y = 0; y < 16; y++) {
-        let col = ribDark ? '#325c1c' : ribLight ? '#639e40' : '#4a802d';
-        let h = ribDark ? 116 : ribLight ? 138 : 128;
-        if (x % 4 === 1 && y % 4 === 1) {
-          col = '#1b330f';
-          h = 144;
-        }
-        if (x % 4 === 2 && y % 4 === 1) {
-          col = '#d4cca1';
-          h = 146;
-        }
-        px16(api, x, y, col, h);
+    // Faithful-32+ Minecraft Fluted Cactus with 32x32 vertical ribs & crisp spines
+    for (let x = 0; x < TILE_PX; x++) {
+      const rib = Math.sin((x / 8) * Math.PI * 2);
+      for (let y = 0; y < TILE_PX; y++) {
+        const fine = (api.rnd(x, y, 730) - 0.5) * 10;
+        const base = rib > 0.45 ? '#619d3e' : rib < -0.45 ? '#315b1b' : '#4a802d';
+        api.px(x, y, shiftRgb(base, fine), clampByte(132 + rib * 28), 0.86);
+      }
+    }
+    // Classic Minecraft black-base cactus spines on rib crests
+    for (let rx = 2; rx < TILE_PX; rx += 8) {
+      for (let ry = 3; ry < TILE_PX; ry += 7) {
+        api.px(rx, ry, '#1c3310', 152);
+        api.px(rx + 1, ry, '#dfd7ab', 176);
+        api.px(rx, ry + 1, '#254216', 148);
       }
     }
   },
 
   [TILE.CACTUS_TOP]: (api) => {
-    rect16(api, 0, 0, 16, 16, '#4c822f', 128);
-    for (let i = 0; i < 16; i++) {
-      px16(api, i, 0, '#2e541a', 136);
-      px16(api, i, 15, '#2e541a', 136);
-      px16(api, 0, i, '#2e541a', 136);
-      px16(api, 15, i, '#2e541a', 136);
-      px16(api, i, 3, '#639e40', 134);
-      px16(api, i, 12, '#639e40', 134);
-      px16(api, 3, i, '#639e40', 134);
-      px16(api, 12, i, '#639e40', 134);
-    }
-    rect16(api, 6, 6, 4, 4, '#386320', 120);
-    px16(api, 7, 7, '#75b54e', 138);
-    px16(api, 8, 8, '#75b54e', 138);
+    fillLayeredNoise(api, '#4d832f', 9, 4, 732, 134, 12);
+    api.rect(0, 0, TILE_PX, 2, '#2d5319', 154);
+    api.rect(0, 30, TILE_PX, 2, '#2d5319', 154);
+    api.rect(0, 0, 2, TILE_PX, '#2d5319', 154);
+    api.rect(30, 0, 2, TILE_PX, '#2d5319', 154);
+    api.rect(5, 5, 22, 1, '#68a644', 158);
+    api.rect(5, 26, 22, 1, '#68a644', 158);
+    api.rect(5, 5, 1, 22, '#68a644', 158);
+    api.rect(26, 5, 1, 22, '#68a644', 158);
+    api.rect(12, 12, 8, 8, '#376320', 112);
+    api.rect(14, 14, 4, 4, '#79ba52', 162);
   },
 
   [TILE.TALL_GRASS]: (api) => {
-    drawGrid16(
-      api,
-      [
-        '................',
-        '................',
-        '....G......G....',
-        '.G..G..L...G..G.',
-        '.G..L..G..L...G.',
-        '.L..G..G..G..L..',
-        '..G.G..L..G..G..',
-        '..G.L.GG..L..G..',
-        '..L.GGGG.GG..L..',
-        '.GG.GGGG.GGG.G..',
-        '.GG.GDDG.GGG.GG.',
-        '.GG.DDDD.GDDGGG.',
-        '..GGDDDDDDDDDG..',
-        '..DDDDDDDDDDDD..',
-        '...DDDDDDDDDD...',
-        '...DDDDDDDDDD...',
-      ],
-      { L: '#75bc48', G: '#579c33', D: '#3a6f20' },
-      134,
-    );
+    // Graceful 32x32 Minecraft meadow grass blades curving naturally from the soil
+    const blades: Array<[number, number, number]> = [
+      [5, 16, -2], [9, 24, -1], [13, 21, 0], [16, 26, 1],
+      [20, 22, 1], [24, 24, 2], [27, 15, 2], [11, 14, -1], [22, 16, 1],
+    ];
+    for (const [bx, bh, lean] of blades) {
+      for (let i = 0; i < bh; i++) {
+        const t = i / bh;
+        const y = 31 - i;
+        const x = Math.max(1, Math.min(30, Math.round(bx + lean * t * t * 2.2)));
+        const col = t > 0.72 ? '#78be4b' : t > 0.35 ? '#569b33' : '#396d20';
+        api.px(x, y, col, clampByte(132 + t * 34), 0.86);
+        if (t < 0.68 && x + 1 < TILE_PX) {
+          api.px(x + 1, y, t > 0.35 ? '#4c8c2c' : '#2f5c1a', clampByte(124 + t * 24), 0.88);
+        }
+      }
+    }
   },
 
   [TILE.FLOWER_RED]: (api) => {
-    drawGrid16(
-      api,
-      [
-        '................',
-        '......RRRR......',
-        '.....RRKKRR.....',
-        '.....RKKKKR.....',
-        '.....RRKKRR.....',
-        '......RRRR......',
-        '.......GG.......',
-        '.......GG.......',
-        '.....GGGG.......',
-        '.......GG.GG....',
-        '.......GGGG.....',
-        '......GG........',
-        '.......GG.......',
-        '.......GG.......',
-        '.......dd.......',
-        '.......dd.......',
-      ],
-      { R: '#d9261e', K: '#211c1c', G: '#4d8e29', d: '#36681b' },
-      138,
-    );
+    // Classic 32x32 Minecraft Poppy: crisp stem, two side leaves, scarlet cup petals & dark stamen
+    for (let y = 12; y < 32; y++) {
+      const x = 15 + (y > 22 ? 0 : y > 17 ? 1 : 0);
+      api.px(x, y, '#4a8c28', 142);
+      api.px(x + 1, y, '#386d1d', 132);
+    }
+    // Side leaves
+    api.rect(11, 20, 4, 2, '#5ca334', 148);
+    api.rect(10, 19, 3, 2, '#4a8c28', 144);
+    api.rect(17, 23, 4, 2, '#5ca334', 148);
+    api.rect(19, 22, 3, 2, '#4a8c28', 144);
+    // Scarlet poppy blossom (y 4..13, x 10..21)
+    api.rect(11, 5, 10, 7, '#c7221a', 158);
+    api.rect(12, 4, 8, 9, '#e33126', 166);
+    api.rect(10, 6, 12, 5, '#d6281e', 162);
+    api.rect(13, 5, 6, 2, '#ff594d', 176);
+    // Iconic dark poppy center
+    api.rect(14, 7, 4, 3, '#241a1a', 136);
+    api.px(15, 8, '#4a3535', 146);
   },
 
   [TILE.FLOWER_YELLOW]: (api) => {
-    drawGrid16(
-      api,
-      [
-        '................',
-        '................',
-        '......YYYY......',
-        '.....YYOOYY.....',
-        '.....YOOOOY.....',
-        '.....YYOOYY.....',
-        '......YYYY......',
-        '.......GG.......',
-        '.......GG.......',
-        '.....GGGG.......',
-        '....GGG.GG......',
-        '........GG.GG...',
-        '.......GGGGG....',
-        '.......GG.......',
-        '.......GG.......',
-        '.......dd.......',
-      ],
-      { Y: '#f5df3d', O: '#d4a615', G: '#4f942a', d: '#376a1b' },
-      138,
-    );
+    // Classic 32x32 Minecraft Dandelion: sunny golden blossom on a tender green stem
+    for (let y = 14; y < 32; y++) {
+      const x = 15 + (y < 20 ? 1 : 0);
+      api.px(x, y, '#4e932a', 142);
+      api.px(x + 1, y, '#3b731e', 132);
+    }
+    api.rect(11, 22, 4, 2, '#5fa636', 148);
+    api.rect(17, 25, 4, 2, '#5fa636', 148);
+    // Dandelion golden crown
+    api.rect(11, 7, 10, 7, '#e6ba1e', 162);
+    api.rect(12, 6, 8, 9, '#f7dd36', 170);
+    api.rect(10, 8, 12, 5, '#f0ce29', 166);
+    api.rect(13, 7, 6, 3, '#fff47d', 180);
+    api.rect(14, 10, 4, 2, '#c99312', 148);
   },
 
   [TILE.BOOKSHELF_SIDE]: (api) => {
+    // Faithful-32+ Minecraft Bookshelf: 32x32 oak plank shelves filled with leather-bound tomes
     paintOakPlanks(api, 895);
-    rect16(api, 0, 3, 16, 4, '#3b2814', 112);
-    rect16(api, 0, 10, 16, 4, '#3b2814', 112);
-    const spineColors = ['#b5322a', '#2c5da8', '#3c8532', '#d4a62a', '#8c532b', '#dcd4b8', '#2a8f88'];
-    for (const rowBase of [3, 10]) {
-      for (let x = 1; x < 15; x++) {
-        if (api.rnd(x, rowBase, 899) < 0.14) continue;
-        const col = spineColors[Math.floor(api.rnd(x, rowBase + 1, 900) * spineColors.length)];
-        const heightOffset = api.rnd(x, rowBase + 2, 901) > 0.65 ? 1 : 0;
-        for (let y = rowBase + heightOffset; y < rowBase + 4; y++) {
-          px16(api, x, y, y === rowBase + 1 ? '#e8dfa8' : col, 136);
+    const spineColors = ['#a82e26', '#2b589e', '#387d2f', '#c99a26', '#7d4925', '#d9d0b4', '#26807a', '#6c3483'];
+    for (const shelfY of [5, 19]) {
+      api.rect(0, shelfY, TILE_PX, 10, '#2e1e0e', 88, 0.9);
+      let bx = 1;
+      while (bx < 30) {
+        const bw = 3 + Math.floor(api.rnd(bx, shelfY, 898) * 2);
+        if (bx + bw > 31) break;
+        const skip = api.rnd(bx, shelfY + 1, 899) < 0.08;
+        if (!skip) {
+          const col = spineColors[Math.floor(api.rnd(bx, shelfY + 2, 900) * spineColors.length)];
+          const topOff = api.rnd(bx, shelfY + 3, 901) > 0.62 ? 1 : 0;
+          const bh = 10 - topOff;
+          api.rect(bx, shelfY + topOff, bw, bh, col, 154, 0.78);
+          api.rect(bx, shelfY + topOff, 1, bh, shiftRgb(col, 16), 162, 0.76);
+          api.rect(bx + bw - 1, shelfY + topOff, 1, bh, shiftRgb(col, -20), 134, 0.84);
+          // Gold spine band
+          api.rect(bx, shelfY + topOff + 2, bw, 1, '#e6d391', 164, 0.5);
+          api.rect(bx, shelfY + 8, bw, 1, '#d4c17d', 158, 0.55);
         }
+        bx += bw;
       }
+      // Shelf divider lip
+      api.rect(0, shelfY + 10, TILE_PX, 1, '#c9a36b', 156);
     }
   },
 
   [TILE.TNT_SIDE]: (api) => {
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        if (y >= 5 && y <= 10) {
-          px16(api, x, y, y === 5 || y === 10 ? '#dcdcd6' : '#f4f4ee', 136);
+    // Faithful-32+ Minecraft TNT: crimson dynamite sticks wrapped in crisp white TNT band
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        if (y >= 10 && y <= 21) {
+          const bandCol = y === 10 || y === 21 ? '#d4d4ce' : y === 11 || y === 20 ? '#e6e6e0' : '#f4f4ee';
+          api.px(x, y, shiftRgb(bandCol, (api.rnd(x, y, 912) - 0.5) * 6), 156, 0.86);
         } else {
-          const seam = x % 4 === 0;
-          px16(api, x, y, seam ? '#8f2218' : x % 4 === 1 ? '#e04638' : '#c73326', seam ? 116 : 134);
+          const stickX = x % 6;
+          const seam = stickX === 0;
+          const highlight = stickX === 2;
+          const col = seam ? '#7a1c14' : highlight ? '#e0473a' : '#c43225';
+          api.px(x, y, shiftRgb(col, (api.rnd(x, y, 913) - 0.5) * 10), seam ? 96 : highlight ? 166 : 144, 0.82);
         }
       }
     }
-    drawGrid16(
-      api,
-      [
-        '................',
-        '................',
-        '................',
-        '................',
-        '................',
-        '................',
-        '.KKK.K..K.KKK...',
-        '..K..KK.K..K....',
-        '..K..K.KK..K....',
-        '..K..K..K..K....',
-        '................',
-        '................',
-        '................',
-        '................',
-        '................',
-        '................',
-      ],
-      { K: '#1c1c1c' },
-      138,
-    );
+    // Crisp 32x32 "TNT" lettering centered on white band
+    const drawLetter = (ox: number, rows: string[]) => {
+      for (let r = 0; r < rows.length; r++) {
+        for (let c = 0; c < rows[r].length; c++) {
+          if (rows[r][c] === '#') api.px(ox + c, 12 + r, '#1a1a1a', 162, 0.8);
+        }
+      }
+    };
+    const T = ['######', '######', '..##..', '..##..', '..##..', '..##..', '..##..', '..##..'];
+    const N = ['##..##', '###.##', '######', '##.###', '##..##', '##..##', '##..##', '##..##'];
+    drawLetter(4, T);
+    drawLetter(13, N);
+    drawLetter(22, T);
   },
 
   [TILE.TNT_TOP]: (api) => {
-    rect16(api, 0, 0, 16, 16, '#872118', 120);
-    for (let y = 1; y < 15; y++) {
-      for (let x = 1; x < 15; x++) {
-        const stickEdge = x % 3 === 0 || y % 3 === 0;
-        px16(api, x, y, stickEdge ? '#6b1912' : '#c93a2c', stickEdge ? 116 : 136);
+    fillLayeredNoise(api, '#852017', 8, 4, 915, 118, 10);
+    for (let gy = 2; gy < 30; gy += 6) {
+      for (let gx = 2; gx < 30; gx += 6) {
+        api.rect(gx, gy, 5, 5, '#c9382a', 154, 0.82);
+        api.rect(gx + 1, gy + 1, 3, 3, '#df4b3d', 164, 0.8);
+        api.px(gx + 2, gy + 2, '#f2e8c9', 172, 0.85);
       }
     }
-    rect16(api, 6, 6, 4, 4, '#dcdcdc', 140);
-    rect16(api, 7, 7, 2, 2, '#3d3d3d', 126);
+    api.rect(12, 12, 8, 8, '#dedede', 162);
+    api.rect(14, 14, 4, 4, '#3a3a3a', 124);
   },
 
   [TILE.GLOWSTONE]: (api) => {
-    const cols = ['#754b14', '#9c671d', '#d99e2b', '#f7d354', '#fff29e'];
-    const emCols = ['#382208', '#684210', '#b57e1e', '#e8be42', '#ffe98a'];
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const clump = api.rnd(x >> 1, y >> 1, 920);
-        const fine = api.rnd(x, y, 921);
-        const v = clump * 0.65 + fine * 0.35;
-        const idx = Math.min(cols.length - 1, Math.floor(v * cols.length));
-        px16(api, x, y, cols[idx], 120 + idx * 7, 0.36);
-        emit16(api, x, y, emCols[idx]);
+    // Faithful-32+ Minecraft Glowstone: crystalline amber-gold mineral clusters with dark veins & warm bloom
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const cell = worleyNoise2D(x / 6.2, y / 6.2, 5, 920);
+        const f = api.fbm(x, y, 5, 921);
+        const fine = (api.rnd(x, y, 923) - 0.5) * 14;
+        if (cell < 0.14) {
+          api.px(x, y, shiftRgb('#6b4110', fine), 96, 0.72);
+          api.emit(x, y, '#3b2106');
+        } else if (cell > 0.56 || f > 0.68) {
+          api.px(x, y, shiftRgb('#fff29c', fine * 0.5), 212, 0.24);
+          api.emit(x, y, '#ffe57a');
+        } else if (cell > 0.34) {
+          api.px(x, y, shiftRgb('#f2c849', fine * 0.7), 178, 0.32);
+          api.emit(x, y, '#e0ac30');
+        } else {
+          api.px(x, y, shiftRgb('#ba7f1e', fine * 0.8), 144, 0.42);
+          api.emit(x, y, '#8f5b12');
+        }
       }
     }
   },
 
   [TILE.OBSIDIAN]: (api) => {
-    const cols = ['#110c1c', '#1a122b', '#271b40', '#0a0712', '#372657'];
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const n = (api.rnd(x >> 1, y >> 1, 910) + api.rnd(x, y, 911)) * 0.5;
-        const idx = Math.min(cols.length - 1, Math.floor(n * cols.length));
-        px16(api, x, y, cols[idx], 122 + idx * 4, 0.36, 0.16);
+    // Faithful-32+ Minecraft Obsidian: volcanic purple-black glass with conchoidal fracture sheen
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const cell = worleyNoise2D(x / 6.5, y / 6.5, 5, 910);
+        const f = api.fbm(x, y, 5, 911);
+        const fine = (api.rnd(x, y, 913) - 0.5) * 10;
+        const base =
+          cell < 0.14
+            ? '#0a0612'
+            : cell > 0.62 && f > 0.5
+              ? '#3d2863'
+              : f > 0.56
+                ? '#261840'
+                : '#150d24';
+        api.px(x, y, shiftRgb(base, fine), clampByte(112 + cell * 82), 0.32, 0.2);
       }
     }
   },
 
   [TILE.SANDSTONE_SIDE]: (api) => {
-    fillNoise16(api, ['#dfd39a', '#e6daa6', '#d4c587'], 708, 128, 7);
-    for (let x = 0; x < 16; x++) {
-      px16(api, x, 0, '#ebdfa8', 138);
-      px16(api, x, 4, '#bda968', 118);
-      px16(api, x, 11, '#c7b575', 122);
-      if (x % 4 === 0 || x % 4 === 3) {
-        px16(api, x, 1, '#c5b371', 122);
+    // Faithful-32+ Minecraft Sandstone: smooth sculpted top cornice + stratified sandy stone base
+    TILE_PAINTERS[TILE.SAND](api);
+    // Smooth cut upper frieze (y = 0..7)
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const fine = (api.rnd(x, y, 708) - 0.5) * 8;
+        const notch = y >= 2 && y <= 5 && x % 8 === 0;
+        const base = y === 0 ? '#eee2ae' : y === 7 ? '#b8a363' : notch ? '#c2ae6d' : '#e3d7a1';
+        api.px(x, y, shiftRgb(base, fine), y === 7 ? 104 : notch ? 116 : 154, 0.84);
       }
     }
+    // Lower masonry stratum seam
+    api.rect(0, 21, TILE_PX, 1, '#b8a364', 108, 0.88);
+    api.rect(0, 22, TILE_PX, 1, '#ebe0ad', 148, 0.85);
   },
 
   [TILE.SANDSTONE_TOP]: (api) => {
-    fillNoise16(api, ['#e0d49c', '#e8dca8', '#d5c68a'], 705, 130, 6);
-    for (let i = 0; i < 16; i++) {
-      px16(api, i, 0, '#cbb977', 124);
-      px16(api, i, 15, '#cbb977', 124);
-      px16(api, 0, i, '#cbb977', 124);
-      px16(api, 15, i, '#cbb977', 124);
-    }
+    TILE_PAINTERS[TILE.SAND](api);
+    api.rect(0, 0, TILE_PX, 1, '#c7b575', 118);
+    api.rect(0, 31, TILE_PX, 1, '#b8a566', 114);
+    api.rect(0, 0, 1, TILE_PX, '#c7b575', 118);
+    api.rect(31, 0, 1, TILE_PX, '#b8a566', 114);
   },
 
   [TILE.TORCH]: (api) => {
-    drawGrid16(
-      api,
-      [
-        '................',
-        '.......YY.......',
-        '......YWWY......',
-        '......YWWY......',
-        '......OYYO......',
-        '.......OO.......',
-        '.......BB.......',
-        '.......Db.......',
-        '.......BD.......',
-        '.......Db.......',
-        '.......BD.......',
-        '.......Db.......',
-        '.......BD.......',
-        '.......Db.......',
-        '.......BD.......',
-        '.......DD.......',
-      ],
-      { W: '#fffce0', Y: '#ffd93d', O: '#ff7b14', B: '#8a6134', b: '#a17342', D: '#614120' },
-      142,
-      0.5,
-      { W: '#fff6c4', Y: '#ffcc33', O: '#f26a0c' },
-    );
+    // Crisp 32x32 Minecraft Torch: carved wooden shaft + blazing ember crown
+    api.rect(14, 12, 4, 20, '#7d562d', 152, 0.84);
+    api.rect(14, 12, 1, 20, '#a17340', 164, 0.82);
+    api.rect(17, 12, 1, 20, '#593b1c', 136, 0.88);
+    // Flame core
+    api.rect(13, 6, 6, 6, '#ff7714', 184, 0.25);
+    api.emitRect(13, 6, 6, 6, '#f26a0c');
+    api.rect(14, 4, 4, 7, '#ffd638', 214, 0.18);
+    api.emitRect(14, 4, 4, 7, '#ffcc29');
+    api.rect(15, 5, 2, 4, '#fffce0', 238, 0.1);
+    api.emitRect(15, 5, 2, 4, '#fff6bd');
   },
 
   [TILE.GRAVEL]: (api) => {
-    fillNoise16(api, ['#86807e', '#736d6b', '#999390', '#5e5957', '#aba6a2', '#7e7672'], 720, 128, 12);
+    // Faithful-32+ Minecraft Gravel: dense rounded multi-tone river pebbles
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const cell = worleyNoise2D(x / 4.2, y / 4.2, 8, 720);
+        const tone = api.fbm(x, y, 4, 721);
+        const fine = (api.rnd(x, y, 723) - 0.5) * 14;
+        const base =
+          cell < 0.14
+            ? '#595452'
+            : tone > 0.64
+              ? '#a19b97'
+              : tone < 0.34
+                ? '#706a68'
+                : '#87817e';
+        api.px(x, y, shiftRgb(base, fine), clampByte(102 + cell * 86), 0.92);
+      }
+    }
   },
 
   [TILE.WOOL_WHITE]: (api) => paintWoolWeave(api, '#e6e6e3', 990),
@@ -987,175 +1229,174 @@ const TILE_PAINTERS: Record<number, TilePainter> = {
 
   [TILE.BED_TOP]: (api) => {
     paintWoolWeave(api, '#b82e27', 460);
-    rect16(api, 0, 5, 16, 2, '#ece9e1', 136);
-    rect16(api, 0, 0, 16, 5, '#dedad0', 132);
-    rect16(api, 1, 1, 14, 3, '#f7f5f0', 142);
+    // Crisp folded white linen sheet + plump stitched pillow
+    api.rect(0, 10, TILE_PX, 4, '#ece9e1', 162, 0.92);
+    api.rect(0, 13, TILE_PX, 1, '#c9c4b8', 132, 0.94);
+    api.rect(0, 0, TILE_PX, 10, '#dedad0', 148, 0.94);
+    api.rect(2, 2, 28, 7, '#f7f5f0', 176, 0.92);
+    api.rect(2, 8, 28, 1, '#d6d1c5', 144, 0.94);
   },
 
   [TILE.BED_SIDE]: (api) => {
     paintOakPlanks(api, 470);
-    rect16(api, 0, 0, 5, 5, '#ece9e1', 138);
-    rect16(api, 5, 0, 11, 5, '#b82e27', 136);
-    rect16(api, 0, 6, 16, 5, '#a87d46', 132);
-    rect16(api, 2, 11, 12, 5, '#4a3017', 114);
-    rect16(api, 0, 11, 2, 5, '#785027', 136);
-    rect16(api, 14, 11, 2, 5, '#785027', 136);
+    api.rect(0, 0, 10, 10, '#ece9e1', 164, 0.92);
+    api.rect(10, 0, 22, 10, '#b82e27', 158, 0.92);
+    api.rect(0, 10, TILE_PX, 2, '#91221c', 124, 0.94);
+    api.rect(0, 12, TILE_PX, 10, '#a87d46', 148, 0.82);
+    api.rect(4, 22, 24, 10, '#3e2712', 92, 0.9);
+    api.rect(0, 22, 4, 10, '#785027', 162, 0.84);
+    api.rect(28, 22, 4, 10, '#785027', 162, 0.84);
   },
 
   [TILE.CHEST_TOP]: (api) => {
-    fillNoise16(api, ['#9e7130', '#ad7d39', '#8f6428'], 890, 130, 6);
-    for (let i = 0; i < 16; i++) {
-      px16(api, i, 0, '#593b14', 138);
-      px16(api, i, 15, '#593b14', 138);
-      px16(api, 0, i, '#593b14', 138);
-      px16(api, 15, i, '#593b14', 138);
-      if (i > 1 && i < 14) {
-        px16(api, i, 2, '#bf8d45', 136);
-        px16(api, 2, i, '#bf8d45', 136);
-        px16(api, i, 13, '#734e1d', 122);
-        px16(api, 13, i, '#734e1d', 122);
-      }
-    }
+    // Faithful-32+ Minecraft Oak Chest Top with dark framed timber banding & recessed wood slats
+    fillLayeredNoise(api, '#a37534', 9, 4, 890, 142, 10);
+    for (const sy of [8, 16, 24]) api.rect(3, sy, 26, 1, '#78521e', 112);
+    api.rect(0, 0, TILE_PX, 3, '#543712', 168);
+    api.rect(0, 29, TILE_PX, 3, '#472e0e', 152);
+    api.rect(0, 0, 3, TILE_PX, '#543712', 168);
+    api.rect(29, 0, 3, TILE_PX, '#472e0e', 152);
+    api.rect(3, 3, 26, 1, '#c7964c', 166);
+    api.rect(3, 3, 1, 26, '#c7964c', 166);
   },
 
   [TILE.CHEST_SIDE]: (api) => {
-    fillNoise16(api, ['#9e7130', '#ab7b38', '#8f6428'], 891, 130, 6);
-    for (let i = 0; i < 16; i++) {
-      px16(api, i, 0, '#593b14', 138);
-      px16(api, i, 5, '#422b0c', 112);
-      px16(api, i, 6, '#bd8c44', 136);
-      px16(api, i, 15, '#4d3210', 132);
-      px16(api, 0, i, '#593b14', 138);
-      px16(api, 15, i, '#593b14', 138);
-    }
+    fillLayeredNoise(api, '#a17332', 9, 4, 891, 142, 10);
+    for (const sx of [8, 16, 24]) api.rect(sx, 3, 1, 26, '#7a5420', 114);
+    api.rect(0, 0, TILE_PX, 3, '#543712', 168);
+    api.rect(0, 29, TILE_PX, 3, '#472e0e', 152);
+    api.rect(0, 0, 3, TILE_PX, '#543712', 168);
+    api.rect(29, 0, 3, TILE_PX, '#472e0e', 152);
+    // Chest lid parting seam
+    api.rect(0, 10, TILE_PX, 2, '#3b250a', 86);
+    api.rect(3, 12, 26, 1, '#c7964c', 162);
   },
 
   [TILE.CHEST_FRONT]: (api) => {
     TILE_PAINTERS[TILE.CHEST_SIDE](api);
-    rect16(api, 6, 4, 4, 4, '#545454', 142, 0.34, 0.65);
-    rect16(api, 7, 4, 2, 3, '#e2e2e2', 148, 0.22, 0.78);
-    px16(api, 7, 4, '#ffffff', 152, 0.16, 0.85);
-    px16(api, 8, 6, '#9c9c9c', 138, 0.3, 0.68);
+    // Beveled 3D iron/silver chest clasp centered across lid seam
+    api.rect(12, 8, 8, 9, '#4c5259', 184, 0.34, 0.72);
+    api.rect(13, 9, 6, 7, '#d8dde3', 208, 0.22, 0.84);
+    api.rect(13, 9, 6, 2, '#ffffff', 226, 0.14, 0.9);
+    api.rect(15, 13, 2, 2, '#3c4045', 152, 0.4, 0.65);
   },
 
   [TILE.DOOR_CLOSED]: (api) => {
-    drawGrid16(
-      api,
-      [
-        'BBBBBBBBBBBBBBBB',
-        'BDDDDDDDDDDDDDDB',
-        'BDWWWWWWWWWWWWDB',
-        'BDW..W....W..WDB',
-        'BDW..W....W..WDB',
-        'BDWWWWWWWWWWWWDB',
-        'BDW..W....W..WDB',
-        'BDW..W....W..WDB',
-        'BDWWWWWWWWWWWWDB',
-        'BDDDDDDDDDDDDDDB',
-        'BWWWWWWWWWWKKWWB',
-        'BWWDDDDDDDDKKWWB',
-        'BWWDDDDDDDDDDWWB',
-        'BWWDDDDDDDDDDWWB',
-        'BWWWWWWWWWWWWWWB',
-        'BBBBBBBBBBBBBBBB',
-      ],
-      { B: '#6e4d26', D: '#8c6334', W: '#ab7d46', K: '#383838' },
-      134,
-    );
-    clearRect16(api, 3, 3, 2, 2);
-    clearRect16(api, 6, 3, 4, 2);
-    clearRect16(api, 11, 3, 2, 2);
-    clearRect16(api, 3, 6, 2, 2);
-    clearRect16(api, 6, 6, 4, 2);
-    clearRect16(api, 11, 6, 2, 2);
+    // Faithful-32+ Minecraft Oak Door: solid carved panels + 6 crisp transparent upper window panes + iron handle
+    paintOakPlanks(api, 876);
+    // Heavy outer oak stiles & rails
+    api.rect(0, 0, TILE_PX, 3, '#6b4a24', 166);
+    api.rect(0, 29, TILE_PX, 3, '#5c3e1d', 154);
+    api.rect(0, 0, 3, TILE_PX, '#6b4a24', 166);
+    api.rect(29, 0, 3, TILE_PX, '#5c3e1d', 154);
+    api.rect(3, 17, 26, 3, '#6b4a24', 162);
+    // Recessed lower timber panel
+    api.rect(5, 21, 22, 7, '#8c6334', 118);
+    api.rect(6, 22, 20, 5, '#a37640', 132);
+    // Iron handle & escutcheon
+    api.rect(23, 18, 4, 4, '#3a3f45', 186, 0.34, 0.74);
+    api.rect(24, 19, 2, 2, '#7d858f', 198, 0.26, 0.82);
+    // 6 crisp transparent window cutouts in upper door half
+    for (const wy of [5, 11]) {
+      for (const wx of [5, 12, 22]) {
+        const ww = wx === 12 ? 8 : 5;
+        api.clearRect(wx, wy, ww, 4);
+      }
+    }
   },
 
   [TILE.DOOR_OPEN]: (api) => {
-    rect16(api, 0, 0, 16, 2, '#6e4c25', 136);
-    rect16(api, 0, 0, 2, 16, '#8c6334', 136);
-    rect16(api, 14, 0, 2, 16, '#745028', 136);
-    rect16(api, 1, 9, 1, 2, '#383838', 142);
+    api.rect(0, 0, TILE_PX, 3, '#6b4a24', 164);
+    api.rect(0, 0, 3, TILE_PX, '#8c6334', 164);
+    api.rect(29, 0, 3, TILE_PX, '#745028', 164);
+    api.rect(1, 18, 2, 4, '#3a3f45', 182, 0.34, 0.72);
   },
 
   [TILE.FARMLAND]: (api) => {
-    const cols = { hi: '#5a3b22', base: '#492e18', dark: '#36200f', furrow: '#261509' };
-    for (let y = 0; y < 16; y++) {
-      const furrow = y % 4 === 3;
-      const ridgeTop = y % 4 === 0;
-      for (let x = 0; x < 16; x++) {
-        const n = api.rnd(x, y, 808);
-        if (furrow) px16(api, x, y, n > 0.65 ? cols.dark : cols.furrow, 114);
-        else if (ridgeTop) px16(api, x, y, n > 0.4 ? cols.hi : cols.base, 138);
-        else px16(api, x, y, n > 0.55 ? cols.base : cols.dark, 126);
+    // Rich 32x32 tilled moist Minecraft farmland furrows
+    for (let y = 0; y < TILE_PX; y++) {
+      const furrowPhase = Math.sin(((y % 8) / 8) * Math.PI * 2);
+      for (let x = 0; x < TILE_PX; x++) {
+        const f = api.fbm(x, y, 5, 808);
+        const fine = (api.rnd(x, y, 809) - 0.5) * 14;
+        const base = furrowPhase > 0.35 ? '#5c3c22' : furrowPhase < -0.45 ? '#261509' : '#432915';
+        api.px(x, y, shiftRgb(base, (f - 0.5) * 16 + fine), clampByte(126 + furrowPhase * 42), 0.9);
       }
     }
   },
 
   [TILE.WHEAT_0]: (api) => {
-    const xs = [2, 4, 7, 9, 12, 14];
+    const xs = [4, 9, 14, 19, 24, 28];
     for (let i = 0; i < xs.length; i++) {
-      const h = 3 + (i % 3);
-      rect16(api, xs[i], 16 - h, 1, h, '#48992e', 134);
-      px16(api, xs[i], 16 - h, '#7cd44c', 140);
+      const h = 6 + (i % 3) * 2;
+      api.rect(xs[i], 32 - h, 2, h, '#48992e', 148);
+      api.rect(xs[i], 32 - h, 2, 2, '#7ed64d', 164);
     }
   },
 
   [TILE.WHEAT_1]: (api) => {
-    const xs = [1, 4, 6, 9, 11, 14];
+    const xs = [3, 8, 13, 18, 23, 28];
     for (let i = 0; i < xs.length; i++) {
-      const h = 7 + (i % 2) * 2;
-      rect16(api, xs[i], 16 - h, 1, h, '#679c32', 134);
-      rect16(api, xs[i], 16 - h, 1, 2, '#c5cf4a', 140);
+      const h = 14 + (i % 2) * 4;
+      api.rect(xs[i], 32 - h, 2, h, '#679c32', 148);
+      api.rect(xs[i], 32 - h, 2, 5, '#c9d44c', 166);
     }
   },
 
   [TILE.WHEAT_2]: (api) => {
-    const xs = [1, 3, 6, 8, 11, 13];
+    const xs = [3, 8, 13, 18, 23, 28];
     for (let i = 0; i < xs.length; i++) {
-      const h = 11 + (i % 3);
-      rect16(api, xs[i], 16 - h, 1, h, '#a8832c', 134);
-      rect16(api, xs[i], 16 - h, 2, 4, '#deb33e', 140);
-      px16(api, xs[i], 16 - h, '#f7d863', 144);
+      const h = 22 + (i % 3) * 3;
+      api.rect(xs[i], 32 - h, 2, h, '#a6812a', 148);
+      api.rect(xs[i] - 1, 32 - h, 4, 8, '#deb33e', 166);
+      api.rect(xs[i], 32 - h, 2, 3, '#fae06b', 178);
     }
   },
 
   [TILE.LAVA]: (api) => {
-    const cols = ['#9c1d05', '#cf3e0a', '#ee6912', '#ffa624', '#ffeb5c'];
-    const emCols = ['#781404', '#b83208', '#e05b0e', '#f5981c', '#ffe44c'];
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const blob = (api.rnd(x >> 1, y >> 1, 860) + api.rnd(x, y, 861)) * 0.5;
-        const idx = Math.min(cols.length - 1, Math.floor(blob * cols.length));
-        px16(api, x, y, cols[idx], 122 + idx * 6, 0.3);
-        emit16(api, x, y, emCols[idx]);
+    // Rich 32x32 molten Minecraft lava cells with glowing golden veins & dark basalt crusts
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const cell = worleyNoise2D(x / 6.5, y / 6.5, 5, 860);
+        const flow = api.fbm(x, y, 5, 861);
+        const v = (1 - cell) * 0.58 + flow * 0.42;
+        let col: string;
+        let em: string;
+        if (v > 0.76) {
+          col = '#ffeb5c';
+          em = '#ffe347';
+        } else if (v > 0.6) {
+          col = '#ffa324';
+          em = '#f59218';
+        } else if (v > 0.44) {
+          col = '#eb6210';
+          em = '#db540b';
+        } else if (v > 0.3) {
+          col = '#c43608';
+          em = '#a82a06';
+        } else {
+          col = '#7a1904';
+          em = '#5c1002';
+        }
+        api.px(x, y, col, clampByte(116 + v * 72), 0.28);
+        api.emit(x, y, em);
       }
     }
   },
 
   [TILE.LADDER]: (api) => {
-    drawGrid16(
-      api,
-      [
-        '..LR........LR..',
-        '..LR........LR..',
-        '..LRRRRRRRRRRR..',
-        '..LDDDDDDDDDDR..',
-        '..LR........LR..',
-        '..LR........LR..',
-        '..LRRRRRRRRRRR..',
-        '..LDDDDDDDDDDR..',
-        '..LR........LR..',
-        '..LR........LR..',
-        '..LRRRRRRRRRRR..',
-        '..LDDDDDDDDDDR..',
-        '..LR........LR..',
-        '..LR........LR..',
-        '..LRRRRRRRRRRR..',
-        '..LDDDDDDDDDDR..',
-      ],
-      { L: '#bd9256', R: '#9c733e', D: '#735126' },
-      138,
-    );
+    // Crisp 32x32 oak ladder side rails + 4 beveled rungs
+    api.rect(4, 0, 4, TILE_PX, '#9c733e', 158);
+    api.rect(4, 0, 1, TILE_PX, '#c4985a', 168);
+    api.rect(7, 0, 1, TILE_PX, '#6e4d23', 132);
+    api.rect(24, 0, 4, TILE_PX, '#9c733e', 158);
+    api.rect(24, 0, 1, TILE_PX, '#c4985a', 168);
+    api.rect(27, 0, 1, TILE_PX, '#6e4d23', 132);
+    for (const ry of [4, 12, 20, 28]) {
+      api.rect(4, ry, 24, 3, '#a67b44', 164);
+      api.rect(4, ry, 24, 1, '#cca164', 174);
+      api.rect(4, ry + 2, 24, 1, '#6b4a21', 124);
+    }
   },
 
   [TILE.REDSTONE_LAMP_OFF]: (api) => {
@@ -1236,29 +1477,49 @@ const TILE_PAINTERS: Record<number, TilePainter> = {
   },
 
   [TILE.NETHERRACK]: (api) => {
-    fillNoise16(api, ['#6e2b2b', '#823636', '#541e1e', '#944545', '#421515'], 940, 128, 12);
+    // Faithful-32+ Minecraft Netherrack: bumpy deep crimson volcanic rock
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const cell = worleyNoise2D(x / 5.5, y / 5.5, 6, 940);
+        const f = api.fbm(x, y, 5, 941);
+        const fine = (api.rnd(x, y, 943) - 0.5) * 16;
+        const base =
+          cell < 0.14
+            ? '#471919'
+            : f > 0.66
+              ? '#8c3c3c'
+              : f < 0.34
+                ? '#5c2222'
+                : '#732e2e';
+        api.px(x, y, shiftRgb(base, fine, 4), clampByte(104 + cell * 74), 0.88);
+      }
+    }
   },
 
   [TILE.SOUL_SAND]: (api) => {
-    fillNoise16(api, ['#4b382c', '#574235', '#3e2e24', '#634d3e'], 650, 126, 10);
-    const faces: Array<[number, number]> = [[2, 2], [9, 3], [5, 9], [11, 10]];
+    fillLayeredNoise(api, '#4f3b2f', 12, 6, 650, 128, 18);
+    // Iconic hollow soul faces sculpted into the 32x32 soil
+    const faces: Array<[number, number]> = [[4, 4], [19, 6], [9, 18], [22, 20]];
     for (const [fx, fy] of faces) {
-      px16(api, fx, fy + 1, '#261a13', 112);
-      px16(api, fx + 2, fy + 1, '#261a13', 112);
-      rect16(api, fx + 1, fy + 2, 2, 1, '#1e140e', 110);
+      api.rect(fx, fy + 2, 2, 2, '#241811', 86);
+      api.rect(fx + 4, fy + 2, 2, 2, '#241811', 86);
+      api.rect(fx + 1, fy + 5, 4, 3, '#1c120c', 78);
     }
   },
 
   [TILE.NETHER_BRICKS]: (api) => {
-    rect16(api, 0, 0, 16, 16, '#1f0e14', 114, 0.8);
+    fillLayeredNoise(api, '#1c0c12', 5, 3, 660, 88, 6);
     for (let row = 0; row < 4; row++) {
-      const y0 = row * 4;
-      const offset = (row % 2) * 4;
-      for (let y = y0; y < y0 + 3; y++) {
-        for (let x = 0; x < 16; x++) {
-          if ((x + offset) % 8 === 0) continue;
-          const n = api.rnd(x, y, 661 + row);
-          px16(api, x, y, n > 0.65 ? '#4d2631' : n < 0.25 ? '#341820' : '#3e1e27', 134, 0.72);
+      const y0 = row * 8;
+      const offset = (row % 2) * 8;
+      for (let ly = 0; ly < 7; ly++) {
+        const y = y0 + ly;
+        for (let x = 0; x < TILE_PX; x++) {
+          const bx = (x + offset) % 16;
+          if (bx === 0) continue;
+          const n = (api.rnd(x, y, 661 + row) - 0.5) * 14;
+          const edge = ly === 0 ? 10 : ly === 6 ? -10 : 0;
+          api.px(x, y, shiftRgb('#3d1e27', n + edge, 2), ly === 0 ? 160 : 144, 0.72);
         }
       }
     }
@@ -1266,40 +1527,44 @@ const TILE_PAINTERS: Record<number, TilePainter> = {
 
   [TILE.QUARTZ_ORE]: (api) => {
     TILE_PAINTERS[TILE.NETHERRACK](api);
-    const veins: Array<[number, number]> = [[3, 3], [10, 2], [6, 8], [12, 10], [3, 12]];
+    const veins: Array<[number, number]> = [[5, 5], [20, 4], [12, 15], [23, 19], [6, 24]];
     for (const [ox, oy] of veins) {
-      px16(api, ox, oy, '#ffffff', 148, 0.28);
-      px16(api, ox + 1, oy, '#ebe4d5', 142, 0.32);
-      px16(api, ox, oy + 1, '#d4cab8', 136, 0.36);
+      api.rect(ox, oy, 5, 4, '#d9cfc0', 178, 0.34, 0.16);
+      api.rect(ox, oy, 4, 3, '#f2ece1', 198, 0.26, 0.2);
+      api.rect(ox + 1, oy, 2, 2, '#ffffff', 222, 0.18, 0.22);
     }
   },
 
   [TILE.NETHER_PORTAL]: (api) => {
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const dx = (x - 7.5) / 7.5;
-        const dy = (y - 7.5) / 7.5;
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const dx = (x - 15.5) / 15.5;
+        const dy = (y - 15.5) / 15.5;
         const dist = Math.hypot(dx, dy);
         const angle = Math.atan2(dy, dx) + dist * 4.2;
         const v = (Math.sin(angle * 3.0) * 0.5 + 0.5) * 0.65 + (Math.sin(dist * 10.0) * 0.5 + 0.5) * 0.35;
-        const r = clampByte(118 + v * 110);
-        const g = clampByte(24 + v * 72);
+        const r = clampByte(118 + v * 112);
+        const g = clampByte(26 + v * 74);
         const b = clampByte(192 + v * 63);
-        px16(api, x, y, `rgba(${r},${g},${b},0.84)`, 132, 0.16);
-        emit16(api, x, y, `rgb(${clampByte(r * 0.9)},${clampByte(g * 0.85)},${clampByte(b)})`);
+        api.px(x, y, `rgba(${r},${g},${b},0.84)`, clampByte(132 + v * 48), 0.16);
+        api.emit(x, y, `rgb(${clampByte(r * 0.92)},${clampByte(g * 0.85)},${b})`);
       }
     }
   },
 
   [TILE.EMERALD_ORE]: (api) =>
-    paintOreTile(api, '#0c8a3a', '#1be066', '#8cffb5', '#d6ffea', 0.2, 834, '#128a46'),
+    paintOreTile(api, '#0c8a3a', '#1be066', '#8cffb5', '#d6ffea', 0.18, 834, '#128a46'),
 
   [TILE.SPRUCE_LOG_SIDE]: (api) => {
-    paintLogSide16(api, { base: '#3a2515', light: '#4e3420', dark: '#28180c' }, 806);
+    paintLogSide32(
+      api,
+      { base: '#3d2716', light: '#523620', dark: '#2e1d10', crevice: '#1f130a' },
+      806,
+    );
   },
 
   [TILE.SPRUCE_LOG_TOP]: (api) => {
-    paintLogTop16(
+    paintLogTop32(
       api,
       { base: '#3d2817', light: '#4e351f', dark: '#2b1b0e', innerEdge: '#24160b' },
       { base: '#8e6940', light: '#a17a4f', dark: '#6d4e2d' },
@@ -1312,34 +1577,39 @@ const TILE_PAINTERS: Record<number, TilePainter> = {
   },
 
   [TILE.LANTERN]: (api) => {
-    rect16(api, 6, 1, 4, 2, '#3c424a', 142, 0.34, 0.8);
-    rect16(api, 7, 0, 2, 2, '#5c6570', 146, 0.28, 0.85);
-    rect16(api, 4, 3, 8, 2, '#2f343b', 142, 0.34, 0.82);
-    rect16(api, 4, 13, 8, 3, '#2b3036', 142, 0.36, 0.82);
-    rect16(api, 4, 5, 1, 8, '#363c44', 140, 0.34, 0.82);
-    rect16(api, 11, 5, 1, 8, '#363c44', 140, 0.34, 0.82);
-    rect16(api, 5, 5, 6, 8, '#ff9c24', 136, 0.2, 0.05);
-    emitRect16(api, 5, 5, 6, 8, '#f28718');
-    rect16(api, 6, 6, 4, 6, '#ffd659', 142, 0.14, 0.02);
-    emitRect16(api, 6, 6, 4, 6, '#ffc942');
-    rect16(api, 7, 7, 2, 4, '#fff8c9', 146, 0.1, 0.0);
-    emitRect16(api, 7, 7, 2, 4, '#fff2b0');
+    // Crisp 32x32 wrought-iron Minecraft Lantern with warm glowing glass core
+    api.rect(12, 2, 8, 3, '#3c424a', 176, 0.34, 0.8);
+    api.rect(14, 0, 4, 3, '#5c6570', 186, 0.28, 0.85);
+    api.rect(8, 5, 16, 4, '#2f343b', 184, 0.34, 0.82);
+    api.rect(8, 5, 16, 1, '#555d68', 194, 0.28, 0.86);
+    api.rect(8, 25, 16, 6, '#2b3036', 182, 0.36, 0.82);
+    api.rect(8, 9, 2, 16, '#363c44', 176, 0.34, 0.82);
+    api.rect(22, 9, 2, 16, '#363c44', 176, 0.34, 0.82);
+    api.rect(10, 9, 12, 16, '#ff9c24', 164, 0.2, 0.05);
+    api.emitRect(10, 9, 12, 16, '#f28718');
+    api.rect(12, 11, 8, 12, '#ffd659', 194, 0.14, 0.02);
+    api.emitRect(12, 11, 8, 12, '#ffc942');
+    api.rect(14, 13, 4, 8, '#fff8c9', 222, 0.1, 0.0);
+    api.emitRect(14, 13, 4, 8, '#fff2b0');
   },
 
   [TILE.HAY_SIDE]: (api) => {
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const n = api.rnd(x, y >> 1, 740);
-        const col = x % 2 === 0 ? (n > 0.5 ? '#d9b23b' : '#c79e2c') : n > 0.5 ? '#bfa032' : '#ad8924';
-        px16(api, x, y, col, 128 + (x % 2 === 0 ? 4 : -4), 0.9);
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
+        const stalk = ridgeNoise2D(x / 2.2, y / 9.0, 16, 740);
+        const fine = (api.rnd(x, y, 741) - 0.5) * 14;
+        const base = stalk > 0.62 ? '#deb740' : stalk < 0.32 ? '#ad8721' : '#c99f2c';
+        api.px(x, y, shiftRgb(base, fine), clampByte(116 + stalk * 48), 0.9);
       }
     }
-    rect16(api, 0, 3, 16, 2, '#a62a24', 138, 0.84);
-    rect16(api, 0, 11, 16, 2, '#a62a24', 138, 0.84);
+    api.rect(0, 6, TILE_PX, 4, '#a62a24', 168, 0.84);
+    api.rect(0, 6, TILE_PX, 1, '#c94038', 176, 0.82);
+    api.rect(0, 22, TILE_PX, 4, '#a62a24', 168, 0.84);
+    api.rect(0, 22, TILE_PX, 1, '#c94038', 176, 0.82);
   },
 
   [TILE.HAY_TOP]: (api) => {
-    fillNoise16(api, ['#cfa632', '#c29828', '#deb642', '#b38a20'], 750, 128, 8, 0.9);
+    fillLayeredNoise(api, '#cca22f', 12, 8, 750, 132, 18);
   },
 
   [TILE.MOSSY_COBBLE]: (api) => {
@@ -1347,17 +1617,18 @@ const TILE_PAINTERS: Record<number, TilePainter> = {
   },
 
   [TILE.EMERALD_BLOCK]: (api) => {
-    paintMineralBlock16(
+    paintMineralBlock32(
       api,
       { highlight: '#9effc8', light: '#4bf08d', base: '#1fd168', bevel: '#16b355', midDark: '#109446', dark: '#0a6e32' },
       843,
       0.2,
       0.72,
+      true,
     );
   },
 
   [TILE.IRON_BLOCK]: (api) => {
-    paintMineralBlock16(
+    paintMineralBlock32(
       api,
       { highlight: '#ffffff', light: '#ebebeb', base: '#d9d9d9', bevel: '#c4c4c4', midDark: '#ababab', dark: '#8c8c8c' },
       841,
@@ -1367,7 +1638,7 @@ const TILE_PAINTERS: Record<number, TilePainter> = {
   },
 
   [TILE.GOLD_BLOCK]: (api) => {
-    paintMineralBlock16(
+    paintMineralBlock32(
       api,
       { highlight: '#fff89e', light: '#ffe854', base: '#f5cb2f', bevel: '#dfb01d', midDark: '#c49212', dark: '#9e6f0a' },
       842,
@@ -1377,7 +1648,7 @@ const TILE_PAINTERS: Record<number, TilePainter> = {
   },
 
   [TILE.DIAMOND_BLOCK]: (api) => {
-    paintMineralBlock16(
+    paintMineralBlock32(
       api,
       { highlight: '#a6fff8', light: '#6bf2e8', base: '#45dbcf', bevel: '#2bb8ad', midDark: '#239e94', dark: '#187870' },
       840,

@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from 'react';
 import type { HudSnapshot } from '../engine/MinecraftEngine';
 import { computeChunkCoords } from '../game/debugHud';
+import { getDifficultyConfig } from '../game/difficulty';
 import { tBiome, tDimension, tTime } from '../game/i18n';
 
 interface PerfStats {
@@ -60,8 +61,9 @@ export const DebugOverlay = memo(function DebugOverlay({ hud }: DebugOverlayProp
   const by = Math.floor(hud.y);
   const bz = Math.floor(hud.z);
 
+  const diffCfg = getDifficultyConfig(hud.difficulty);
   const leftLines: string[] = [
-    `Minecraft by Neon v1.5.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'})`,
+    `Minecraft by Neon v1.6.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
     perf
       ? `${Math.round(perf.fps)} FPS (${perf.avgFrameMs.toFixed(1)} ms) · DPR ${perf.pixelRatio.toFixed(2)}${perf.isSoftwareGl ? ' · SwiftShader' : ''}`
       : 'FPS: измерение...',
@@ -90,7 +92,7 @@ export const DebugOverlay = memo(function DebugOverlay({ hud }: DebugOverlayProp
     hud.targetMob
       ? `Существо: ${hud.targetMob.name} (${Math.ceil(hud.targetMob.hp)}/${Math.ceil(hud.targetMob.maxHp)} HP · ${hud.targetMob.distance.toFixed(1)}м)`
       : `Цели: ${hud.advancementsUnlocked}/${hud.advancementsTotal} · Добыто: ${hud.blocksMined} · Построено: ${hud.blocksPlaced}`,
-    'F1 Скрыть HUD · F2 Скриншот · F3 Отладка · L Достижения',
+    'F1 Скрыть HUD · F2 Скриншот · F3 Отладка · L Цели · H Клавиши',
   ];
 
   return (

@@ -1,4 +1,5 @@
 import { BlockId } from '../../game/blocks';
+import { type DifficultyId, getDifficultyConfig } from '../../game/difficulty';
 import { parseChatCommand, WORLD_LANDMARKS } from '../../game/expansions';
 import { tItemName, tMob } from '../../game/i18n';
 import type { ChatMessage } from '../../game/multiplayerProtocol';
@@ -45,6 +46,7 @@ export interface ChatCommandContext {
   setTimeOfDay(preset: 'dawn' | 'day' | 'sunset' | 'night'): void;
   setWeather(weather: WeatherType): void;
   setGameMode(mode: 'survival' | 'creative'): void;
+  setDifficulty?(difficulty: DifficultyId): void;
   healPlayer(): void;
   summonMobAhead(kind: MobKind): void;
   startPillagerRaid(): void;
@@ -81,7 +83,7 @@ export class ChatCommandSystem {
     switch (parsed.type) {
       case 'help':
         ctx.pushSystemChat(
-          'Команды: /seed | /heal | /spawn | /day | /night | /clear | /tp x y z | /give предмет кол-во | /time dawn/day/sunset/night | /weather clear/rain/snow | /gamemode survival/creative | /summon моб | /raid | /dim overworld/nether/end | /waypoint имя | /locate',
+          'Команды: /seed | /heal | /spawn | /day | /night | /clear | /tp x y z | /give предмет кол-во | /time dawn/day/sunset/night | /weather clear/rain/snow | /gamemode survival/creative | /difficulty peaceful/easy/normal/hard | /summon моб | /raid | /dim overworld/nether/end | /waypoint имя | /locate',
         );
         return true;
 
@@ -139,6 +141,13 @@ export class ChatCommandSystem {
         ctx.setGameMode(parsed.mode);
         ctx.pushSystemChat(`Режим игры: ${parsed.mode === 'creative' ? 'Творческий' : 'Выживание'}`);
         return true;
+
+      case 'difficulty': {
+        ctx.setDifficulty?.(parsed.difficulty);
+        const cfg = getDifficultyConfig(parsed.difficulty);
+        ctx.pushSystemChat(`Сложность мира: ${cfg.labelRu}`);
+        return true;
+      }
 
       case 'summon': {
         const targetKind = SUMMONABLE_MOBS.find((k) => k === parsed.mob || k.includes(parsed.mob));

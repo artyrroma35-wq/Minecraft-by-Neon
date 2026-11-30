@@ -3,6 +3,7 @@ import type { ArmorLoadout } from '../../game/armor';
 import type { BeaconEffectId } from '../../game/beacon';
 import type { ChestStorageRecord } from '../../game/chestStorage';
 import type { InventorySlot } from '../../game/crafting';
+import type { DifficultyId } from '../../game/difficulty';
 import type { WorldModification } from '../../game/world';
 import type { WeatherType } from '../sky';
 
@@ -11,6 +12,7 @@ export const SAVE_STORAGE_KEY = 'blockcraft_world_save_v1';
 export interface SavedWorldData {
   seed: string;
   mode: 'survival' | 'creative';
+  difficulty?: DifficultyId;
   player: { x: number; y: number; z: number; yaw: number; pitch: number };
   spawnPoint?: { x: number; y: number; z: number };
   weather?: WeatherType;
