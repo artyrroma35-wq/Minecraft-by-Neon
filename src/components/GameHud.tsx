@@ -9,6 +9,7 @@ import { formatCoordinates } from '../game/hudPrefs';
 import { tBeaconEffect, tBiome, tDimension, tEffect, tItemName, tTime } from '../game/i18n';
 import { HudSnapshot, MinimapData } from '../engine/MinecraftEngine';
 import { formatLatLngRu } from '../services/googleMapsHelpers';
+import { computeWaypointNavigation, type TrackedWaypointTarget } from '../game/waypointNav';
 import { CompassHud } from './CompassHud';
 import { ItemIcon } from './ItemIcon';
 import { Minimap } from './Minimap';
@@ -22,6 +23,8 @@ interface GameHudProps {
   minimapVisible: boolean;
   coordsVisible: boolean;
   blockInspectorVisible: boolean;
+  trackedWaypoint?: TrackedWaypointTarget | null;
+  onClearTrackedWaypoint?: () => void;
   getMinimapData: () => MinimapData | null;
   onToggleTouchControls: () => void;
   onToggleCameraView: () => void;
@@ -149,6 +152,8 @@ export const GameHud = memo(function GameHud({
   minimapVisible,
   coordsVisible,
   blockInspectorVisible,
+  trackedWaypoint,
+  onClearTrackedWaypoint,
   getMinimapData,
   onToggleTouchControls,
   onToggleCameraView,
@@ -181,6 +186,12 @@ export const GameHud = memo(function GameHud({
           hud.mode === 'creative',
           getEfficiencySpeedMultiplier(activeSlot),
         )
+      : null;
+  const waypointNav =
+    trackedWaypoint &&
+    trackedWaypoint.dimension === hud.dimension &&
+    hud.appState === 'playing'
+      ? computeWaypointNavigation(hud.x, hud.y, hud.z, hud.headingDeg, trackedWaypoint)
       : null;
 
   return (
@@ -567,6 +578,57 @@ export const GameHud = memo(function GameHud({
             </div>
           )}
         </div>
+
+        {/* Active Waypoint / Landmark Navigation Tracker */}
+        {trackedWaypoint && waypointNav && (
+          <div
+            className="px-2 py-1 sm:px-2.5 sm:py-1 text-[11px] sm:text-xs font-mono-num text-white mc-text-shadow flex items-center gap-2 whitespace-nowrap pointer-events-auto"
+            style={{
+              backgroundColor: 'rgba(18, 22, 28, 0.72)',
+              border: `1px solid ${waypointNav.arrived ? 'rgba(74, 222, 128, 0.75)' : 'rgba(250, 204, 21, 0.48)'}`,
+            }}
+            data-testid="hud-waypoint-tracker"
+          >
+            <span
+              className="w-2.5 h-2.5 shrink-0 border border-black/70"
+              style={{ backgroundColor: trackedWaypoint.color }}
+              aria-hidden="true"
+            />
+            <span
+              className={`font-bold text-sm leading-none ${
+                waypointNav.arrived ? 'text-[#4ade80]' : 'text-[#facc15]'
+              }`}
+              aria-hidden="true"
+            >
+              {waypointNav.arrow}
+            </span>
+            <span className="font-pixel text-[10px] sm:text-[11px] text-[#f8fafc] truncate max-w-[140px] sm:max-w-[180px]">
+              {trackedWaypoint.name}
+            </span>
+            <span className={waypointNav.arrived ? 'text-[#4ade80] font-semibold' : 'text-[#fde68a]'}>
+              {waypointNav.arrived ? 'На месте!' : waypointNav.distanceLabel}
+            </span>
+            {!waypointNav.arrived && waypointNav.elevationLabel && (
+              <span className="text-white/65 text-[10px]">{waypointNav.elevationLabel}</span>
+            )}
+            {onClearTrackedWaypoint && (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onClearTrackedWaypoint();
+                }}
+                aria-label="Снять отслеживание метки"
+                title="Снять отслеживание метки"
+                className="ml-0.5 text-white/60 hover:text-white cursor-pointer leading-none px-0.5"
+                data-testid="clear-waypoint-tracker-btn"
+              >
+                ×
+              </button>
+            )}
+          </div>
+        )}
 
         {hud.geoLocation && (
           <div

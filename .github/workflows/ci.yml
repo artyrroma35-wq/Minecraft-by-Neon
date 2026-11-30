@@ -36,44 +36,8 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      - name: Check TypeScript types
-        run: npm run lint
-
-      - name: Lint Firestore security rules
-        run: npm run lint:rules
-
-      - name: Run unit test suite
-        run: npm test
-
-      - name: Build production bundle
-        run: npm run build
-
-      - name: Verify lazy-loading, bundle budgets, version parity & public directory hygiene
-        run: |
-          if find public -type f \( -iname 'screenshot*' -o -iname '*.html' -o -iname '*.htm' -o -iname '*.env*' -o -iname '*.pem' -o -iname '*.key' \) | grep -q .; then
-            echo "::error::Sensitive or unintended files detected in public/"
-            exit 1
-          fi
-          if grep -qE "vendor-firebase|vendor-maps" dist/index.html; then
-            echo "::error::Lazy-only bundles (vendor-firebase or vendor-maps) regressed into dist/index.html preloads!"
-            exit 1
-          fi
-          worker_file=$(ls dist/assets/chunkWorker-*.js 2>/dev/null | head -n 1)
-          if [ -z "$worker_file" ]; then
-            echo "::error::Expected Web Worker bundle (chunkWorker-*.js) not found in dist/assets/"
-            exit 1
-          fi
-          worker_bytes=$(wc -c < "$worker_file")
-          if [ "$worker_bytes" -gt 133120 ]; then
-            echo "::error::Web Worker bundle exceeded 130 KB budget (${worker_bytes} bytes) — check for accidental Three.js imports!"
-            exit 1
-          fi
-          index_file=$(ls dist/assets/index-*.js 2>/dev/null | head -n 1)
-          index_bytes=$(wc -c < "$index_file")
-          if [ "$index_bytes" -gt 696320 ]; then
-            echo "::error::Main entry bundle exceeded 680 KB budget (${index_bytes} bytes)!"
-            exit 1
-          fi
+      - name: Run full project quality gate (Typecheck, Tests, Rules Lint, Benchmark, Build, Budgets & Hygiene)
+        run: npm run check:all
 
       - name: Publish build & voxel benchmark summary
         run: |
@@ -82,7 +46,7 @@ jobs:
             echo ""
             echo "| Artifact | Size |"
             echo "| --- | ---: |"
-            for f in dist/assets/index-*.js dist/assets/chunkWorker-*.js dist/assets/vendor-three-*.js dist/assets/vendor-react-*.js dist/assets/game-textures-*.js dist/assets/vendor-firebase-*.js; do
+            for f in dist/assets/index-*.js dist/assets/chunkWorker-*.js dist/assets/vendor-three-*.js dist/assets/vendor-react-*.js dist/assets/game-textures-*.js dist/assets/game-worldgen-*.js dist/assets/game-entities-*.js dist/assets/vendor-firebase-*.js; do
               if [ -f "$f" ]; then
                 echo "| \`$(basename "$f")\` | $(du -h "$f" | cut -f1) |"
               fi

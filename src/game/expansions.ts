@@ -1,6 +1,7 @@
 import { BlockId, ITEMS } from './blocks';
 import { type DifficultyId, parseDifficultyToken } from './difficulty';
 import { getMaxDurability } from './enchanting';
+import { type GameRuleId, parseGameRuleBool, parseGameRuleName } from './gamerules';
 import type { InventorySlot, ItemStack } from './crafting';
 import { RU_ITEM_NAMES } from './i18n';
 
@@ -377,6 +378,7 @@ export type ParsedCommand =
   | { type: 'weather'; weather: 'clear' | 'rain' | 'snow' }
   | { type: 'gamemode'; mode: 'survival' | 'creative' }
   | { type: 'difficulty'; difficulty: DifficultyId }
+  | { type: 'gamerule'; rule: GameRuleId; value?: boolean }
   | { type: 'summon'; mob: string }
   | { type: 'raid' }
   | { type: 'locate'; structure: string }
@@ -518,6 +520,29 @@ export function parseChatCommand(raw: string): ParsedCommand | null {
         type: 'error',
         message: 'Использование: /difficulty <peaceful|easy|normal|hard>',
       };
+    }
+
+    case 'gamerule':
+    case 'gr':
+    case 'правило': {
+      const rule = parseGameRuleName(parts[1]);
+      if (!rule) {
+        return {
+          type: 'error',
+          message: 'Использование: /gamerule <keepInventory|doDaylightCycle|doWeatherCycle|doMobSpawning> [true|false]',
+        };
+      }
+      if (parts[2] === undefined) {
+        return { type: 'gamerule', rule };
+      }
+      const val = parseGameRuleBool(parts[2]);
+      if (val === null) {
+        return {
+          type: 'error',
+          message: `Неверное значение «${parts[2]}». Используйте true/false (или вкл/выкл).`,
+        };
+      }
+      return { type: 'gamerule', rule, value: val };
     }
 
     case 'summon': {

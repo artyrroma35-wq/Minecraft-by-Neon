@@ -2,6 +2,7 @@ import { memo, useEffect, useState } from 'react';
 import type { HudSnapshot } from '../engine/MinecraftEngine';
 import { computeChunkCoords } from '../game/debugHud';
 import { getDifficultyConfig } from '../game/difficulty';
+import { listNonDefaultGameRules } from '../game/gamerules';
 import { tBiome, tDimension, tTime } from '../game/i18n';
 
 interface PerfStats {
@@ -25,6 +26,7 @@ interface PerfStats {
 
 interface DebugOverlayProps {
   hud: HudSnapshot;
+  hasTrackedWaypoint?: boolean;
 }
 
 function readLivePerf(): PerfStats | null {
@@ -46,7 +48,10 @@ const WEATHER_RU: Record<HudSnapshot['weather'], string> = {
  * Authentic Minecraft Java-style F3 Debug Overlay.
  * Uses crisp semi-transparent dark strips with zero CSS backdrop-blur to stay WebGL-friendly.
  */
-export const DebugOverlay = memo(function DebugOverlay({ hud }: DebugOverlayProps) {
+export const DebugOverlay = memo(function DebugOverlay({
+  hud,
+  hasTrackedWaypoint = false,
+}: DebugOverlayProps) {
   const [perf, setPerf] = useState<PerfStats | null>(() => readLivePerf());
 
   useEffect(() => {
@@ -62,8 +67,9 @@ export const DebugOverlay = memo(function DebugOverlay({ hud }: DebugOverlayProp
   const bz = Math.floor(hud.z);
 
   const diffCfg = getDifficultyConfig(hud.difficulty);
+  const customRules = listNonDefaultGameRules(hud.gameRules);
   const leftLines: string[] = [
-    `Minecraft by Neon v1.6.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
+    `Minecraft by Neon v1.7.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
     perf
       ? `${Math.round(perf.fps)} FPS (${perf.avgFrameMs.toFixed(1)} ms) · DPR ${perf.pixelRatio.toFixed(2)}${perf.isSoftwareGl ? ' · SwiftShader' : ''}`
       : 'FPS: измерение...',
@@ -72,7 +78,7 @@ export const DebugOverlay = memo(function DebugOverlay({ hud }: DebugOverlayProp
     `Направление: ${hud.facing} (${Math.round(hud.headingDeg)}°) · Камера: ${hud.cameraView === 'third' ? '3-е лицо' : '1-е лицо'} · FOV ${hud.playerSettings.fov}°`,
     `Измерение: ${tDimension(hud.dimension)} · Биом: ${tBiome(hud.biome)}`,
     `Время: День ${hud.dayCount} (${tTime(hud.timeLabel)}) · Погода: ${WEATHER_RU[hud.weather]}`,
-    `Сид: ${hud.seed}`,
+    `Сид: ${hud.seed}${customRules.length > 0 ? ` · Правила: ${customRules.join(', ')}` : ''}`,
   ];
 
   const rightLines: string[] = [
@@ -98,7 +104,7 @@ export const DebugOverlay = memo(function DebugOverlay({ hud }: DebugOverlayProp
   return (
     <div
       data-testid="f3-debug-overlay"
-      className="fixed inset-x-2 top-20 z-25 pointer-events-none select-none flex justify-between items-start gap-4 font-mono text-[11px] leading-[1.35] text-[#f8fafc]"
+      className={`fixed inset-x-2 ${hasTrackedWaypoint ? 'top-[108px]' : 'top-20'} z-25 pointer-events-none select-none flex justify-between items-start gap-4 font-mono text-[11px] leading-[1.35] text-[#f8fafc]`}
       style={{ fontVariantNumeric: 'tabular-nums' }}
       aria-live="off"
     >

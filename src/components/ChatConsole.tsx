@@ -17,6 +17,7 @@ const QUICK_COMMANDS = [
   { label: 'Тотем', cmd: '/give totem 1' },
   { label: 'Рейд', cmd: '/raid' },
   { label: 'Закат', cmd: '/time sunset' },
+  { label: 'keepInventory', cmd: '/gamerule keepInventory true' },
   { label: 'Структуры', cmd: '/locate' },
 ];
 
@@ -55,7 +56,7 @@ export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsolePr
   };
 
   const applySuggestion = (command: string) => {
-    const needsArg = command === '/tp' || command === '/give' || command === '/time' || command === '/weather' || command === '/gamemode' || command === '/difficulty' || command === '/summon' || command === '/dim' || command === '/waypoint';
+    const needsArg = command === '/tp' || command === '/give' || command === '/time' || command === '/weather' || command === '/gamemode' || command === '/difficulty' || command === '/gamerule' || command === '/summon' || command === '/dim' || command === '/waypoint';
     setText(needsArg ? `${command} ` : command);
     setHistoryCursor(-1);
     inputRef.current?.focus();

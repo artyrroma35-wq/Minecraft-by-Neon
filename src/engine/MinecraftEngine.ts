@@ -46,6 +46,18 @@ import {
   shouldTriggerAutoJump,
 } from '../game/playerSettings';
 import {
+  createDefaultGameRules,
+  GAME_RULES_META,
+  type GameRuleId,
+  type GameRulesState,
+  normalizeGameRules,
+} from '../game/gamerules';
+import {
+  createDefaultPersistedStats,
+  normalizePersistedStats,
+  type PersistedWorldStats,
+} from '../game/worldStats';
+import {
   AdvancementDef,
   AdvancementId,
   computeDropThrowVelocity,
@@ -336,6 +348,8 @@ export interface HudSnapshot {
   blocksMined: number;
   blocksPlaced: number;
   mobsDefeated: number;
+  gameRules: GameRulesState;
+  stats: PersistedWorldStats;
   usingCraftingTable: boolean;
   hasCustomSpawn: boolean;
   muted: boolean;
@@ -665,6 +679,8 @@ export class MinecraftEngine {
   private blocksMined = 0;
   private blocksPlaced = 0;
   private mobsDefeated = 0;
+  private gameRules: GameRulesState = createDefaultGameRules();
+  private worldStats: PersistedWorldStats = createDefaultPersistedStats();
   private damageFlash = 0;
   private cameraTrauma = 0;
   private hitstopTimer = 0;
@@ -1336,6 +1352,19 @@ export class MinecraftEngine {
     this.emitHud(true);
   }
 
+  getGameRule(rule: GameRuleId): boolean {
+    return this.gameRules[rule];
+  }
+
+  setGameRule(rule: GameRuleId, value: boolean, announce = true): void {
+    this.gameRules = { ...this.gameRules, [rule]: value };
+    if (announce) {
+      const meta = GAME_RULES_META[rule];
+      this.showToast(`Правило «${meta.labelRu}»: ${value ? 'ВКЛ' : 'ВЫКЛ'}`);
+    }
+    this.emitHud(true);
+  }
+
   resumeGame(): void {
     if (this.appState === 'gdrive' && this.gdriveOpenedFromTitle) {
       this.gdriveOpenedFromTitle = false;
@@ -1934,6 +1963,28 @@ export class MinecraftEngine {
     this.emitHud(true);
   }
 
+  addWaypointAt(name: string, x: number, z: number, color = '#38bdf8'): WorldWaypoint {
+    const clean = name.trim().slice(0, 24) || `Точка (${Math.round(x)}, ${Math.round(z)})`;
+    const rx = Math.round(x);
+    const rz = Math.round(z);
+    const surfY = this.world.findHighestSolidYIfLoaded(rx, rz);
+    const ry = surfY > 0 ? surfY + 1 : Math.round(this.player.y);
+    const wp: WorldWaypoint = {
+      id: `wp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: clean,
+      x: rx,
+      y: ry,
+      z: rz,
+      dimension: this.dimension,
+      color,
+    };
+    this.waypoints = [...this.waypoints, wp];
+    saveWaypoints(this.waypoints);
+    this.showToast(`Метка «${clean}» на карте (${rx}, ${ry}, ${rz})`);
+    this.emitHud(true);
+    return wp;
+  }
+
   removeWaypoint(id: string): void {
     this.waypoints = this.waypoints.filter((w) => w.id !== id);
     saveWaypoints(this.waypoints);
@@ -2049,6 +2100,10 @@ export class MinecraftEngine {
       },
       setDifficulty: (diff) => {
         this.setDifficulty(diff, false);
+      },
+      getGameRule: (rule) => this.getGameRule(rule),
+      setGameRule: (rule, value) => {
+        this.setGameRule(rule, value, true);
       },
       healPlayer: () => {
         this.hp = this.maxHp;
@@ -2221,11 +2276,19 @@ export class MinecraftEngine {
   respawnPlayer(): void {
     if (this.customSpawn) {
       this.player = createInitialPlayerState(this.customSpawn.x, this.customSpawn.y, this.customSpawn.z, 0);
-      this.showToast('Возрождение у вашей кровати');
+      this.showToast(
+        this.gameRules.keepInventory
+          ? 'Возрождение у кровати · Инвентарь и опыт сохранены'
+          : 'Возрождение у вашей кровати',
+      );
     } else {
       const spawn = this.world.findSafeSpawn();
       this.player = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
-      this.showToast('Возрождение в точке спавна');
+      this.showToast(
+        this.gameRules.keepInventory
+          ? 'Возрождение · Инвентарь и опыт сохранены'
+          : 'Возрождение в точке спавна',
+      );
     }
     this.hp = this.maxHp;
     this.hunger = this.maxHunger;
@@ -2672,6 +2735,8 @@ export class MinecraftEngine {
     this.blocksMined = 0;
     this.blocksPlaced = 0;
     this.mobsDefeated = 0;
+    this.gameRules = createDefaultGameRules();
+    this.worldStats = createDefaultPersistedStats();
     if (geoProfile?.syncEnvironment && geoProfile.environment) {
       this.sky.timeOfDay = geoProfile.environment.minecraftTimeOfDay;
       this.sky.setWeather(geoProfile.environment.minecraftWeather, true);
@@ -2781,6 +2846,8 @@ export class MinecraftEngine {
       blocksMined: this.blocksMined,
       blocksPlaced: this.blocksPlaced,
       mobsDefeated: this.mobsDefeated,
+      gameRules: { ...this.gameRules },
+      stats: { ...this.worldStats },
       modifications: this.world.exportModifications(),
     };
   }
@@ -2836,6 +2903,8 @@ export class MinecraftEngine {
       this.blocksMined = data.blocksMined ?? 0;
       this.blocksPlaced = data.blocksPlaced ?? 0;
       this.mobsDefeated = data.mobsDefeated ?? 0;
+      this.gameRules = normalizeGameRules(data.gameRules);
+      this.worldStats = normalizePersistedStats(data.stats);
       if (Array.isArray(data.beacons)) {
         for (const b of data.beacons) {
           this.syncBeaconAt(b.x, b.y, b.z, b.effect);
@@ -5256,6 +5325,29 @@ export class MinecraftEngine {
         return;
       }
 
+      this.worldStats.deaths++;
+      if (!this.gameRules.keepInventory && this.mode === 'survival') {
+        this.xpLevel = 0;
+        this.xpProgress = 0;
+        for (let i = HOTBAR_SIZE; i < this.inventory.length; i++) {
+          const slot = this.inventory[i];
+          if (!slot) continue;
+          const angle = Math.random() * Math.PI * 2;
+          const spd = 1.6 + Math.random() * 1.6;
+          this.dropSystem.spawn(
+            slot.id,
+            slot.count,
+            this.player.x,
+            this.player.y + 0.7,
+            this.player.z,
+            Math.cos(angle) * spd,
+            3.2,
+            Math.sin(angle) * spd,
+            0.9,
+          );
+          this.inventory[i] = null;
+        }
+      }
       this.appState = 'gameover';
       this.leftMouseDown = false;
       this.rightMouseHeld = false;
@@ -5606,6 +5698,9 @@ export class MinecraftEngine {
         dt,
         (bx, by, bz) => this.world.getBlock(bx, by, bz),
       );
+      if (prevOnGround && !this.player.onGround && this.player.vy > 2.5) {
+        this.worldStats.jumps++;
+      }
       if (
         this.activeBeaconAura === 'jump_boost' &&
         prevOnGround &&
@@ -5662,6 +5757,12 @@ export class MinecraftEngine {
     }
 
     const stepDist = Math.hypot(this.player.x - prevX, this.player.z - prevZ);
+    if (this.appState === 'playing') {
+      this.worldStats.playTimeSeconds += dt;
+      if (stepDist > 0 && stepDist < 8) {
+        this.worldStats.distanceWalked += stepDist;
+      }
+    }
     const underBlock = this.world.getBlock(
       Math.floor(this.player.x),
       Math.floor(this.player.y - 0.2),
@@ -6002,7 +6103,17 @@ export class MinecraftEngine {
 
     // Update sky/Nether/End atmosphere, BSL shaderpack post-processing & biome particles, weather, torch light, etc.
     const currentBiome = this.world.getBiomeAt(Math.floor(this.player.x), Math.floor(this.player.z));
-    this.sky.update(dt, this.player.x, this.player.y, this.player.z, this.player.headInWater, currentBiome, this.dimension);
+    this.sky.update(
+      dt,
+      this.player.x,
+      this.player.y,
+      this.player.z,
+      this.player.headInWater,
+      currentBiome,
+      this.dimension,
+      this.gameRules.doDaylightCycle,
+      this.gameRules.doWeatherCycle,
+    );
     this.updateShaderPackAndAtmosphere(dt, this.player.x, this.player.y, this.player.z, currentBiome, this.player.headInWater);
     const weatherResult = this.weatherSystem.update(
       dt,
@@ -6052,6 +6163,7 @@ export class MinecraftEngine {
       this.mode === 'creative',
       { x: _camDir.x, y: _camDir.y, z: _camDir.z },
       peacefulMode,
+      this.gameRules.doMobSpawning,
     );
     this.activeBoss = mobResult.activeBoss;
     if (mobResult.creeperHiss) this.sound.playCreeperHiss();
@@ -6457,6 +6569,8 @@ export class MinecraftEngine {
       blocksMined: this.blocksMined,
       blocksPlaced: this.blocksPlaced,
       mobsDefeated: this.mobsDefeated,
+      gameRules: { ...this.gameRules },
+      stats: { ...this.worldStats },
       usingCraftingTable: this.usingCraftingTable,
       hasCustomSpawn: this.customSpawn !== null,
       muted: this.sound.muted,

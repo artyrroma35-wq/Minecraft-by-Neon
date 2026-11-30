@@ -371,11 +371,15 @@ export class SkySystem {
     underwater: boolean,
     biome: BiomeType = 'Plains',
     dimension: DimensionId = 'overworld',
+    daylightCycle = true,
+    weatherCycle = true,
   ): void {
-    this.timeOfDay += dt / this.cycleSeconds;
-    if (this.timeOfDay >= 1) {
-      this.timeOfDay -= 1;
-      this.dayCount++;
+    if (daylightCycle) {
+      this.timeOfDay += dt / this.cycleSeconds;
+      if (this.timeOfDay >= 1) {
+        this.timeOfDay -= 1;
+        this.dayCount++;
+      }
     }
 
     if (dimension === 'nether') {
@@ -454,13 +458,15 @@ export class SkySystem {
       this.hemiLight.groundColor.setHex(0x5c5346);
     }
 
-    // Gentle natural weather cycle (Clear -> Rain/Snow -> Clear)
-    this.weatherTimer -= dt;
-    if (this.weatherTimer <= 0) {
-      if (this.weather === 'clear') {
-        this.setWeather(biome === 'Snowy Peaks' || biome === 'Taiga' ? 'snow' : 'rain');
-      } else {
-        this.setWeather('clear');
+    // Gentle natural weather cycle (Clear -> Rain/Snow -> Clear) when doWeatherCycle is enabled
+    if (weatherCycle) {
+      this.weatherTimer -= dt;
+      if (this.weatherTimer <= 0) {
+        if (this.weather === 'clear') {
+          this.setWeather(biome === 'Snowy Peaks' || biome === 'Taiga' ? 'snow' : 'rain');
+        } else {
+          this.setWeather('clear');
+        }
       }
     }
 

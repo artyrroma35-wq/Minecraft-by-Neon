@@ -97,7 +97,10 @@ import type { User } from 'firebase/auth';
 import { sanitizeCloudRoomCode } from './services/cloudSanitizers';
 import type { GoogleServiceId } from './services/googleServiceScopes';
 import { DimensionId } from './game/world';
+import { createDefaultGameRules, type GameRuleId } from './game/gamerules';
 import { TradeOffer } from './game/trading';
+import type { TrackedWaypointTarget } from './game/waypointNav';
+import { createDefaultPersistedStats } from './game/worldStats';
 import {
   persistCloudWaypoint,
   persistCloudWorldSnapshot,
@@ -181,6 +184,8 @@ const INITIAL_HUD: HudSnapshot = {
   blocksMined: 0,
   blocksPlaced: 0,
   mobsDefeated: 0,
+  gameRules: createDefaultGameRules(),
+  stats: createDefaultPersistedStats(),
   usingCraftingTable: false,
   hasCustomSpawn: false,
   muted: false,
@@ -240,6 +245,7 @@ export default function App() {
   const [screenshotFlash, setScreenshotFlash] = useState<boolean>(false);
   const [worldsOpen, setWorldsOpen] = useState<boolean>(false);
   const [controlsOpen, setControlsOpen] = useState<boolean>(false);
+  const [trackedWaypoint, setTrackedWaypoint] = useState<TrackedWaypointTarget | null>(null);
   const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
   const [activeWorldName, setActiveWorldName] = useState<string | null>(null);
   const [coordsVisible, setCoordsVisible] = useState<boolean>(() => {
@@ -708,6 +714,10 @@ export default function App() {
     engineRef.current?.setDifficulty(difficulty);
   }, []);
 
+  const handleSetGameRule = useCallback((rule: GameRuleId, value: boolean) => {
+    engineRef.current?.setGameRule(rule, value);
+  }, []);
+
   const handleSetTime = useCallback((preset: 'dawn' | 'day' | 'sunset' | 'night') => {
     engineRef.current?.setTimeOfDay(preset);
   }, []);
@@ -844,8 +854,33 @@ export default function App() {
     }
   }, []);
 
+  const handleAddWaypointAt = useCallback(
+    (name: string, x: number, z: number, color?: string) => {
+      engineRef.current?.addWaypointAt(name, x, z, color);
+      const user = authUserRef.current;
+      if (user) {
+        const current = hudRef.current;
+        void persistCloudWaypoint(user, {
+          seed: current.seed,
+          dimension: current.dimension,
+          name,
+          x,
+          y: current.y,
+          z,
+          color,
+        });
+      }
+    },
+    [],
+  );
+
   const handleRemoveWaypoint = useCallback((id: string) => {
     engineRef.current?.removeWaypoint(id);
+    setTrackedWaypoint((prev) => (prev?.id === id ? null : prev));
+  }, []);
+
+  const handleClearTrackedWaypoint = useCallback(() => {
+    setTrackedWaypoint(null);
   }, []);
 
   const handleTeleport = useCallback((x: number, y: number, z: number) => {
@@ -948,6 +983,8 @@ export default function App() {
             minimapVisible={minimapVisible}
             coordsVisible={coordsVisible}
             blockInspectorVisible={blockInspectorVisible}
+            trackedWaypoint={trackedWaypoint}
+            onClearTrackedWaypoint={handleClearTrackedWaypoint}
             getMinimapData={getMinimapData}
             onToggleTouchControls={handleToggleTouchControls}
             onToggleCameraView={handleToggleCameraView}
@@ -965,7 +1002,9 @@ export default function App() {
         )}
 
       <Suspense fallback={null}>
-        {debugOverlayVisible && hud.appState === 'playing' && <DebugOverlay hud={hud} />}
+        {debugOverlayVisible && hud.appState === 'playing' && (
+          <DebugOverlay hud={hud} hasTrackedWaypoint={Boolean(trackedWaypoint)} />
+        )}
 
         {!cinematicHudHidden && hud.appState === 'playing' && (
           <ChatConsole
@@ -1082,10 +1121,13 @@ export default function App() {
           playerZ={Math.round(hud.z)}
           headingDeg={hud.headingDeg}
           waypoints={hud.waypoints}
+          trackedWaypointId={trackedWaypoint?.id ?? null}
           remotePlayers={hud.multiplayer.players}
           sampleMap={handleSampleWorldMap}
           onAddWaypoint={handleAddWaypoint}
+          onAddWaypointAt={handleAddWaypointAt}
           onRemoveWaypoint={handleRemoveWaypoint}
+          onTrackWaypoint={setTrackedWaypoint}
           onTeleport={handleTeleport}
           geoPlaceName={hud.geoLocation?.placeName ?? null}
           onOpenGoogleMaps={handleOpenGoogleMaps}
@@ -1099,6 +1141,9 @@ export default function App() {
           blocksMined={hud.blocksMined}
           blocksPlaced={hud.blocksPlaced}
           mobsDefeated={hud.mobsDefeated}
+          dayCount={hud.dayCount}
+          seed={hud.seed}
+          stats={hud.stats}
           onClose={handleResume}
         />
       )}
@@ -1268,6 +1313,7 @@ export default function App() {
           onSave={handleSave}
           onChangeMode={handleChangeMode}
           onChangeDifficulty={handleChangeDifficulty}
+          onSetGameRule={handleSetGameRule}
           onSetTime={handleSetTime}
           onChangeGraphicsQuality={handleChangeGraphicsQuality}
           onChangeShaderMode={handleChangeShaderMode}

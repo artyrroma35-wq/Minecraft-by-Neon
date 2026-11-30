@@ -1424,6 +1424,7 @@ export class MobManager {
     creative: boolean,
     playerLook?: { x: number; y: number; z: number },
     peaceful = false,
+    allowNaturalSpawn = true,
   ): MobUpdateResult {
     this.animFrameTick = (this.animFrameTick + 1) & 0x3fffffff;
     const result = this.updateResult;
@@ -1445,7 +1446,7 @@ export class MobManager {
     }
 
     // Nighttime hostile spawning in Overworld (zero-alloc count loop) + End Island Enderman repopulation
-    if (world.dimension === 'overworld' && isNight && !creative && !peaceful) {
+    if (allowNaturalSpawn && world.dimension === 'overworld' && isNight && !creative && !peaceful) {
       let hostiles = 0;
       for (let i = 0; i < this.mobs.length; i++) {
         const mob = this.mobs[i];
@@ -1466,7 +1467,7 @@ export class MobManager {
           }
         }
       }
-    } else if (world.dimension === 'end') {
+    } else if (allowNaturalSpawn && world.dimension === 'end') {
       let endermenCount = 0;
       for (let i = 0; i < this.mobs.length; i++) {
         const mob = this.mobs[i];

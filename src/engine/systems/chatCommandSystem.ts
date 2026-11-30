@@ -1,6 +1,7 @@
 import { BlockId } from '../../game/blocks';
 import { type DifficultyId, getDifficultyConfig } from '../../game/difficulty';
 import { parseChatCommand, WORLD_LANDMARKS } from '../../game/expansions';
+import { GAME_RULES_META, type GameRuleId } from '../../game/gamerules';
 import { tItemName, tMob } from '../../game/i18n';
 import type { ChatMessage } from '../../game/multiplayerProtocol';
 import type { DimensionId } from '../../game/world';
@@ -47,6 +48,8 @@ export interface ChatCommandContext {
   setWeather(weather: WeatherType): void;
   setGameMode(mode: 'survival' | 'creative'): void;
   setDifficulty?(difficulty: DifficultyId): void;
+  getGameRule?(rule: GameRuleId): boolean;
+  setGameRule?(rule: GameRuleId, value: boolean): void;
   healPlayer(): void;
   summonMobAhead(kind: MobKind): void;
   startPillagerRaid(): void;
@@ -83,7 +86,7 @@ export class ChatCommandSystem {
     switch (parsed.type) {
       case 'help':
         ctx.pushSystemChat(
-          'Команды: /seed | /heal | /spawn | /day | /night | /clear | /tp x y z | /give предмет кол-во | /time dawn/day/sunset/night | /weather clear/rain/snow | /gamemode survival/creative | /difficulty peaceful/easy/normal/hard | /summon моб | /raid | /dim overworld/nether/end | /waypoint имя | /locate',
+          'Команды: /seed | /heal | /spawn | /day | /night | /clear | /tp x y z | /give предмет кол-во | /time dawn/day/sunset/night | /weather clear/rain/snow | /gamemode survival/creative | /difficulty peaceful/easy/normal/hard | /gamerule правило [true|false] | /summon моб | /raid | /dim overworld/nether/end | /waypoint имя | /locate',
         );
         return true;
 
@@ -146,6 +149,18 @@ export class ChatCommandSystem {
         ctx.setDifficulty?.(parsed.difficulty);
         const cfg = getDifficultyConfig(parsed.difficulty);
         ctx.pushSystemChat(`Сложность мира: ${cfg.labelRu}`);
+        return true;
+      }
+
+      case 'gamerule': {
+        const meta = GAME_RULES_META[parsed.rule];
+        if (parsed.value === undefined) {
+          const current = ctx.getGameRule ? ctx.getGameRule(parsed.rule) : meta.defaultValue;
+          ctx.pushSystemChat(`Правило ${parsed.rule} (${meta.labelRu}): ${current ? 'ВКЛ' : 'ВЫКЛ'}`);
+        } else {
+          ctx.setGameRule?.(parsed.rule, parsed.value);
+          ctx.pushSystemChat(`Правило ${parsed.rule} (${meta.labelRu}): ${parsed.value ? 'ВКЛ' : 'ВЫКЛ'}`);
+        }
         return true;
       }
 

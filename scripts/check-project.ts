@@ -11,16 +11,34 @@ function runStep(title: string, command: string): void {
   execSync(command, { stdio: 'inherit' });
 }
 
-function verifyManifest(): void {
+function verifyPwaAndSeoAssets(expectedVersion: string): void {
   const manifestPath = path.resolve('public/manifest.webmanifest');
   if (!fs.existsSync(manifestPath)) {
     throw new Error('public/manifest.webmanifest is missing');
   }
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
-  for (const key of ['name', 'short_name', 'start_url', 'display']) {
+  for (const key of ['id', 'name', 'short_name', 'start_url', 'scope', 'display']) {
     if (typeof manifest[key] !== 'string' || String(manifest[key]).trim().length === 0) {
       throw new Error(`public/manifest.webmanifest is missing required string field "${key}"`);
     }
+  }
+
+  const swPath = path.resolve('public/sw.js');
+  if (!fs.existsSync(swPath)) {
+    throw new Error('public/sw.js is missing');
+  }
+  const swContent = fs.readFileSync(swPath, 'utf8');
+  if (!swContent.includes(`v${expectedVersion}`)) {
+    throw new Error(`public/sw.js CACHE_NAME is out of sync with package.json (v${expectedVersion})`);
+  }
+
+  const robotsPath = path.resolve('public/robots.txt');
+  if (!fs.existsSync(robotsPath)) {
+    throw new Error('public/robots.txt is missing');
+  }
+  const robotsContent = fs.readFileSync(robotsPath, 'utf8');
+  if (!/User-agent:\s*\*/i.test(robotsContent)) {
+    throw new Error('public/robots.txt is missing User-agent directive');
   }
 }
 
@@ -92,11 +110,11 @@ function verifyBuildBudgetsAndHygiene(): void {
     }
   }
 
-  verifyManifest();
   const checkedLinks = verifyMarkdownLocalLinks(['README.md', 'README.en.md']);
 
-  // Enforce version parity across package.json, CHANGELOG.md, and DebugOverlay.tsx
+  // Enforce version parity across package.json, CHANGELOG.md, sw.js, and DebugOverlay.tsx
   const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as { version: string };
+  verifyPwaAndSeoAssets(pkg.version);
   const changelog = fs.readFileSync(path.resolve('CHANGELOG.md'), 'utf8');
   const debugOverlay = fs.readFileSync(path.resolve('src/components/DebugOverlay.tsx'), 'utf8');
   if (!changelog.includes(`## [${pkg.version}]`)) {
@@ -107,7 +125,7 @@ function verifyBuildBudgetsAndHygiene(): void {
   }
 
   console.log(
-    `  ✓ Bundle budgets, PWA manifest, ${checkedLinks} README links, lazy loading, public/ hygiene, and v${pkg.version} parity passed!`,
+    `  ✓ Bundle budgets, PWA manifest + sw.js + robots.txt, ${checkedLinks} README links, lazy loading, public/ hygiene, and v${pkg.version} parity passed!`,
   );
 }
 

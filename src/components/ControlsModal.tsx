@@ -53,10 +53,10 @@ const CONTROL_GROUPS: readonly ControlGroup[] = [
     entries: [
       { key: 'T или /', label: 'Открыть чат (Tab — автодополнение)' },
       { key: '/difficulty', label: 'Сложность: peaceful / easy / normal / hard' },
+      { key: '/gamerule', label: 'Правила: keepInventory, цикл дня, погода, мобы' },
       { key: '/gamemode', label: 'Режим: survival или creative' },
       { key: '/time · /weather', label: 'Смена времени суток и погоды' },
-      { key: '/tp · /spawn', label: 'Телепорт по координатам или на спавн' },
-      { key: '/give · /summon', label: 'Выдать предмет или призвать моба' },
+      { key: '/tp · /give', label: 'Телепорт по координатам или выдача предмета' },
     ],
   },
 ];
@@ -76,7 +76,7 @@ export const ControlsModal = memo(function ControlsModal({ onClose }: ControlsMo
           <div>
             <h2 className="font-pixel text-base sm:text-lg text-[#242424]">Управление и команды</h2>
             <p className="text-[11px] text-[#4a4a4a]">
-              Полный справочник клавиш Minecraft by Neon v1.6.0
+              Полный справочник клавиш Minecraft by Neon v1.7.0
             </p>
           </div>
           <button

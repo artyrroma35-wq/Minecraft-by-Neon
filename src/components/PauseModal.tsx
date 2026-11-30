@@ -8,6 +8,7 @@ import {
   getDifficultyConfig,
 } from '../game/difficulty';
 import { GraphicsQuality } from '../game/dimensions';
+import { GAME_RULE_ORDER, GAME_RULES_META, type GameRuleId } from '../game/gamerules';
 import { tTime } from '../game/i18n';
 import type { PlayerSettings } from '../game/playerSettings';
 import type { ShaderMode } from '../game/shaderPack';
@@ -37,6 +38,7 @@ interface PauseModalProps {
   onSave: () => void;
   onChangeMode: (mode: GameMode) => void;
   onChangeDifficulty: (difficulty: DifficultyId) => void;
+  onSetGameRule: (rule: GameRuleId, value: boolean) => void;
   onSetTime: (preset: 'dawn' | 'day' | 'sunset' | 'night') => void;
   onChangeGraphicsQuality: (quality: GraphicsQuality) => void;
   onChangeShaderMode: (mode: ShaderMode) => void;
@@ -70,6 +72,7 @@ export function PauseModal({
   onSave,
   onChangeMode,
   onChangeDifficulty,
+  onSetGameRule,
   onSetTime,
   onChangeGraphicsQuality,
   onChangeShaderMode,
@@ -232,6 +235,33 @@ export function PauseModal({
             })}
           </div>
           <p className="text-[10px] text-[#454545] leading-snug">{activeDiff.descriptionRu}</p>
+        </div>
+
+        {/* World Gamerules (/gamerule) */}
+        <div className="flex flex-col gap-1 pt-1 border-t border-[#8a8a8a]/50" data-testid="pause-gamerules-panel">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-pixel text-[11px] text-[#3b3b3b]">Правила мира</span>
+            <span className="text-[10px] font-mono text-[#525252]">/gamerule</span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {GAME_RULE_ORDER.map((ruleId) => {
+              const meta = GAME_RULES_META[ruleId];
+              const active = hud.gameRules[ruleId];
+              return (
+                <button
+                  key={ruleId}
+                  type="button"
+                  data-testid={`gamerule-btn-${ruleId}`}
+                  aria-pressed={active}
+                  onClick={() => onSetGameRule(ruleId, !active)}
+                  title={meta.descriptionRu}
+                  className={`${active ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-2 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+                >
+                  {meta.shortRu}: {active ? 'ВКЛ' : 'ВЫКЛ'}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-1.5">
