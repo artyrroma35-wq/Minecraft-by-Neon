@@ -28,4 +28,5 @@ google-services-secret*.json
 .gmp_cache/
 .vercel/
 .cache/
+public/assets/aistudio/
 
