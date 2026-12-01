@@ -29,10 +29,10 @@ const CONTROL_GROUPS: readonly ControlGroup[] = [
     entries: [
       { key: 'ЛКМ', label: 'Добывать блок / Атаковать' },
       { key: 'ПКМ', label: 'Ставить блок / Использовать / Щит / Лук' },
-      { key: 'СКМ', label: 'Взять блок под прицелом (Творч.)' },
+      { key: 'СКМ / X', label: 'Взять блок под прицелом (Выжив. и Творч.)' },
+      { key: 'Ctrl+Z', label: 'Отменить последнюю постройку /build' },
       { key: '1–9 / Колесо', label: 'Выбор слота на панели' },
       { key: 'E', label: 'Инвентарь, броня и книга рецептов' },
-      { key: 'ПКМ по верстаку', label: 'Крафт 3×3, печь, чары, наковальня' },
     ],
   },
   {
@@ -52,10 +52,10 @@ const CONTROL_GROUPS: readonly ControlGroup[] = [
     accent: '#c084fc',
     entries: [
       { key: 'T или /', label: 'Открыть чат (Tab — автодополнение)' },
-      { key: '/difficulty', label: 'Сложность: peaceful / easy / normal / hard' },
+      { key: '/build · /undo', label: 'Постройки: house, tower, bridge, portal, farm' },
+      { key: '/effect · /xp', label: 'Баффы (nightvision, jump, speed...) и опыт' },
       { key: '/gamerule', label: 'Правила: keepInventory, цикл дня, погода, мобы' },
-      { key: '/gamemode', label: 'Режим: survival или creative' },
-      { key: '/time · /weather', label: 'Смена времени суток и погоды' },
+      { key: '/difficulty', label: 'Сложность: peaceful / easy / normal / hard' },
       { key: '/tp · /give', label: 'Телепорт по координатам или выдача предмета' },
     ],
   },
@@ -76,7 +76,7 @@ export const ControlsModal = memo(function ControlsModal({ onClose }: ControlsMo
           <div>
             <h2 className="font-pixel text-base sm:text-lg text-[#242424]">Управление и команды</h2>
             <p className="text-[11px] text-[#4a4a4a]">
-              Полный справочник клавиш Minecraft by Neon v1.7.0
+              Полный справочник клавиш Minecraft by Neon v1.8.0
             </p>
           </div>
           <button

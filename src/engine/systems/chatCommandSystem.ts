@@ -1,8 +1,10 @@
 import { BlockId } from '../../game/blocks';
+import { type BlueprintId, STRUCTURE_BLUEPRINTS } from '../../game/builderTools';
 import { type DifficultyId, getDifficultyConfig } from '../../game/difficulty';
+import type { StatusEffectId } from '../../game/enchanting';
 import { parseChatCommand, WORLD_LANDMARKS } from '../../game/expansions';
 import { GAME_RULES_META, type GameRuleId } from '../../game/gamerules';
-import { tItemName, tMob } from '../../game/i18n';
+import { tEffect, tItemName, tMob } from '../../game/i18n';
 import type { ChatMessage } from '../../game/multiplayerProtocol';
 import type { DimensionId } from '../../game/world';
 import type { WeatherType } from '../sky';
@@ -50,6 +52,10 @@ export interface ChatCommandContext {
   setDifficulty?(difficulty: DifficultyId): void;
   getGameRule?(rule: GameRuleId): boolean;
   setGameRule?(rule: GameRuleId, value: boolean): void;
+  applyStatusEffect?(effect: StatusEffectId | 'clear', durationSec?: number): void;
+  buildStructure?(blueprint: BlueprintId): number;
+  undoLastBuild?(): { label: string; restored: number } | null;
+  grantXpLevels?(levels: number): void;
   healPlayer(): void;
   summonMobAhead(kind: MobKind): void;
   startPillagerRaid(): void;
@@ -86,7 +92,7 @@ export class ChatCommandSystem {
     switch (parsed.type) {
       case 'help':
         ctx.pushSystemChat(
-          'Команды: /seed | /heal | /spawn | /day | /night | /clear | /tp x y z | /give предмет кол-во | /time dawn/day/sunset/night | /weather clear/rain/snow | /gamemode survival/creative | /difficulty peaceful/easy/normal/hard | /gamerule правило [true|false] | /summon моб | /raid | /dim overworld/nether/end | /waypoint имя | /locate',
+          'Команды: /seed | /heal | /spawn | /day | /night | /clear | /tp x y z | /give предмет кол-во | /time | /weather | /gamemode | /difficulty | /gamerule | /effect | /build house/tower/bridge/portal/farm | /undo | /xp уровни | /summon моб | /raid | /dim | /waypoint имя | /locate',
         );
         return true;
 
@@ -161,6 +167,39 @@ export class ChatCommandSystem {
           ctx.setGameRule?.(parsed.rule, parsed.value);
           ctx.pushSystemChat(`Правило ${parsed.rule} (${meta.labelRu}): ${parsed.value ? 'ВКЛ' : 'ВЫКЛ'}`);
         }
+        return true;
+      }
+
+      case 'effect': {
+        ctx.applyStatusEffect?.(parsed.effect, parsed.durationSec);
+        if (parsed.effect === 'clear') {
+          ctx.pushSystemChat('Все активные эффекты статуса сняты.');
+        } else {
+          ctx.pushSystemChat(`Эффект «${tEffect(parsed.effect)}» выдан на ${parsed.durationSec ?? 60}с.`);
+        }
+        return true;
+      }
+
+      case 'build': {
+        const placed = ctx.buildStructure?.(parsed.blueprint) ?? 0;
+        const meta = STRUCTURE_BLUEPRINTS[parsed.blueprint];
+        ctx.pushSystemChat(`Построено: ${meta.labelRu} (${placed} блоков). Для отмены используйте /undo или Ctrl+Z.`);
+        return true;
+      }
+
+      case 'undo': {
+        const undone = ctx.undoLastBuild?.() ?? null;
+        if (!undone) {
+          ctx.pushSystemChat('Нет построек для отмены.');
+        } else {
+          ctx.pushSystemChat(`Отменено: «${undone.label}» (восстановлено ${undone.restored} блоков).`);
+        }
+        return true;
+      }
+
+      case 'xp': {
+        ctx.grantXpLevels?.(parsed.levels);
+        ctx.pushSystemChat(`Добавлено опыта: +${parsed.levels} ур.`);
         return true;
       }
 

@@ -1,9 +1,11 @@
 import { BlockId, ITEMS } from './blocks';
+import { type BlueprintId, parseBlueprintId } from './builderTools';
 import { type DifficultyId, parseDifficultyToken } from './difficulty';
-import { getMaxDurability } from './enchanting';
+import { getMaxDurability, type StatusEffectId } from './enchanting';
 import { type GameRuleId, parseGameRuleBool, parseGameRuleName } from './gamerules';
 import type { InventorySlot, ItemStack } from './crafting';
 import { RU_ITEM_NAMES } from './i18n';
+import { clampEffectDuration, parseStatusEffectToken, STATUS_EFFECT_META } from './statusEffects';
 
 // ============================================================================
 // 1. DEEP CAVES, SCULK VIBRATIONS & WARDEN ACOUSTIC SUPER-BOSS
@@ -379,6 +381,10 @@ export type ParsedCommand =
   | { type: 'gamemode'; mode: 'survival' | 'creative' }
   | { type: 'difficulty'; difficulty: DifficultyId }
   | { type: 'gamerule'; rule: GameRuleId; value?: boolean }
+  | { type: 'effect'; effect: StatusEffectId | 'clear'; durationSec?: number }
+  | { type: 'build'; blueprint: BlueprintId }
+  | { type: 'undo' }
+  | { type: 'xp'; levels: number }
   | { type: 'summon'; mob: string }
   | { type: 'raid' }
   | { type: 'locate'; structure: string }
@@ -571,6 +577,49 @@ export function parseChatCommand(raw: string): ParsedCommand | null {
       if (arg === 'nether' || arg === 'незер' || arg === 'ад') return { type: 'dim', dimension: 'nether' };
       if (arg === 'end' || arg === 'энд' || arg === 'край') return { type: 'dim', dimension: 'end' };
       return { type: 'error', message: 'Использование: /dim <overworld|nether|end>' };
+    }
+
+    case 'effect':
+    case 'эффект': {
+      const target = parseStatusEffectToken(parts[1]);
+      if (!target) {
+        return {
+          type: 'error',
+          message: 'Использование: /effect <speed|regen|fireres|nightvision|jump|clear> [сек]',
+        };
+      }
+      if (target === 'clear') {
+        return { type: 'effect', effect: 'clear' };
+      }
+      const rawSec = parts[2] ? Number(parts[2]) : undefined;
+      const durationSec = clampEffectDuration(rawSec, STATUS_EFFECT_META[target].defaultDurationSec);
+      return { type: 'effect', effect: target, durationSec };
+    }
+
+    case 'build':
+    case 'построить': {
+      const bp = parseBlueprintId(parts[1]);
+      if (!bp) {
+        return {
+          type: 'error',
+          message: 'Использование: /build <house|tower|bridge|portal|farm> (или дом/башня/мост/портал/ферма)',
+        };
+      }
+      return { type: 'build', blueprint: bp };
+    }
+
+    case 'undo':
+    case 'отмена':
+      return { type: 'undo' };
+
+    case 'xp':
+    case 'опыт': {
+      const raw = parts[1] ? Number(parts[1]) : 5;
+      if (!Number.isFinite(raw)) {
+        return { type: 'error', message: 'Использование: /xp <уровни> (например /xp 5)' };
+      }
+      const levels = Math.max(1, Math.min(100, Math.round(raw)));
+      return { type: 'xp', levels };
     }
 
     case 'waypoint':

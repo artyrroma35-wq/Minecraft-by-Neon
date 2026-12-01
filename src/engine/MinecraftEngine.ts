@@ -58,6 +58,14 @@ import {
   type PersistedWorldStats,
 } from '../game/worldStats';
 import {
+  type BlueprintId,
+  BuildUndoHistory,
+  computeBlueprintWorldBlocks,
+  resolvePickBlockAction,
+  STRUCTURE_BLUEPRINTS,
+} from '../game/builderTools';
+import { STATUS_EFFECT_META } from '../game/statusEffects';
+import {
   AdvancementDef,
   AdvancementId,
   computeDropThrowVelocity,
@@ -97,6 +105,7 @@ import {
   getSharpnessBonusDamage,
   hasStatusEffect,
   rollFortuneBonusCount,
+  type StatusEffectId,
   tickStatusEffects,
   upsertStatusEffect,
 } from '../game/enchanting';
@@ -350,6 +359,7 @@ export interface HudSnapshot {
   mobsDefeated: number;
   gameRules: GameRulesState;
   stats: PersistedWorldStats;
+  lastDeathPos: { x: number; y: number; z: number; dimension: DimensionId } | null;
   usingCraftingTable: boolean;
   hasCustomSpawn: boolean;
   muted: boolean;
@@ -681,6 +691,8 @@ export class MinecraftEngine {
   private mobsDefeated = 0;
   private gameRules: GameRulesState = createDefaultGameRules();
   private worldStats: PersistedWorldStats = createDefaultPersistedStats();
+  private readonly buildUndoHistory = new BuildUndoHistory(20);
+  private lastDeathPos: { x: number; y: number; z: number; dimension: DimensionId } | null = null;
   private damageFlash = 0;
   private cameraTrauma = 0;
   private hitstopTimer = 0;
@@ -2105,6 +2117,14 @@ export class MinecraftEngine {
       setGameRule: (rule, value) => {
         this.setGameRule(rule, value, true);
       },
+      applyStatusEffect: (effect, durationSec) => {
+        this.applyStatusEffect(effect, durationSec);
+      },
+      buildStructure: (blueprint) => this.buildStructure(blueprint),
+      undoLastBuild: () => this.undoLastBuild(),
+      grantXpLevels: (levels) => {
+        this.grantXpLevels(levels);
+      },
       healPlayer: () => {
         this.hp = this.maxHp;
         this.hunger = this.maxHunger;
@@ -2131,6 +2151,127 @@ export class MinecraftEngine {
     if (handled) {
       this.emitHud(true);
     }
+  }
+
+  applyStatusEffect(effect: StatusEffectId | 'clear', durationSec?: number): void {
+    if (effect === 'clear') {
+      this.statusEffects = [];
+      this.showToast('Эффекты статуса сняты');
+      this.emitHud(true);
+      return;
+    }
+    const meta = STATUS_EFFECT_META[effect];
+    const sec = durationSec ?? meta.defaultDurationSec;
+    this.statusEffects = upsertStatusEffect(this.statusEffects, effect, sec);
+    this.sound.playPickup();
+    this.showToast(`Эффект: ${meta.labelRu} (${sec}с)`);
+    this.emitHud(true);
+  }
+
+  grantXpLevels(levels: number): void {
+    const safeLevels = Math.max(1, Math.min(100, Math.round(levels)));
+    this.xpLevel += safeLevels;
+    this.sound.playPickup();
+    this.showToast(`+${safeLevels} ур. опыта (всего ${this.xpLevel})`);
+    this.emitHud(true);
+  }
+
+  buildStructure(blueprintId: BlueprintId): number {
+    const edits = computeBlueprintWorldBlocks(
+      blueprintId,
+      this.player.x,
+      this.player.y,
+      this.player.z,
+      this.player.yaw,
+    );
+    const previousBlocks: Array<{ x: number; y: number; z: number; blockId: BlockId }> = [];
+    let placed = 0;
+    for (const edit of edits) {
+      const prev = this.world.getBlock(edit.x, edit.y, edit.z);
+      if (prev === BlockId.Bedrock) continue;
+      previousBlocks.push({ x: edit.x, y: edit.y, z: edit.z, blockId: prev });
+      if (this.world.setBlock(edit.x, edit.y, edit.z, edit.blockId)) {
+        placed++;
+        if (getBlockEmission(edit.blockId) > 0 || getBlockEmission(prev) > 0) {
+          this.markLightAreaDirty(edit.x, edit.z);
+        }
+        if (!this.remoteBlockApplying) {
+          this.multiplayer?.sendBlockDelta(this.dimension, edit.x, edit.y, edit.z, edit.blockId);
+        }
+      }
+    }
+    if (previousBlocks.length > 0) {
+      const meta = STRUCTURE_BLUEPRINTS[blueprintId];
+      this.buildUndoHistory.push({
+        label: meta.labelRu,
+        dimension: this.dimension,
+        previousBlocks,
+      });
+      this.blocksPlaced += placed;
+      this.sound.playBlockPlace('wood');
+      this.showToast(`Построено: ${meta.labelRu} (${placed} блоков)`);
+      this.emitHud(true);
+    }
+    return placed;
+  }
+
+  undoLastBuild(): { label: string; restored: number } | null {
+    const batch = this.buildUndoHistory.pop();
+    if (!batch) return null;
+    if (batch.dimension !== this.dimension) {
+      this.buildUndoHistory.push(batch);
+      this.showToast('Последняя постройка находится в другом измерении');
+      return null;
+    }
+    let restored = 0;
+    for (let i = batch.previousBlocks.length - 1; i >= 0; i--) {
+      const prev = batch.previousBlocks[i];
+      const cur = this.world.getBlock(prev.x, prev.y, prev.z);
+      if (this.world.setBlock(prev.x, prev.y, prev.z, prev.blockId)) {
+        restored++;
+        if (getBlockEmission(prev.blockId) > 0 || getBlockEmission(cur) > 0) {
+          this.markLightAreaDirty(prev.x, prev.z);
+        }
+        if (!this.remoteBlockApplying) {
+          this.multiplayer?.sendBlockDelta(this.dimension, prev.x, prev.y, prev.z, prev.blockId);
+        }
+      }
+    }
+    this.sound.playBlockBreak('wood');
+    this.showToast(`Отменено: ${batch.label} (${restored} блоков)`);
+    this.emitHud(true);
+    return { label: batch.label, restored };
+  }
+
+  pickTargetBlock(): boolean {
+    if (!this.currentTarget) return false;
+    const picked = this.currentTarget.blockId;
+    const result = resolvePickBlockAction(this.inventory, this.selectedSlot, picked, this.mode);
+    if (result.action === 'none') return false;
+    if (result.action === 'select') {
+      this.selectHotbarSlot(result.slotIndex);
+      this.sound.playPickup();
+      return true;
+    }
+    if (result.action === 'swap') {
+      const tmp = this.inventory[result.toHotbarIndex];
+      this.inventory[result.toHotbarIndex] = this.inventory[result.fromBackpackIndex];
+      this.inventory[result.fromBackpackIndex] = tmp;
+      this.selectHotbarSlot(result.toHotbarIndex);
+      this.sound.playPickup();
+      this.showToast(`Выбран блок: ${tItemName(picked)}`);
+      this.emitHud(true);
+      return true;
+    }
+    if (result.action === 'creative_give') {
+      this.inventory[result.toHotbarIndex] = { id: result.blockId, count: result.count };
+      this.selectHotbarSlot(result.toHotbarIndex);
+      this.sound.playPickup();
+      this.showToast(`Выдан блок: ${tItemName(picked)}`);
+      this.emitHud(true);
+      return true;
+    }
+    return false;
   }
 
   private triggerAcousticVibration(x: number, y: number, z: number, source: 'step' | 'sprint' | 'mine' | 'place' | 'projectile' | 'explosion'): void {
@@ -3149,6 +3290,18 @@ export class MinecraftEngine {
       this.toggleShaderPack();
     }
 
+    // Pick Block under crosshair ('X' key, complements Middle Mouse Button)
+    if (e.code === 'KeyX' && !e.repeat) {
+      e.preventDefault();
+      this.pickTargetBlock();
+    }
+
+    // Undo last /build structure ('Ctrl+Z' / 'Cmd+Z')
+    if (e.code === 'KeyZ' && (e.ctrlKey || e.metaKey) && !e.repeat) {
+      e.preventDefault();
+      this.undoLastBuild();
+    }
+
     // Space: charge Horse high-jump when riding, or normal jump / Creative flight toggle
     if (e.code === 'Space' && !e.repeat) {
       if (this.horseSystem.isRiding) {
@@ -3229,17 +3382,9 @@ export class MinecraftEngine {
         this.rightMouseJustPressed = true;
       }
     } else if (e.button === 1 && this.currentTarget) {
-      // Middle-click pick-block!
+      // Middle-click pick-block (Survival backpack swap + Creative stack give)
       e.preventDefault();
-      const picked = this.currentTarget.blockId;
-      if (this.mode === 'creative') {
-        this.giveCreativeItem(picked);
-      } else {
-        const idx = this.inventory.findIndex((s) => s?.id === picked);
-        if (idx >= 0 && idx < HOTBAR_SIZE) {
-          this.selectHotbarSlot(idx);
-        }
-      }
+      this.pickTargetBlock();
     }
   };
 
@@ -5326,6 +5471,12 @@ export class MinecraftEngine {
       }
 
       this.worldStats.deaths++;
+      this.lastDeathPos = {
+        x: Math.round(this.player.x),
+        y: Math.round(this.player.y),
+        z: Math.round(this.player.z),
+        dimension: this.dimension,
+      };
       if (!this.gameRules.keepInventory && this.mode === 'survival') {
         this.xpLevel = 0;
         this.xpProgress = 0;
@@ -5702,12 +5853,12 @@ export class MinecraftEngine {
         this.worldStats.jumps++;
       }
       if (
-        this.activeBeaconAura === 'jump_boost' &&
+        (this.activeBeaconAura === 'jump_boost' || hasStatusEffect(this.statusEffects, 'jump_boost')) &&
         prevOnGround &&
         !this.player.onGround &&
         this.player.vy > 4.0
       ) {
-        this.player.vy *= 1.24;
+        this.player.vy *= hasStatusEffect(this.statusEffects, 'jump_boost') ? 1.36 : 1.24;
       }
     }
     this.updateBoats(dt, forward, strafe, activePlay);
@@ -6114,6 +6265,9 @@ export class MinecraftEngine {
       this.gameRules.doDaylightCycle,
       this.gameRules.doWeatherCycle,
     );
+    if (hasStatusEffect(this.statusEffects, 'night_vision')) {
+      this.sky.hemiLight.intensity = Math.max(this.sky.hemiLight.intensity, 1.38);
+    }
     this.updateShaderPackAndAtmosphere(dt, this.player.x, this.player.y, this.player.z, currentBiome, this.player.headInWater);
     const weatherResult = this.weatherSystem.update(
       dt,
@@ -6571,6 +6725,7 @@ export class MinecraftEngine {
       mobsDefeated: this.mobsDefeated,
       gameRules: { ...this.gameRules },
       stats: { ...this.worldStats },
+      lastDeathPos: this.lastDeathPos ? { ...this.lastDeathPos } : null,
       usingCraftingTable: this.usingCraftingTable,
       hasCustomSpawn: this.customSpawn !== null,
       muted: this.sound.muted,

@@ -1,9 +1,10 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import type { HudSnapshot } from '../engine/MinecraftEngine';
 import { computeChunkCoords } from '../game/debugHud';
 import { getDifficultyConfig } from '../game/difficulty';
 import { listNonDefaultGameRules } from '../game/gamerules';
 import { tBiome, tDimension, tTime } from '../game/i18n';
+import { buildFrameSparklineSummary, pushFrameTimeSample } from '../game/perfSparkline';
 
 interface PerfStats {
   avgFrameMs: number;
@@ -27,6 +28,7 @@ interface PerfStats {
 interface DebugOverlayProps {
   hud: HudSnapshot;
   hasTrackedWaypoint?: boolean;
+  hasStatusEffects?: boolean;
 }
 
 function readLivePerf(): PerfStats | null {
@@ -45,21 +47,32 @@ const WEATHER_RU: Record<HudSnapshot['weather'], string> = {
 };
 
 /**
- * Authentic Minecraft Java-style F3 Debug Overlay.
+ * Authentic Minecraft Java-style F3 Debug Overlay with live frame-time sparkline.
  * Uses crisp semi-transparent dark strips with zero CSS backdrop-blur to stay WebGL-friendly.
  */
 export const DebugOverlay = memo(function DebugOverlay({
   hud,
   hasTrackedWaypoint = false,
+  hasStatusEffects = false,
 }: DebugOverlayProps) {
   const [perf, setPerf] = useState<PerfStats | null>(() => readLivePerf());
+  const [frameSamples, setFrameSamples] = useState<number[]>(() => {
+    const initial = readLivePerf();
+    return initial && initial.avgFrameMs > 0 ? [initial.avgFrameMs] : [];
+  });
 
   useEffect(() => {
     const id = window.setInterval(() => {
-      setPerf(readLivePerf());
+      const next = readLivePerf();
+      setPerf(next);
+      if (next && next.avgFrameMs > 0) {
+        setFrameSamples((prev) => pushFrameTimeSample(prev, next.avgFrameMs));
+      }
     }, 250);
     return () => window.clearInterval(id);
   }, []);
+
+  const sparkline = useMemo(() => buildFrameSparklineSummary(frameSamples), [frameSamples]);
 
   const chunk = computeChunkCoords(hud.x, hud.z);
   const bx = Math.floor(hud.x);
@@ -69,7 +82,7 @@ export const DebugOverlay = memo(function DebugOverlay({
   const diffCfg = getDifficultyConfig(hud.difficulty);
   const customRules = listNonDefaultGameRules(hud.gameRules);
   const leftLines: string[] = [
-    `Minecraft by Neon v1.7.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
+    `Minecraft by Neon v1.8.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
     perf
       ? `${Math.round(perf.fps)} FPS (${perf.avgFrameMs.toFixed(1)} ms) · DPR ${perf.pixelRatio.toFixed(2)}${perf.isSoftwareGl ? ' · SwiftShader' : ''}`
       : 'FPS: измерение...',
@@ -98,13 +111,20 @@ export const DebugOverlay = memo(function DebugOverlay({
     hud.targetMob
       ? `Существо: ${hud.targetMob.name} (${Math.ceil(hud.targetMob.hp)}/${Math.ceil(hud.targetMob.maxHp)} HP · ${hud.targetMob.distance.toFixed(1)}м)`
       : `Цели: ${hud.advancementsUnlocked}/${hud.advancementsTotal} · Добыто: ${hud.blocksMined} · Построено: ${hud.blocksPlaced}`,
-    'F1 Скрыть HUD · F2 Скриншот · F3 Отладка · L Цели · H Клавиши',
+    'F1 HUD · F2 Фото · F3 Отладка · L Цели · H Клавиши · X Взять блок',
   ];
+
+  const topOffsetClass =
+    hasTrackedWaypoint && hasStatusEffects
+      ? 'top-[138px]'
+      : hasTrackedWaypoint || hasStatusEffects
+        ? 'top-[108px]'
+        : 'top-20';
 
   return (
     <div
       data-testid="f3-debug-overlay"
-      className={`fixed inset-x-2 ${hasTrackedWaypoint ? 'top-[108px]' : 'top-20'} z-25 pointer-events-none select-none flex justify-between items-start gap-4 font-mono text-[11px] leading-[1.35] text-[#f8fafc]`}
+      className={`fixed inset-x-2 ${topOffsetClass} z-25 pointer-events-none select-none flex justify-between items-start gap-4 font-mono text-[11px] leading-[1.35] text-[#f8fafc]`}
       style={{ fontVariantNumeric: 'tabular-nums' }}
       aria-live="off"
     >
@@ -136,6 +156,46 @@ export const DebugOverlay = memo(function DebugOverlay({
             {line}
           </div>
         ))}
+
+        {/* Rolling Frame-Time Sparkline (Minecraft Java F3-style perf graph) */}
+        {sparkline.bars.length > 0 && (
+          <div
+            data-testid="f3-fps-sparkline"
+            className="mt-1 px-2 py-1.5 flex flex-col gap-1 border border-white/15"
+            style={{ backgroundColor: 'rgba(12, 16, 22, 0.78)' }}
+          >
+            <div className="flex items-center justify-between gap-3 text-[10px] text-[#cbd5e1]">
+              <span>Кадр (ms)</span>
+              <span>
+                Ср: <strong className="text-[#4ade80]">{sparkline.avgFps}</strong> · 1%:{' '}
+                <strong className="text-[#fde68a]">{sparkline.low1PctFps}</strong> · пик{' '}
+                {sparkline.maxFrameMs}ms
+              </span>
+            </div>
+            <svg
+              viewBox="0 0 160 28"
+              className="w-[180px] h-[28px] block"
+              aria-hidden="true"
+            >
+              {/* 60 FPS reference line (16.7ms / 50ms = 33% from bottom -> y = 18.6) */}
+              <line x1="0" y1="18.6" x2="160" y2="18.6" stroke="rgba(74,222,128,0.3)" strokeWidth="1" strokeDasharray="2 2" />
+              {sparkline.bars.map((bar, idx) => {
+                const barH = Math.max(3, Math.round((bar.heightPct / 100) * 26));
+                const x = idx * 4;
+                return (
+                  <rect
+                    key={idx}
+                    x={x}
+                    y={28 - barH}
+                    width="3"
+                    height={barH}
+                    fill={bar.color}
+                  />
+                );
+              })}
+            </svg>
+          </div>
+        )}
       </div>
     </div>
   );

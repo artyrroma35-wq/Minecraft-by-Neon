@@ -26,6 +26,8 @@ export type StatusEffectId =
   | 'swiftness'
   | 'regeneration'
   | 'fire_resistance'
+  | 'night_vision'
+  | 'jump_boost'
   | 'conduit_power'
   | 'hero_of_village'
   | 'darkness';
@@ -321,6 +323,8 @@ export function upsertStatusEffect(
     swiftness: 'Скорость',
     regeneration: 'Регенерация',
     fire_resistance: 'Огнестойкость',
+    night_vision: 'Ночное зрение',
+    jump_boost: 'Прыгучесть',
     conduit_power: 'Сила источника',
     hero_of_village: 'Герой деревни',
     darkness: 'Тьма Вардена',

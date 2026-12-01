@@ -11,12 +11,12 @@ interface ChatConsoleProps {
 
 const QUICK_COMMANDS = [
   { label: '/help', cmd: '/help' },
-  { label: '/seed', cmd: '/seed' },
   { label: '/heal', cmd: '/heal' },
+  { label: 'Дом', cmd: '/build house' },
+  { label: '/undo', cmd: '/undo' },
+  { label: 'Ночное зрение', cmd: '/effect nightvision 120' },
+  { label: 'Прыгучесть', cmd: '/effect jump 60' },
   { label: 'Незерит меч', cmd: '/give netherite_sword 1' },
-  { label: 'Тотем', cmd: '/give totem 1' },
-  { label: 'Рейд', cmd: '/raid' },
-  { label: 'Закат', cmd: '/time sunset' },
   { label: 'keepInventory', cmd: '/gamerule keepInventory true' },
   { label: 'Структуры', cmd: '/locate' },
 ];
@@ -56,7 +56,20 @@ export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsolePr
   };
 
   const applySuggestion = (command: string) => {
-    const needsArg = command === '/tp' || command === '/give' || command === '/time' || command === '/weather' || command === '/gamemode' || command === '/difficulty' || command === '/gamerule' || command === '/summon' || command === '/dim' || command === '/waypoint';
+    const needsArg =
+      command === '/tp' ||
+      command === '/give' ||
+      command === '/time' ||
+      command === '/weather' ||
+      command === '/gamemode' ||
+      command === '/difficulty' ||
+      command === '/gamerule' ||
+      command === '/effect' ||
+      command === '/build' ||
+      command === '/xp' ||
+      command === '/summon' ||
+      command === '/dim' ||
+      command === '/waypoint';
     setText(needsArg ? `${command} ` : command);
     setHistoryCursor(-1);
     inputRef.current?.focus();

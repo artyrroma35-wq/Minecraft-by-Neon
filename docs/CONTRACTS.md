@@ -33,6 +33,9 @@
 | `blockInspector.ts` | Данные WAILA-инспектора блока | `inspectTargetBlock`, `parseBlockInspectorPref` |
 | `inventorySort.ts` | Сортировка рюкзака и массовый крафт | `sortBackpackSlots`, `computeMaxCraftableCount`, `describeInventorySlot` |
 | `playerSettings.ts` | Камера и управление | `PlayerControlSettings`, `loadPlayerSettings`, `savePlayerSettings` |
+| `builderTools.ts` | Инструментарий строителя | `resolvePickBlock`, `parseStructureBlueprintId`, `generateStructureBlueprint`, `pushUndoEntry`, `popUndoEntry` |
+| `statusEffects.ts` | Эффекты `/effect` и HUD-акценты | `parseStatusEffectToken`, `getStatusEffectAccent`, `clampEffectDuration`, `formatEffectDuration` |
+| `perfSparkline.ts` | Буфер фреймтайма и метрики F3 | `appendFrameSample`, `computeFramePerfStats`, `buildSparklineBars`, `classifyFrameMs` |
 | `debugHud.ts` | Чистая математика F3/F2/чата/достижений | `computeChunkCoords`, `formatScreenshotFilename`, `getChatAutocompleteSuggestions`, `navigateCommandHistory`, `listAdvancementsForCategory` |
 | `multiplayerProtocol.ts` | Протокол комнат и санитизация | `RoomRegistry`, `sanitizeRoomId`, `sanitizePlayerName`, `isValidWorldDimension` |
 
@@ -79,7 +82,7 @@
   - `dist/assets/index-*.js <= 680 KB`
   - отсутствие `vendor-firebase` и `vendor-maps` в `dist/index.html`
   - наличие и валидность `public/manifest.webmanifest`, `public/sw.js` и `public/robots.txt`
-  - синхронность версии (`package.json`, `CHANGELOG.md`, `public/sw.js`, `DebugOverlay.tsx`) и целостность всех локальных ссылок в `README.md` / `README.en.md`
+  - синхронность версии (`package.json`, `CHANGELOG.md`, `public/sw.js`, `DebugOverlay.tsx`, `README.md`, `README.en.md`), покрытие всех 23 слэш-команд из `SLASH_COMMAND_CATALOG` в обоих README и целостность всех локальных ссылок
   - отсутствие случайных скриншотов и изображений в `public/`
 
 ---

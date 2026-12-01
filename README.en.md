@@ -6,7 +6,7 @@
 
 [🇷🇺 Русский](README.md) · **🇬🇧 English**
 
-[![Version](https://img.shields.io/badge/Version-v1.7.0-3d8b37.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v1.8.0-3d8b37.svg)](CHANGELOG.md)
 [![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
@@ -20,7 +20,7 @@
 
 ---
 
-Three playable dimensions (**Overworld**, **The Nether**, and **The End** with the Ender Dragon boss fight), procedural **32×32 Faithful Minecraft** LabPBR texture atlas, **Vibrant Visuals (Shaders+)** rendering, up to **32-chunk Distant Horizons LOD** draw distance, multi-threaded **Web Worker** Greedy Meshing, 4-tier difficulty (**Peaceful / Easy / Normal / Hard**), world **`/gamerule`** toggles, live HUD compass waypoint navigation, persistent World Statistics & 5-tier Explorer Rank, WAILA target block inspector, one-click backpack sorting & bulk crafting, local Multi-World Manager, customizable FOV/sensitivity/auto-jump controls, offline-ready PWA Service Worker, cooperative **WebSocket multiplayer**, PostgreSQL cloud saves, and real-world coordinate terrain generation via Google Maps.
+Three playable dimensions (**Overworld**, **The Nether**, and **The End** with the Ender Dragon boss fight), procedural **32×32 Faithful Minecraft** LabPBR texture atlas, **Vibrant Visuals (Shaders+)** rendering, up to **32-chunk Distant Horizons LOD** draw distance, multi-threaded **Web Worker** Greedy Meshing, 4-tier difficulty (**Peaceful / Easy / Normal / Hard**), world **`/gamerule`** toggles, Builder Toolkit (**Pick Block `MMB / X`**, instant **`/build`** blueprints & **`/undo` / `Ctrl+Z`**), full **`/effect`** buffs (including Night Vision & Jump Boost) + **`/xp`**, Death Recovery Pin on Game Over, live **`F3`** frame-time sparkline, live HUD compass waypoint navigation, persistent World Statistics & 5-tier Explorer Rank, WAILA target block inspector, one-click backpack sorting & bulk crafting, local Multi-World Manager, customizable FOV/sensitivity/auto-jump controls, offline-ready PWA Service Worker, cooperative **WebSocket multiplayer**, PostgreSQL cloud saves, and real-world coordinate terrain generation via Google Maps.
 
 ---
 
@@ -53,6 +53,8 @@ Three playable dimensions (**Overworld**, **The Nether**, and **The End** with t
 - **4-Tier Difficulty & `/difficulty`**: Full **Peaceful, Easy, Normal, and Hard** support with hostile mob suppression & rapid regeneration on Peaceful, scaled combat damage & hunger drain, selectable on the Title Screen, in Pause, and via `/difficulty`.
 - **World Game Rules (`/gamerule`)**: Toggle `keepInventory` (preserve inventory & XP on survival death), `doDaylightCycle`, `doWeatherCycle`, and `doMobSpawning` from chat or the Pause menu, persisted per world and surfaced in the `F3` debug overlay.
 - **Compass Waypoint Navigation & World Statistics**: Click anywhere on the World Map (`M`) to drop a custom `(X, Z)` pin and track any waypoint or landmark live under the HUD compass (directional arrow, distance & elevation delta), plus a **Statistics** tab in `L` with persistent playtime/distance/jumps/deaths and a 5-tier Explorer Rank.
+- **Builder Toolkit (`MMB / X`, `/build`, `/undo`, `Ctrl+Z`)**: Smart Pick Block works in both Survival (auto-swaps matching stacks from backpack) and Creative, 5 player-oriented 3D structure blueprints (`/build house|tower|bridge|portal|farm`), and a 20-step undo history via `/undo` or `Ctrl+Z`.
+- **Status Effects `/effect`, `/xp`, Death Recovery Pin & Live `F3` Sparkline**: Grant or clear `/effect <speed|regen|fireres|nightvision|jump|clear>` (including real **Night Vision** hemisphere boost & **Jump Boost** physics) and `/xp <levels>`, respawn with a 1-click crimson death waypoint tracker on Game Over, and inspect a live 40-frame SVG frame-time sparkline (Avg FPS, 1% low, max ms) in the `F3` overlay.
 - **WAILA Block Inspector & Smart Inventory**: Top-center target block inspector (icon, coordinates, optimal tool indicator & break time), one-click backpack stack consolidation & sorting (preserving hotbar `1–9`), `×N` bulk quick-crafting, live item durability/stats/enchantment strip, and Controls Guide (`H`).
 - **Camera, Offline-Ready PWA & 3D Spatial Audio**: Persistent **FOV (60°–110°)**, mouse sensitivity (**25%–200%**), invert-Y, auto-jump, production Service Worker (`public/sw.js`), and procedural Web Audio with stereo panning (`StereoPannerNode`).
 - **Multiplayer & Cloud Persistence**: Express + WebSocket (`/ws`) cooperative rooms with 30s ping/pong heartbeat & graceful shutdown, PostgreSQL + Drizzle ORM cloud saves, Google Drive/Sheets/Maps/Gmail/Workspace integrations, strict default-deny `firestore.rules`, rate limiting, and hardened security headers.
@@ -69,6 +71,8 @@ Three playable dimensions (**Overworld**, **The Nether**, and **The End** with t
 | Sneak / Descend | `Shift` |
 | Mine Block / Attack | `Left Click` |
 | Place Block / Interact / Mount | `Right Click` |
+| Pick Block from Crosshair (Survival & Creative) | `Middle Click` or `X` |
+| Undo Last `/build` Structure | `Ctrl+Z` (`Cmd+Z`) |
 | Hotbar Slot | `1`–`9` or Mouse Wheel |
 | Swap Offhand | `F` |
 | Drop Item | `Q` |
@@ -79,7 +83,7 @@ Three playable dimensions (**Overworld**, **The Nether**, and **The End** with t
 | Chat & Commands (`Tab` autocomplete, `↑`/`↓` history) | `T` or `/` |
 | Cinematic Mode (Hide HUD) | `F1` |
 | Instant PNG Screenshot | `F2` |
-| Debug Overlay v1.7.0 (FPS, chunks, workers, FOV, gamerules, target block) | `F3` |
+| Debug Overlay v1.8.0 (FPS, 40-frame sparkline, chunks, workers, FOV, gamerules) | `F3` |
 | Camera (1st / 3rd Person) | `F5` |
 | Zoom | `Z` or `C` |
 | Mute Audio | `N` |
@@ -106,6 +110,10 @@ Press `T` or `/` to open chat with `Tab` autocomplete, live hints, and `↑`/`�
 | `/summon <mob>` · `/raid` | Spawn a mob or start a pillager raid |
 | `/dim <overworld\|nether\|end>` | Switch dimension |
 | `/waypoint <name>` · `/locate` | Save a waypoint or locate nearest structures |
+| `/build <house\|tower\|bridge\|portal\|farm>` | Instantly construct an oriented 3D blueprint in front of the player |
+| `/undo` | Revert the last `/build` batch (also `Ctrl+Z`, up to 20 history steps) |
+| `/effect <speed\|regen\|fireres\|nightvision\|jump\|clear> [sec]` | Apply or clear status effects (Night Vision, Jump Boost, Speed, etc.) |
+| `/xp <levels>` | Grant experience levels to the player |
 | `/heal` · `/seed` · `/clear` | Restore health/hunger, show world seed, or clear chat |
 
 ---
@@ -126,9 +134,9 @@ docker compose up --build
 
 ### Verification & Benchmarks
 ```bash
-npm run check:all   # Full quality gate: TypeScript, 154+ tests, Firestore rules, benchmark, build, bundle budgets, PWA/SEO & version parity
+npm run check:all   # Full quality gate: TypeScript, 164+ tests, Firestore rules, benchmark, build, bundle budgets, PWA/SEO & version/command parity
 npm run check       # CI gate: TypeScript, Firestore rules, all unit & HTTP/WS tests, production build
-npm test            # Run all 154+ unit & live HTTP/WebSocket integration tests (node:test via tsx)
+npm test            # Run all 164+ unit & live HTTP/WebSocket integration tests (node:test via tsx)
 npm run bench       # Run deterministic Voxel World, Greedy Mesher & Minimap throughput benchmarks
 npm run typecheck   # TypeScript type checking (tsc --noEmit)
 npm run lint:rules  # Firestore security rules audit (ESLint)

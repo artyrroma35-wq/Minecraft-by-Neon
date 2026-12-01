@@ -281,6 +281,8 @@ export const RU_EFFECTS: Record<StatusEffectId, string> = {
   swiftness: 'Скорость',
   regeneration: 'Регенерация',
   fire_resistance: 'Огнестойкость',
+  night_vision: 'Ночное зрение',
+  jump_boost: 'Прыгучесть',
   conduit_power: 'Сила источника',
   hero_of_village: 'Герой деревни',
   darkness: 'Тьма Хранителя',

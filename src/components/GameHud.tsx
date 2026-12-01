@@ -9,6 +9,7 @@ import { formatCoordinates } from '../game/hudPrefs';
 import { tBeaconEffect, tBiome, tDimension, tEffect, tItemName, tTime } from '../game/i18n';
 import { HudSnapshot, MinimapData } from '../engine/MinecraftEngine';
 import { formatLatLngRu } from '../services/googleMapsHelpers';
+import { getStatusEffectAccent } from '../game/statusEffects';
 import { computeWaypointNavigation, type TrackedWaypointTarget } from '../game/waypointNav';
 import { CompassHud } from './CompassHud';
 import { ItemIcon } from './ItemIcon';
@@ -702,18 +703,7 @@ export const GameHud = memo(function GameHud({
               </div>
             )}
             {hud.statusEffects.map((eff) => {
-              const accent =
-                eff.id === 'swiftness'
-                  ? '#38bdf8'
-                  : eff.id === 'regeneration'
-                    ? '#f472b6'
-                    : eff.id === 'conduit_power'
-                      ? '#22d3ee'
-                      : eff.id === 'hero_of_village'
-                        ? '#4ade80'
-                        : eff.id === 'darkness'
-                          ? '#2dd4bf'
-                          : '#fb923c';
+              const accent = getStatusEffectAccent(eff.id);
               return (
                 <div
                   key={eff.id}

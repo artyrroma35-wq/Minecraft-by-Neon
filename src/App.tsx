@@ -186,6 +186,7 @@ const INITIAL_HUD: HudSnapshot = {
   mobsDefeated: 0,
   gameRules: createDefaultGameRules(),
   stats: createDefaultPersistedStats(),
+  lastDeathPos: null,
   usingCraftingTable: false,
   hasCustomSpawn: false,
   muted: false,
@@ -907,6 +908,24 @@ export default function App() {
     engineRef.current?.respawnPlayer();
   }, []);
 
+  const handleRespawnWithDeathPin = useCallback(() => {
+    const death = hudRef.current.lastDeathPos;
+    if (death) {
+      const pinName = `Смерть (${death.x}, ${death.z})`;
+      engineRef.current?.addWaypointAt(pinName, death.x, death.z, '#ef4444');
+      setTrackedWaypoint({
+        id: `death-${death.x}-${death.z}`,
+        name: pinName,
+        x: death.x,
+        y: death.y,
+        z: death.z,
+        dimension: death.dimension,
+        color: '#ef4444',
+      });
+    }
+    engineRef.current?.respawnPlayer();
+  }, []);
+
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#7db5ff] touch-game-surface">
       {mapsQuotaExceeded && (
@@ -1003,7 +1022,16 @@ export default function App() {
 
       <Suspense fallback={null}>
         {debugOverlayVisible && hud.appState === 'playing' && (
-          <DebugOverlay hud={hud} hasTrackedWaypoint={Boolean(trackedWaypoint)} />
+          <DebugOverlay
+            hud={hud}
+            hasTrackedWaypoint={Boolean(trackedWaypoint)}
+            hasStatusEffects={
+              hud.statusEffects.length > 0 ||
+              hud.activeBeacon !== null ||
+              hud.conduitActive ||
+              hud.heroOfVillage
+            }
+          />
         )}
 
         {!cinematicHudHidden && hud.appState === 'playing' && (
@@ -1327,6 +1355,7 @@ export default function App() {
           <GameOverModal
             hud={hud}
             onRespawn={handleRespawn}
+            onRespawnWithDeathPin={handleRespawnWithDeathPin}
             onReturnToTitle={handleReturnToTitle}
           />
         )}

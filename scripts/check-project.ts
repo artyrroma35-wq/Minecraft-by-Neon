@@ -129,8 +129,20 @@ function verifyBuildBudgetsAndHygiene(): void {
     throw new Error(`README.md or README.en.md is out of sync with package.json (v${pkg.version})`);
   }
 
+  // Enforce slash-command catalog parity against README.md and README.en.md
+  const debugHudSrc = fs.readFileSync(path.resolve('src/game/debugHud.ts'), 'utf8');
+  const catalogMatches = [...debugHudSrc.matchAll(/command:\s*'(\/[a-z]+)'/g)].map((m) => m[1]);
+  for (const cmd of catalogMatches) {
+    if (!readmeRu.includes(cmd)) {
+      throw new Error(`README.md is missing documented slash command "${cmd}" from SLASH_COMMAND_CATALOG`);
+    }
+    if (!readmeEn.includes(cmd)) {
+      throw new Error(`README.en.md is missing documented slash command "${cmd}" from SLASH_COMMAND_CATALOG`);
+    }
+  }
+
   console.log(
-    `  ✓ Bundle budgets, PWA manifest + sw.js + robots.txt, ${checkedLinks} README links, lazy loading, public/ hygiene, and v${pkg.version} parity passed!`,
+    `  ✓ Bundle budgets, PWA manifest + sw.js + robots.txt, ${checkedLinks} README links, ${catalogMatches.length} slash commands, lazy loading, public/ hygiene, and v${pkg.version} parity passed!`,
   );
 }
 
