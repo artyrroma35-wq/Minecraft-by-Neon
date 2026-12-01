@@ -1,10 +1,11 @@
 import { BlockId, ITEMS } from './blocks';
-import { type BlueprintId, parseBlueprintId } from './builderTools';
+import { type BlueprintId, parseBlueprintId, parseTerraformingBlock } from './builderTools';
 import { type DifficultyId, parseDifficultyToken } from './difficulty';
 import { getMaxDurability, type StatusEffectId } from './enchanting';
 import { type GameRuleId, parseGameRuleBool, parseGameRuleName } from './gamerules';
 import type { InventorySlot, ItemStack } from './crafting';
 import { RU_ITEM_NAMES } from './i18n';
+import { parseStarterKitId, type StarterKitId } from './kits';
 import { clampEffectDuration, parseStatusEffectToken, STATUS_EFFECT_META } from './statusEffects';
 
 // ============================================================================
@@ -383,6 +384,10 @@ export type ParsedCommand =
   | { type: 'gamerule'; rule: GameRuleId; value?: boolean }
   | { type: 'effect'; effect: StatusEffectId | 'clear'; durationSec?: number }
   | { type: 'build'; blueprint: BlueprintId }
+  | { type: 'fill'; blockId: BlockId; radius: number }
+  | { type: 'sphere'; blockId: BlockId; radius: number; hollow: boolean }
+  | { type: 'kit'; kitId: StarterKitId }
+  | { type: 'worldinfo' }
   | { type: 'undo' }
   | { type: 'xp'; levels: number }
   | { type: 'summon'; mob: string }
@@ -602,11 +607,59 @@ export function parseChatCommand(raw: string): ParsedCommand | null {
       if (!bp) {
         return {
           type: 'error',
-          message: 'Использование: /build <house|tower|bridge|portal|farm> (или дом/башня/мост/портал/ферма)',
+          message:
+            'Использование: /build <house|tower|bridge|portal|farm|castle|lighthouse|mansion>',
         };
       }
       return { type: 'build', blueprint: bp };
     }
+
+    case 'fill':
+    case 'заполнить': {
+      const blockId = parseTerraformingBlock(parts[1]);
+      if (blockId === null) {
+        return {
+          type: 'error',
+          message: 'Использование: /fill <stone|glass|oak|bricks|air|...> [радиус 1-10]',
+        };
+      }
+      const rawR = parts[2] ? Number(parts[2]) : 4;
+      const radius = Number.isFinite(rawR) ? Math.max(1, Math.min(10, Math.round(rawR))) : 4;
+      return { type: 'fill', blockId, radius };
+    }
+
+    case 'sphere':
+    case 'сфера': {
+      const blockId = parseTerraformingBlock(parts[1]);
+      if (blockId === null) {
+        return {
+          type: 'error',
+          message: 'Использование: /sphere <glass|stone|gold|air|...> [радиус 2-9] [hollow]',
+        };
+      }
+      const rawR = parts[2] ? Number(parts[2]) : 4;
+      const radius = Number.isFinite(rawR) ? Math.max(2, Math.min(9, Math.round(rawR))) : 4;
+      const hollowFlag = (parts[3] ?? '').toLowerCase();
+      const hollow = hollowFlag === 'hollow' || hollowFlag === 'полая' || hollowFlag === 'h';
+      return { type: 'sphere', blockId, radius, hollow };
+    }
+
+    case 'kit':
+    case 'набор': {
+      const kitId = parseStarterKitId(parts[1]);
+      if (!kitId) {
+        return {
+          type: 'error',
+          message: 'Использование: /kit <miner|builder|knight|redstone> (или шахтёр/строитель/рыцарь/инженер)',
+        };
+      }
+      return { type: 'kit', kitId };
+    }
+
+    case 'worldinfo':
+    case 'info':
+    case 'мир':
+      return { type: 'worldinfo' };
 
     case 'undo':
     case 'отмена':

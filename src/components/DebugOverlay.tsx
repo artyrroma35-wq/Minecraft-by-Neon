@@ -5,6 +5,7 @@ import { getDifficultyConfig } from '../game/difficulty';
 import { listNonDefaultGameRules } from '../game/gamerules';
 import { tBiome, tDimension, tTime } from '../game/i18n';
 import { buildFrameSparklineSummary, pushFrameTimeSample } from '../game/perfSparkline';
+import { getWorldPresetConfig } from '../game/worldPresets';
 
 interface PerfStats {
   avgFrameMs: number;
@@ -80,18 +81,19 @@ export const DebugOverlay = memo(function DebugOverlay({
   const bz = Math.floor(hud.z);
 
   const diffCfg = getDifficultyConfig(hud.difficulty);
+  const presetCfg = getWorldPresetConfig(hud.worldPreset);
   const customRules = listNonDefaultGameRules(hud.gameRules);
   const leftLines: string[] = [
-    `Minecraft by Neon v1.8.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
+    `Minecraft by Neon v2.0.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
     perf
       ? `${Math.round(perf.fps)} FPS (${perf.avgFrameMs.toFixed(1)} ms) · DPR ${perf.pixelRatio.toFixed(2)}${perf.isSoftwareGl ? ' · SwiftShader' : ''}`
       : 'FPS: измерение...',
     `XYZ: ${hud.x.toFixed(1)} / ${hud.y.toFixed(1)} / ${hud.z.toFixed(1)}`,
     `Блок: ${bx} ${by} ${bz} · Чанк: ${chunk.cx}, ${chunk.cz} [${chunk.localX} ${chunk.localZ}]`,
     `Направление: ${hud.facing} (${Math.round(hud.headingDeg)}°) · Камера: ${hud.cameraView === 'third' ? '3-е лицо' : '1-е лицо'} · FOV ${hud.playerSettings.fov}°`,
-    `Измерение: ${tDimension(hud.dimension)} · Биом: ${tBiome(hud.biome)}`,
+    `Измерение: ${tDimension(hud.dimension)} · Тип: ${presetCfg.shortRu} · Биом: ${tBiome(hud.biome)}`,
     `Время: День ${hud.dayCount} (${tTime(hud.timeLabel)}) · Погода: ${WEATHER_RU[hud.weather]}`,
-    `Сид: ${hud.seed}${customRules.length > 0 ? ` · Правила: ${customRules.join(', ')}` : ''}`,
+    `Сид: ${hud.seed}${hud.undoDepth > 0 ? ` · Undo: ${hud.undoDepth}` : ''}${customRules.length > 0 ? ` · Правила: ${customRules.join(', ')}` : ''}`,
   ];
 
   const rightLines: string[] = [
@@ -111,7 +113,7 @@ export const DebugOverlay = memo(function DebugOverlay({
     hud.targetMob
       ? `Существо: ${hud.targetMob.name} (${Math.ceil(hud.targetMob.hp)}/${Math.ceil(hud.targetMob.maxHp)} HP · ${hud.targetMob.distance.toFixed(1)}м)`
       : `Цели: ${hud.advancementsUnlocked}/${hud.advancementsTotal} · Добыто: ${hud.blocksMined} · Построено: ${hud.blocksPlaced}`,
-    'F1 HUD · F2 Фото · F3 Отладка · L Цели · H Клавиши · X Взять блок',
+    'K Палитра · F4 Фоторежим · F1 HUD · F2 Фото · F3 Отладка · L Цели · H Клавиши',
   ];
 
   const topOffsetClass =

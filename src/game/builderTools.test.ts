@@ -6,7 +6,10 @@ import {
   BLUEPRINT_LIST,
   BuildUndoHistory,
   computeBlueprintWorldBlocks,
+  computeFillPlatformBlocks,
+  computeSphereBlocks,
   parseBlueprintId,
+  parseTerraformingBlock,
   resolvePickBlockAction,
 } from './builderTools';
 
@@ -67,8 +70,11 @@ test('parseBlueprintId resolves English and Russian aliases and rejects unknown 
   assert.equal(parseBlueprintId('мост'), 'bridge');
   assert.equal(parseBlueprintId('портал'), 'portal');
   assert.equal(parseBlueprintId('ферма'), 'farm');
+  assert.equal(parseBlueprintId('замок'), 'castle');
+  assert.equal(parseBlueprintId('маяк'), 'lighthouse');
+  assert.equal(parseBlueprintId('особняк'), 'mansion');
   assert.equal(parseBlueprintId('castle_unknown'), null);
-  assert.equal(BLUEPRINT_LIST.length, 5);
+  assert.equal(BLUEPRINT_LIST.length, 8);
 });
 
 test('computeBlueprintWorldBlocks places structures ahead of player within valid world height', () => {
@@ -92,4 +98,26 @@ test('BuildUndoHistory enforces LIFO order and max capacity cap', () => {
   assert.equal(hist.pop()?.label, 'c');
   assert.equal(hist.pop()?.label, 'b');
   assert.equal(hist.pop(), null);
+});
+
+test('v2.0 blueprints (castle, lighthouse, mansion) and WorldEdit /fill + /sphere generate valid edits', () => {
+  const castle = computeBlueprintWorldBlocks('castle', 0, 26, 0, 0);
+  const lighthouse = computeBlueprintWorldBlocks('lighthouse', 0, 26, 0, 0);
+  const mansion = computeBlueprintWorldBlocks('mansion', 0, 26, 0, 0);
+  assert.ok(castle.length > 200);
+  assert.ok(lighthouse.some((b) => b.blockId === BlockId.Glowstone));
+  assert.ok(mansion.some((b) => b.blockId === BlockId.Bookshelf));
+
+  assert.equal(parseTerraformingBlock('стекло'), BlockId.Glass);
+  assert.equal(parseTerraformingBlock('air'), BlockId.Air);
+  assert.equal(parseTerraformingBlock('unknown_xyz'), null);
+
+  const slab = computeFillPlatformBlocks(10, 26, 10, 2, BlockId.Stone);
+  assert.equal(slab.length, 25); // 5x5 slab
+  assert.ok(slab.every((e) => e.y === 25 && e.blockId === BlockId.Stone));
+
+  const hollowSphere = computeSphereBlocks(0, 28, 0, 4, BlockId.Glass, true);
+  const solidSphere = computeSphereBlocks(0, 28, 0, 4, BlockId.Glass, false);
+  assert.ok(hollowSphere.length > 40 && hollowSphere.length < solidSphere.length);
+  assert.ok(!hollowSphere.some((e) => e.x === 0 && e.y === 28 && e.z === 0));
 });

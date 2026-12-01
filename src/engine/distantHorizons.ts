@@ -65,6 +65,7 @@ export class DistantHorizonsSystem {
   private lastNearRadius = -1;
   private lastDimension: DimensionId | null = null;
   private lastSeed = '';
+  private lastPreset = '';
 
   constructor(scene: THREE.Scene, uniforms: DistantHorizonsUniforms) {
     // Lightweight Lambert material (no textures, no normal maps = ~4x faster fragment shader than PBR!)
@@ -214,9 +215,11 @@ export class DistantHorizonsSystem {
     renderDistanceChunks: number,
     nearDetailRadius: number,
   ): void {
+    const currentPreset = world.worldPreset ?? 'default';
     const needsReplan =
       world.dimension !== this.lastDimension ||
       world.seed !== this.lastSeed ||
+      currentPreset !== this.lastPreset ||
       renderDistanceChunks !== this.lastRenderDistance ||
       nearDetailRadius !== this.lastNearRadius ||
       Math.abs(playerChunkX - this.anchorChunkX) >= 2 ||
@@ -225,12 +228,16 @@ export class DistantHorizonsSystem {
     if (needsReplan) {
       this.lastDimension = world.dimension;
       this.lastSeed = world.seed;
+      this.lastPreset = currentPreset;
       this.lastRenderDistance = renderDistanceChunks;
       this.lastNearRadius = nearDetailRadius;
       this.anchorChunkX = playerChunkX;
       this.anchorChunkZ = playerChunkZ;
 
-      const plan = computeLodRingPlan(renderDistanceChunks, nearDetailRadius);
+      const plan =
+        world.dimension === 'overworld' && currentPreset === 'skyblock'
+          ? []
+          : computeLodRingPlan(renderDistanceChunks, nearDetailRadius);
       this.pendingSpecs.length = 0;
 
       // Immediately remove rings that are no longer part of the active plan

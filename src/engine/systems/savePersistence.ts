@@ -6,6 +6,7 @@ import type { InventorySlot } from '../../game/crafting';
 import type { DifficultyId } from '../../game/difficulty';
 import type { GameRulesState } from '../../game/gamerules';
 import type { WorldModification } from '../../game/world';
+import type { WorldPresetId } from '../../game/worldPresets';
 import type { PersistedWorldStats } from '../../game/worldStats';
 import type { WeatherType } from '../sky';
 
@@ -15,6 +16,7 @@ export interface SavedWorldData {
   seed: string;
   mode: 'survival' | 'creative';
   difficulty?: DifficultyId;
+  worldPreset?: WorldPresetId;
   gameRules?: GameRulesState;
   stats?: PersistedWorldStats;
   player: { x: number; y: number; z: number; yaw: number; pitch: number };

@@ -33,7 +33,11 @@
 | `blockInspector.ts` | Данные WAILA-инспектора блока | `inspectTargetBlock`, `parseBlockInspectorPref` |
 | `inventorySort.ts` | Сортировка рюкзака и массовый крафт | `sortBackpackSlots`, `computeMaxCraftableCount`, `describeInventorySlot` |
 | `playerSettings.ts` | Камера и управление | `PlayerControlSettings`, `loadPlayerSettings`, `savePlayerSettings` |
-| `builderTools.ts` | Инструментарий строителя | `resolvePickBlock`, `parseStructureBlueprintId`, `generateStructureBlueprint`, `pushUndoEntry`, `popUndoEntry` |
+| `worldPresets.ts` | 4 типа генерации мира | `WORLD_PRESETS`, `cycleWorldPreset`, `getSuperflatBlockAtY`, `applyAmplifiedRelief`, `getSkyblockIslandForColumn` |
+| `commandPalette.ts` | Командная палитра v2.0 | `COMMAND_PALETTE_ACTIONS`, `PALETTE_CATEGORIES`, `filterPaletteActions` |
+| `kits.ts` | Стартовые наборы `/kit` | `STARTER_KITS`, `STARTER_KIT_LIST`, `parseStarterKitId` |
+| `photoMode.ts` | Фоторежим `F4` | `clampPhotoFov`, `normalizePhotoTime`, `formatPhotoClock` |
+| `builderTools.ts` | Инструментарий строителя и WorldEdit | `resolvePickBlockAction`, `parseBlueprintId`, `computeBlueprintWorldBlocks`, `computeFillPlatformBlocks`, `computeSphereBlocks`, `BuildUndoHistory` |
 | `statusEffects.ts` | Эффекты `/effect` и HUD-акценты | `parseStatusEffectToken`, `getStatusEffectAccent`, `clampEffectDuration`, `formatEffectDuration` |
 | `perfSparkline.ts` | Буфер фреймтайма и метрики F3 | `appendFrameSample`, `computeFramePerfStats`, `buildSparklineBars`, `classifyFrameMs` |
 | `debugHud.ts` | Чистая математика F3/F2/чата/достижений | `computeChunkCoords`, `formatScreenshotFilename`, `getChatAutocompleteSuggestions`, `navigateCommandHistory`, `listAdvancementsForCategory` |
@@ -82,7 +86,7 @@
   - `dist/assets/index-*.js <= 680 KB`
   - отсутствие `vendor-firebase` и `vendor-maps` в `dist/index.html`
   - наличие и валидность `public/manifest.webmanifest`, `public/sw.js` и `public/robots.txt`
-  - синхронность версии (`package.json`, `CHANGELOG.md`, `public/sw.js`, `DebugOverlay.tsx`, `README.md`, `README.en.md`), покрытие всех 23 слэш-команд из `SLASH_COMMAND_CATALOG` в обоих README и целостность всех локальных ссылок
+  - синхронность версии (`package.json`, `CHANGELOG.md`, `public/sw.js`, `DebugOverlay.tsx`, `README.md`, `README.en.md`), покрытие всех 27 слэш-команд из `SLASH_COMMAND_CATALOG` в обоих README и целостность всех локальных ссылок
   - отсутствие случайных скриншотов и изображений в `public/`
 
 ---

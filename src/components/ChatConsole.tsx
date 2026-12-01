@@ -11,14 +11,14 @@ interface ChatConsoleProps {
 
 const QUICK_COMMANDS = [
   { label: '/help', cmd: '/help' },
-  { label: '/heal', cmd: '/heal' },
-  { label: 'Дом', cmd: '/build house' },
+  { label: 'Замок', cmd: '/build castle' },
+  { label: 'Купол', cmd: '/sphere glass 5 hollow' },
   { label: '/undo', cmd: '/undo' },
+  { label: 'Набор рыцаря', cmd: '/kit knight' },
   { label: 'Ночное зрение', cmd: '/effect nightvision 120' },
   { label: 'Прыгучесть', cmd: '/effect jump 60' },
-  { label: 'Незерит меч', cmd: '/give netherite_sword 1' },
+  { label: 'Сводка мира', cmd: '/worldinfo' },
   { label: 'keepInventory', cmd: '/gamerule keepInventory true' },
-  { label: 'Структуры', cmd: '/locate' },
 ];
 
 export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsoleProps) {
@@ -66,6 +66,9 @@ export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsolePr
       command === '/gamerule' ||
       command === '/effect' ||
       command === '/build' ||
+      command === '/fill' ||
+      command === '/sphere' ||
+      command === '/kit' ||
       command === '/xp' ||
       command === '/summon' ||
       command === '/dim' ||

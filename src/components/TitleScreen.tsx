@@ -2,13 +2,15 @@ import { memo, useState } from 'react';
 import { GameMode } from '../engine/MinecraftEngine';
 import { cycleDifficulty, type DifficultyId, getDifficultyConfig } from '../game/difficulty';
 import { pickTitleSplash } from '../game/gameplayPolish';
+import { cycleWorldPreset, getWorldPresetConfig, type WorldPresetId } from '../game/worldPresets';
 
 interface TitleScreenProps {
   initialMode: GameMode;
   initialSeed: string;
   initialDifficulty: DifficultyId;
+  initialWorldPreset?: WorldPresetId;
   hasSave: boolean;
-  onStart: (mode: GameMode, seed: string, difficulty: DifficultyId) => void;
+  onStart: (mode: GameMode, seed: string, difficulty: DifficultyId, worldPreset: WorldPresetId) => void;
   onContinue: () => void;
   onOpenWorlds?: () => void;
   onOpenMultiplayer?: () => void;
@@ -22,6 +24,7 @@ export const TitleScreen = memo(function TitleScreen({
   initialMode,
   initialSeed,
   initialDifficulty,
+  initialWorldPreset = 'default',
   hasSave,
   onStart,
   onContinue,
@@ -33,9 +36,11 @@ export const TitleScreen = memo(function TitleScreen({
   const [mode, setMode] = useState<GameMode>(initialMode);
   const [seed, setSeed] = useState(initialSeed);
   const [difficulty, setDifficulty] = useState<DifficultyId>(initialDifficulty);
+  const [worldPreset, setWorldPreset] = useState<WorldPresetId>(initialWorldPreset);
   const [seedIdx, setSeedIdx] = useState(0);
 
   const diffCfg = getDifficultyConfig(difficulty);
+  const presetCfg = getWorldPresetConfig(worldPreset);
 
   const cycleSeed = () => {
     const nextIdx = (seedIdx + 1) % PRESET_SEEDS.length;
@@ -154,15 +159,23 @@ export const TitleScreen = memo(function TitleScreen({
           >
             {pickTitleSplash(seedIdx)}
           </span>
+          {/* Iconic v2.0 edition badge */}
+          <span
+            data-testid="title-v2-badge"
+            className="font-pixel text-[10px] sm:text-xs text-[#fde68a] px-2 py-0.5 border border-[#70b84c] mc-text-shadow absolute left-1 sm:left-0 -bottom-5 whitespace-nowrap"
+            style={{ backgroundColor: 'rgba(18, 24, 32, 0.85)' }}
+          >
+            BY NEON v2.0
+          </span>
         </div>
       </div>
 
       {/* Center-lower classic Minecraft stone button stack */}
-      <div className="relative z-10 flex flex-col items-center gap-2.5 w-full max-w-[430px] pointer-events-auto my-auto pt-6">
+      <div className="relative z-10 flex flex-col items-center gap-2.5 w-full max-w-[440px] pointer-events-auto my-auto pt-6">
         <button
           type="button"
           data-start="true"
-          onClick={() => onStart(mode, normalizedSeed, difficulty)}
+          onClick={() => onStart(mode, normalizedSeed, difficulty, worldPreset)}
           className="mc-btn-primary w-full py-3.5 px-6 font-pixel text-base sm:text-lg tracking-wide cursor-pointer whitespace-nowrap"
         >
           Играть в мир
@@ -228,21 +241,21 @@ export const TitleScreen = memo(function TitleScreen({
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-2.5 w-full">
+        <div className="grid grid-cols-3 gap-2 w-full">
           <button
             type="button"
             onClick={() => setMode((m) => (m === 'survival' ? 'creative' : 'survival'))}
-            className="mc-btn py-2 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap"
+            className="mc-btn py-2 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
             aria-label={`Режим игры: ${mode === 'survival' ? 'Выживание' : 'Творческий'}`}
           >
-            Режим: {mode === 'survival' ? 'Выживание' : 'Творческий'}
+            {mode === 'survival' ? 'Выживание' : 'Творческий'}
           </button>
 
           <button
             type="button"
             data-testid="title-difficulty-btn"
             onClick={() => setDifficulty((d) => cycleDifficulty(d))}
-            className="mc-btn py-2 px-3 font-pixel text-xs cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
+            className="mc-btn py-2 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
             aria-label={`Сложность: ${diffCfg.labelRu}`}
             title={diffCfg.descriptionRu}
           >
@@ -251,7 +264,23 @@ export const TitleScreen = memo(function TitleScreen({
               style={{ backgroundColor: diffCfg.accentColor }}
               aria-hidden="true"
             />
-            <span>Сложн.: {diffCfg.shortRu}</span>
+            <span>{diffCfg.shortRu}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="title-preset-btn"
+            onClick={() => setWorldPreset((p) => cycleWorldPreset(p))}
+            className="mc-btn py-2 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
+            aria-label={`Тип мира: ${presetCfg.labelRu}`}
+            title={`${presetCfg.labelRu}: ${presetCfg.descriptionRu}`}
+          >
+            <span
+              className="w-2 h-2 shrink-0 border border-black/70"
+              style={{ backgroundColor: presetCfg.accentColor }}
+              aria-hidden="true"
+            />
+            <span>{presetCfg.shortRu}</span>
           </button>
         </div>
 
@@ -290,7 +319,7 @@ export const TitleScreen = memo(function TitleScreen({
           Крестовина — ходьба · Свайп — обзор · Копать / Ставить / Прыжок
         </span>
         <span className="hidden sm:inline">
-          WASD Ходьба (2×W Бег) · Пробел Прыжок · ЛКМ/ПКМ Действия · Z Зум · E Инвентарь · M Карта · H Справка · Esc Пауза
+          WASD Ходьба · Пробел Прыжок · K Палитра v2.0 · F4 Фоторежим · E Инвентарь · M Карта · H Справка · Esc Пауза
         </span>
       </p>
     </div>

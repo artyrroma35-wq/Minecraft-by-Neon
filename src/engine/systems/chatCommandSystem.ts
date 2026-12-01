@@ -5,6 +5,7 @@ import type { StatusEffectId } from '../../game/enchanting';
 import { parseChatCommand, WORLD_LANDMARKS } from '../../game/expansions';
 import { GAME_RULES_META, type GameRuleId } from '../../game/gamerules';
 import { tEffect, tItemName, tMob } from '../../game/i18n';
+import { STARTER_KITS, type StarterKitId } from '../../game/kits';
 import type { ChatMessage } from '../../game/multiplayerProtocol';
 import type { DimensionId } from '../../game/world';
 import type { WeatherType } from '../sky';
@@ -54,6 +55,10 @@ export interface ChatCommandContext {
   setGameRule?(rule: GameRuleId, value: boolean): void;
   applyStatusEffect?(effect: StatusEffectId | 'clear', durationSec?: number): void;
   buildStructure?(blueprint: BlueprintId): number;
+  fillRegion?(blockId: BlockId, radius: number): number;
+  buildSphere?(blockId: BlockId, radius: number, hollow: boolean): number;
+  grantStarterKit?(kitId: StarterKitId): number;
+  getWorldInfoSummary?(): string;
   undoLastBuild?(): { label: string; restored: number } | null;
   grantXpLevels?(levels: number): void;
   healPlayer(): void;
@@ -92,7 +97,7 @@ export class ChatCommandSystem {
     switch (parsed.type) {
       case 'help':
         ctx.pushSystemChat(
-          'Команды: /seed | /heal | /spawn | /day | /night | /clear | /tp x y z | /give предмет кол-во | /time | /weather | /gamemode | /difficulty | /gamerule | /effect | /build house/tower/bridge/portal/farm | /undo | /xp уровни | /summon моб | /raid | /dim | /waypoint имя | /locate',
+          'Команды v2.0: /build (8 чертежей) | /fill | /sphere | /undo | /kit | /worldinfo | /effect | /xp | /gamerule | /difficulty | /gamemode | /tp | /give | /time | /weather | /dim | /waypoint | /locate | /heal | /seed | /spawn | /clear',
         );
         return true;
 
@@ -184,6 +189,35 @@ export class ChatCommandSystem {
         const placed = ctx.buildStructure?.(parsed.blueprint) ?? 0;
         const meta = STRUCTURE_BLUEPRINTS[parsed.blueprint];
         ctx.pushSystemChat(`Построено: ${meta.labelRu} (${placed} блоков). Для отмены используйте /undo или Ctrl+Z.`);
+        return true;
+      }
+
+      case 'fill': {
+        const changed = ctx.fillRegion?.(parsed.blockId, parsed.radius) ?? 0;
+        const label = parsed.blockId === BlockId.Air ? 'Расчистка' : `Площадка (${tItemName(parsed.blockId)})`;
+        ctx.pushSystemChat(`${label} R=${parsed.radius}: изменено ${changed} блоков. Отмена: /undo или Ctrl+Z.`);
+        return true;
+      }
+
+      case 'sphere': {
+        const changed = ctx.buildSphere?.(parsed.blockId, parsed.radius, parsed.hollow) ?? 0;
+        const kind = parsed.hollow ? 'Полая сфера' : 'Сфера';
+        ctx.pushSystemChat(
+          `${kind} из «${tItemName(parsed.blockId)}» R=${parsed.radius}: изменено ${changed} блоков. Отмена: /undo или Ctrl+Z.`,
+        );
+        return true;
+      }
+
+      case 'kit': {
+        const kit = STARTER_KITS[parsed.kitId];
+        const count = ctx.grantStarterKit?.(parsed.kitId) ?? kit.items.length;
+        ctx.pushSystemChat(`Выдан ${kit.labelRu} (${count} позиций добавлено в инвентарь).`);
+        return true;
+      }
+
+      case 'worldinfo': {
+        const summary = ctx.getWorldInfoSummary?.() ?? `Сид: ${ctx.seed} · Измерение: ${ctx.dimension}`;
+        ctx.pushSystemChat(summary);
         return true;
       }
 

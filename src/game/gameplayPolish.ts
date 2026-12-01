@@ -52,13 +52,13 @@ export interface DoubleTapState {
 export const DOUBLE_TAP_WINDOW_MS = 280;
 
 export const TITLE_SPLASHES_RU: readonly string[] = [
+  'v2.0 · Скайблок · Командная палитра!',
+  'Фоторежим F4 · Сферы и Замки!',
   'Шейдеры+ · 32 чанка · 60 FPS!',
-  'Полное издание · 7 дополнений!',
-  'Строй миры по карте планеты!',
+  '4 типа мира · Суперплоский и Горы!',
   'Незерит, Элитры и Край ждут!',
-  'Освещение уровня Vibrant Visuals!',
+  'Строй миры по карте планеты!',
   'Кооператив с друзьями онлайн!',
-  '100% воксели, 0% лагов!',
 ];
 
 export function pickTitleSplash(seedIndex = 0): string {

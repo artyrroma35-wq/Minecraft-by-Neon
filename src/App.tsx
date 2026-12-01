@@ -14,6 +14,9 @@ const AnvilModal = lazy(() => import('./components/AnvilModal').then((m) => ({ d
 const BeaconModal = lazy(() => import('./components/BeaconModal').then((m) => ({ default: m.BeaconModal })));
 const ChatConsole = lazy(() => import('./components/ChatConsole').then((m) => ({ default: m.ChatConsole })));
 const ChestModal = lazy(() => import('./components/ChestModal').then((m) => ({ default: m.ChestModal })));
+const CommandPaletteModal = lazy(() =>
+  import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal })),
+);
 const ControlsModal = lazy(() =>
   import('./components/ControlsModal').then((m) => ({ default: m.ControlsModal })),
 );
@@ -46,6 +49,9 @@ const MultiplayerModal = lazy(() =>
   import('./components/MultiplayerModal').then((m) => ({ default: m.MultiplayerModal })),
 );
 const PauseModal = lazy(() => import('./components/PauseModal').then((m) => ({ default: m.PauseModal })));
+const PhotoModeOverlay = lazy(() =>
+  import('./components/PhotoModeOverlay').then((m) => ({ default: m.PhotoModeOverlay })),
+);
 const SmithingModal = lazy(() =>
   import('./components/SmithingModal').then((m) => ({ default: m.SmithingModal })),
 );
@@ -97,6 +103,8 @@ import type { User } from 'firebase/auth';
 import { sanitizeCloudRoomCode } from './services/cloudSanitizers';
 import type { GoogleServiceId } from './services/googleServiceScopes';
 import { DimensionId } from './game/world';
+import type { CommandPaletteAction } from './game/commandPalette';
+import { parseWorldPresetToken, type WorldPresetId } from './game/worldPresets';
 import { createDefaultGameRules, type GameRuleId } from './game/gamerules';
 import { TradeOffer } from './game/trading';
 import type { TrackedWaypointTarget } from './game/waypointNav';
@@ -118,6 +126,7 @@ const INITIAL_HUD: HudSnapshot = {
   appState: 'title',
   mode: 'survival',
   difficulty: 'normal',
+  worldPreset: 'default',
   dimension: 'overworld',
   graphicsQuality: 'high',
   shaderPackEnabled: true,
@@ -146,6 +155,7 @@ const INITIAL_HUD: HudSnapshot = {
   headingDeg: 0,
   biome: 'Plains',
   timeLabel: 'Day',
+  timeOfDay: 0.22,
   weather: 'clear',
   cameraView: 'first',
   dayCount: 1,
@@ -187,6 +197,7 @@ const INITIAL_HUD: HudSnapshot = {
   gameRules: createDefaultGameRules(),
   stats: createDefaultPersistedStats(),
   lastDeathPos: null,
+  undoDepth: 0,
   usingCraftingTable: false,
   hasCustomSpawn: false,
   muted: false,
@@ -246,6 +257,9 @@ export default function App() {
   const [screenshotFlash, setScreenshotFlash] = useState<boolean>(false);
   const [worldsOpen, setWorldsOpen] = useState<boolean>(false);
   const [controlsOpen, setControlsOpen] = useState<boolean>(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [photoModeOpen, setPhotoModeOpen] = useState<boolean>(false);
+  const [photoFov, setPhotoFov] = useState<number>(72);
   const [trackedWaypoint, setTrackedWaypoint] = useState<TrackedWaypointTarget | null>(null);
   const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
   const [activeWorldName, setActiveWorldName] = useState<string | null>(null);
@@ -383,6 +397,66 @@ export default function App() {
     engineRef.current?.openAdvancements();
   }, []);
 
+  const handleClosePhotoMode = useCallback(() => {
+    setPhotoModeOpen(false);
+    engineRef.current?.setPhotoFovOverride(null);
+  }, []);
+
+  const handleTogglePhotoMode = useCallback(() => {
+    setPhotoModeOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setCommandPaletteOpen(false);
+        const startFov = hudRef.current.playerSettings.fov;
+        setPhotoFov(startFov);
+        engineRef.current?.setPhotoFovOverride(startFov);
+        if (document.pointerLockElement) {
+          document.exitPointerLock?.();
+        }
+      } else {
+        engineRef.current?.setPhotoFovOverride(null);
+      }
+      return next;
+    });
+  }, []);
+
+  const handlePhotoTimeChange = useCallback((t: number) => {
+    engineRef.current?.setNormalizedTimeOfDay(t);
+  }, []);
+
+  const handlePhotoFovChange = useCallback((fov: number) => {
+    setPhotoFov(fov);
+    engineRef.current?.setPhotoFovOverride(fov);
+  }, []);
+
+  const handlePhotoWeatherChange = useCallback((weather: WeatherType) => {
+    engineRef.current?.setWeather(weather, true);
+  }, []);
+
+  const handleExecutePaletteAction = useCallback(
+    (action: CommandPaletteAction) => {
+      setCommandPaletteOpen(false);
+      if (action.command) {
+        engineRef.current?.sendChatOrCommand(action.command);
+        return;
+      }
+      if (action.uiAction === 'photo_mode') {
+        if (!photoModeOpen) handleTogglePhotoMode();
+      } else if (action.uiAction === 'screenshot') {
+        void handleQuickScreenshot();
+      } else if (action.uiAction === 'world_map') {
+        engineRef.current?.openWorldMap();
+      } else if (action.uiAction === 'advancements') {
+        engineRef.current?.openAdvancements();
+      } else if (action.uiAction === 'controls') {
+        setControlsOpen(true);
+      } else if (action.uiAction === 'worlds') {
+        setWorldsOpen(true);
+      }
+    },
+    [handleQuickScreenshot, handleTogglePhotoMode, photoModeOpen],
+  );
+
   const handleOpenWorlds = useCallback(() => {
     setWorldsOpen(true);
   }, []);
@@ -448,8 +522,28 @@ export default function App() {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      const isCtrlK = (e.ctrlKey || e.metaKey) && e.code === 'KeyK';
+      if (isCtrlK && hudRef.current.appState === 'playing' && !hudRef.current.chatOpen) {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => {
+          const next = !v;
+          if (next && document.pointerLockElement) document.exitPointerLock?.();
+          return next;
+        });
+        return;
+      }
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.code === 'KeyB') {
+      if (e.code === 'KeyK' && hudRef.current.appState === 'playing' && !hudRef.current.chatOpen) {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => {
+          const next = !v;
+          if (next && document.pointerLockElement) document.exitPointerLock?.();
+          return next;
+        });
+      } else if (e.code === 'F4' && hudRef.current.appState === 'playing' && !hudRef.current.chatOpen) {
+        e.preventDefault();
+        handleTogglePhotoMode();
+      } else if (e.code === 'KeyB') {
         manualMinimapPrefRef.current = true;
         setMinimapVisible((v) => !v);
       } else if (e.code === 'KeyH') {
@@ -468,6 +562,9 @@ export default function App() {
       } else if (e.code === 'F3') {
         e.preventDefault();
         setDebugOverlayVisible((v) => !v);
+      } else if (e.code === 'Escape' && photoModeOpen) {
+        e.preventDefault();
+        handleClosePhotoMode();
       } else if (e.code === 'Escape' && cinematicHudHidden) {
         setCinematicHudHidden(false);
       }
@@ -478,7 +575,7 @@ export default function App() {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [handleQuickScreenshot, cinematicHudHidden]);
+  }, [handleQuickScreenshot, handleTogglePhotoMode, handleClosePhotoMode, cinematicHudHidden, photoModeOpen]);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -532,7 +629,8 @@ export default function App() {
       engine.openMultiplayer(cleanCode);
     } else if (params.get('autostart') === '1') {
       const modeParam = params.get('mode') === 'creative' ? 'creative' : 'survival';
-      engine.startGame(modeParam);
+      const presetParam = parseWorldPresetToken(params.get('preset') ?? undefined) ?? undefined;
+      engine.startGame(modeParam, undefined, undefined, presetParam);
       const dimParam = params.get('dimension');
       if (dimParam === 'nether' || dimParam === 'end') {
         engine.travelToDimension(dimParam);
@@ -575,9 +673,12 @@ export default function App() {
     return engineRef.current?.getMinimapData() ?? null;
   }, []);
 
-  const handleStart = useCallback((mode: GameMode, seed: string, difficulty: DifficultyId) => {
-    engineRef.current?.startGame(mode, seed, difficulty);
-  }, []);
+  const handleStart = useCallback(
+    (mode: GameMode, seed: string, difficulty: DifficultyId, worldPreset: WorldPresetId) => {
+      engineRef.current?.startGame(mode, seed, difficulty, worldPreset);
+    },
+    [],
+  );
 
   const handleContinue = useCallback(() => {
     engineRef.current?.loadSavedWorld();
@@ -961,6 +1062,7 @@ export default function App() {
           initialMode={hud.mode}
           initialSeed={hud.seed}
           initialDifficulty={hud.difficulty}
+          initialWorldPreset={hud.worldPreset}
           hasSave={saveExists}
           onStart={handleStart}
           onContinue={handleContinue}
@@ -980,6 +1082,7 @@ export default function App() {
       )}
 
       {!cinematicHudHidden &&
+        !photoModeOpen &&
         (hud.appState === 'playing' ||
           hud.appState === 'inventory' ||
           hud.appState === 'furnace' ||
@@ -1021,7 +1124,7 @@ export default function App() {
         )}
 
       <Suspense fallback={null}>
-        {debugOverlayVisible && hud.appState === 'playing' && (
+        {debugOverlayVisible && !photoModeOpen && hud.appState === 'playing' && (
           <DebugOverlay
             hud={hud}
             hasTrackedWaypoint={Boolean(trackedWaypoint)}
@@ -1034,7 +1137,30 @@ export default function App() {
           />
         )}
 
-        {!cinematicHudHidden && hud.appState === 'playing' && (
+        {photoModeOpen && hud.appState === 'playing' && (
+          <PhotoModeOverlay
+            timeOfDay={hud.timeOfDay}
+            weather={hud.weather}
+            fov={photoFov}
+            cameraView={hud.cameraView}
+            onChangeTime={handlePhotoTimeChange}
+            onChangeWeather={handlePhotoWeatherChange}
+            onChangeFov={handlePhotoFovChange}
+            onToggleCameraView={handleToggleCameraView}
+            onCapturePhoto={handleQuickScreenshot}
+            onClose={handleClosePhotoMode}
+          />
+        )}
+
+        {commandPaletteOpen && hud.appState === 'playing' && (
+          <CommandPaletteModal
+            undoDepth={hud.undoDepth}
+            onExecute={handleExecutePaletteAction}
+            onClose={() => setCommandPaletteOpen(false)}
+          />
+        )}
+
+        {!cinematicHudHidden && !photoModeOpen && hud.appState === 'playing' && (
           <ChatConsole
             open={hud.chatOpen}
             messages={hud.chatMessages}

@@ -6,7 +6,7 @@
 
 [🇷🇺 Русский](README.md) · **🇬🇧 English**
 
-[![Version](https://img.shields.io/badge/Version-v1.8.0-3d8b37.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v2.0.0-3d8b37.svg)](CHANGELOG.md)
 [![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
@@ -20,7 +20,7 @@
 
 ---
 
-Three playable dimensions (**Overworld**, **The Nether**, and **The End** with the Ender Dragon boss fight), procedural **32×32 Faithful Minecraft** LabPBR texture atlas, **Vibrant Visuals (Shaders+)** rendering, up to **32-chunk Distant Horizons LOD** draw distance, multi-threaded **Web Worker** Greedy Meshing, 4-tier difficulty (**Peaceful / Easy / Normal / Hard**), world **`/gamerule`** toggles, Builder Toolkit (**Pick Block `MMB / X`**, instant **`/build`** blueprints & **`/undo` / `Ctrl+Z`**), full **`/effect`** buffs (including Night Vision & Jump Boost) + **`/xp`**, Death Recovery Pin on Game Over, live **`F3`** frame-time sparkline, live HUD compass waypoint navigation, persistent World Statistics & 5-tier Explorer Rank, WAILA target block inspector, one-click backpack sorting & bulk crafting, local Multi-World Manager, customizable FOV/sensitivity/auto-jump controls, offline-ready PWA Service Worker, cooperative **WebSocket multiplayer**, PostgreSQL cloud saves, and real-world coordinate terrain generation via Google Maps.
+Three playable dimensions (**Overworld**, **The Nether**, and **The End** with the Ender Dragon boss fight), **4 World Generation Presets** (**Default / Amplified / Superflat / Skyblock floating islands**), **Command Palette v2.0 (`K` / `Ctrl+K`)**, **Cinematic Photo Mode (`F4`)**, WorldEdit-lite terraforming (**`/fill`**, **`/sphere`**, **8 instant 3D blueprints `/build`** including Castle, Lighthouse & Mansion + **`/undo` / `Ctrl+Z`**), curated Starter Kits (**`/kit`**), **`/worldinfo`**, procedural **32×32 Faithful Minecraft** LabPBR texture atlas, **Vibrant Visuals (Shaders+)** rendering, up to **32-chunk Distant Horizons LOD**, multi-threaded **Web Worker** Greedy Meshing, 4-tier difficulty, `/gamerule`, `/effect`, live HUD compass waypoint navigation, World Statistics & Explorer Rank, offline PWA, WebSocket multiplayer, PostgreSQL, and Google Maps Geo-Worlds.
 
 ---
 
@@ -53,8 +53,10 @@ Three playable dimensions (**Overworld**, **The Nether**, and **The End** with t
 - **4-Tier Difficulty & `/difficulty`**: Full **Peaceful, Easy, Normal, and Hard** support with hostile mob suppression & rapid regeneration on Peaceful, scaled combat damage & hunger drain, selectable on the Title Screen, in Pause, and via `/difficulty`.
 - **World Game Rules (`/gamerule`)**: Toggle `keepInventory` (preserve inventory & XP on survival death), `doDaylightCycle`, `doWeatherCycle`, and `doMobSpawning` from chat or the Pause menu, persisted per world and surfaced in the `F3` debug overlay.
 - **Compass Waypoint Navigation & World Statistics**: Click anywhere on the World Map (`M`) to drop a custom `(X, Z)` pin and track any waypoint or landmark live under the HUD compass (directional arrow, distance & elevation delta), plus a **Statistics** tab in `L` with persistent playtime/distance/jumps/deaths and a 5-tier Explorer Rank.
-- **Builder Toolkit (`MMB / X`, `/build`, `/undo`, `Ctrl+Z`)**: Smart Pick Block works in both Survival (auto-swaps matching stacks from backpack) and Creative, 5 player-oriented 3D structure blueprints (`/build house|tower|bridge|portal|farm`), and a 20-step undo history via `/undo` or `Ctrl+Z`.
-- **Status Effects `/effect`, `/xp`, Death Recovery Pin & Live `F3` Sparkline**: Grant or clear `/effect <speed|regen|fireres|nightvision|jump|clear>` (including real **Night Vision** hemisphere boost & **Jump Boost** physics) and `/xp <levels>`, respawn with a 1-click crimson death waypoint tracker on Game Over, and inspect a live 40-frame SVG frame-time sparkline (Avg FPS, 1% low, max ms) in the `F3` overlay.
+- **4 World Generation Presets (New in v2.0)**: Select directly on the Title Screen — **Default**, **Amplified** (towering cliffs & spires), **Superflat** (infinite flat building/redstone canvas), and **Skyblock** (floating starter & satellite biome/ore islands suspended over the void).
+- **Command Palette v2.0 (`K` / `Ctrl+K`) & Cinematic Photo Mode (`F4`)**: Instant Russian/English fuzzy search over 30+ actions, structures, kits, and buffs, plus a HUD-free Photo Mode studio dock with live Sun Time Scrubber (`06:00–00:00`), weather toggles, **FOV 30°–110°** lens slider, and instant PNG capture.
+- **Builder Toolkit & WorldEdit-Lite (`MMB / X`, `/build`, `/fill`, `/sphere`, `/kit`, `/undo`, `Ctrl+Z`)**: Smart Survival/Creative Pick Block, **8 player-oriented 3D blueprints** (`house`, `tower`, `bridge`, `portal`, `farm`, `castle`, `lighthouse`, `mansion`), horizontal platform/air clearing (`/fill`), solid & hollow spheres/domes (`/sphere ... hollow`), 4 curated item kits (`/kit`), and a 20-step undo history.
+- **Status Effects `/effect`, `/xp`, `/worldinfo`, Death Recovery Pin & Live `F3` Sparkline**: Grant or clear `/effect <speed|regen|fireres|nightvision|jump|clear>` (including real **Night Vision** hemisphere boost & **Jump Boost** physics) and `/xp <levels>`, respawn with a 1-click crimson death waypoint tracker on Game Over, and inspect a live 40-frame SVG frame-time sparkline (Avg FPS, 1% low, max ms) in the `F3` overlay.
 - **WAILA Block Inspector & Smart Inventory**: Top-center target block inspector (icon, coordinates, optimal tool indicator & break time), one-click backpack stack consolidation & sorting (preserving hotbar `1–9`), `×N` bulk quick-crafting, live item durability/stats/enchantment strip, and Controls Guide (`H`).
 - **Camera, Offline-Ready PWA & 3D Spatial Audio**: Persistent **FOV (60°–110°)**, mouse sensitivity (**25%–200%**), invert-Y, auto-jump, production Service Worker (`public/sw.js`), and procedural Web Audio with stereo panning (`StereoPannerNode`).
 - **Multiplayer & Cloud Persistence**: Express + WebSocket (`/ws`) cooperative rooms with 30s ping/pong heartbeat & graceful shutdown, PostgreSQL + Drizzle ORM cloud saves, Google Drive/Sheets/Maps/Gmail/Workspace integrations, strict default-deny `firestore.rules`, rate limiting, and hardened security headers.
@@ -81,9 +83,11 @@ Three playable dimensions (**Overworld**, **The Nether**, and **The End** with t
 | Advancements Journal (29 Goals) & World Statistics | `L` |
 | Controls & Commands Quick Guide | `H` |
 | Chat & Commands (`Tab` autocomplete, `↑`/`↓` history) | `T` or `/` |
+| Command Palette v2.0 (Instant Action Search) | `K` or `Ctrl+K` |
+| Cinematic Photo Mode (Sun Scrubber, Weather, FOV Lens) | `F4` |
 | Cinematic Mode (Hide HUD) | `F1` |
 | Instant PNG Screenshot | `F2` |
-| Debug Overlay v1.8.0 (FPS, 40-frame sparkline, chunks, workers, FOV, gamerules) | `F3` |
+| Debug Overlay v2.0.0 (FPS, 40-frame sparkline, chunks, workers, world preset, Undo) | `F3` |
 | Camera (1st / 3rd Person) | `F5` |
 | Zoom | `Z` or `C` |
 | Mute Audio | `N` |
@@ -110,8 +114,12 @@ Press `T` or `/` to open chat with `Tab` autocomplete, live hints, and `↑`/`�
 | `/summon <mob>` · `/raid` | Spawn a mob or start a pillager raid |
 | `/dim <overworld\|nether\|end>` | Switch dimension |
 | `/waypoint <name>` · `/locate` | Save a waypoint or locate nearest structures |
-| `/build <house\|tower\|bridge\|portal\|farm>` | Instantly construct an oriented 3D blueprint in front of the player |
-| `/undo` | Revert the last `/build` batch (also `Ctrl+Z`, up to 20 history steps) |
+| `/build <house\|tower\|bridge\|portal\|farm\|castle\|lighthouse\|mansion>` | Instantly construct one of 8 oriented 3D blueprints in front of the player |
+| `/fill <block\|air> [radius]` | Lay a flat platform under your feet or clear a walking corridor (`air`) |
+| `/sphere <block> [radius] [hollow]` | Sculpt a solid or hollow voxel sphere/dome (e.g. `/sphere glass 5 hollow`) |
+| `/undo` | Revert the last `/build`, `/fill`, or `/sphere` batch (also `Ctrl+Z`, 20 steps) |
+| `/kit <miner\|builder\|knight\|redstone>` | Equip a curated item kit (Miner, Builder, Knight, or Redstone Engineer) |
+| `/worldinfo` | Print a live world summary (seed, world preset, dimension, difficulty, undo depth) |
 | `/effect <speed\|regen\|fireres\|nightvision\|jump\|clear> [sec]` | Apply or clear status effects (Night Vision, Jump Boost, Speed, etc.) |
 | `/xp <levels>` | Grant experience levels to the player |
 | `/heal` · `/seed` · `/clear` | Restore health/hunger, show world seed, or clear chat |
@@ -134,9 +142,9 @@ docker compose up --build
 
 ### Verification & Benchmarks
 ```bash
-npm run check:all   # Full quality gate: TypeScript, 164+ tests, Firestore rules, benchmark, build, bundle budgets, PWA/SEO & version/command parity
+npm run check:all   # Full quality gate: TypeScript, 175+ tests, Firestore rules, benchmark, build, bundle budgets, PWA/SEO & version/command parity
 npm run check       # CI gate: TypeScript, Firestore rules, all unit & HTTP/WS tests, production build
-npm test            # Run all 164+ unit & live HTTP/WebSocket integration tests (node:test via tsx)
+npm test            # Run all 175+ unit & live HTTP/WebSocket integration tests (node:test via tsx)
 npm run bench       # Run deterministic Voxel World, Greedy Mesher & Minimap throughput benchmarks
 npm run typecheck   # TypeScript type checking (tsc --noEmit)
 npm run lint:rules  # Firestore security rules audit (ESLint)

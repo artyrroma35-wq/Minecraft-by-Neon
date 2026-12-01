@@ -1,5 +1,6 @@
 import type { DimensionId } from './dimensions';
 import { CHUNK_SIZE, NETHER_LAVA_LEVEL, SEA_LEVEL, type BiomeType } from './world';
+import type { WorldPresetId } from './worldPresets';
 
 export const MIN_RENDER_DISTANCE = 2;
 export const MAX_RENDER_DISTANCE = 32;
@@ -17,6 +18,7 @@ export interface LodRingSpec {
 
 export interface LodTerrainSampler {
   readonly dimension: DimensionId;
+  readonly worldPreset?: WorldPresetId;
   getBiomeAt(x: number, z: number): BiomeType;
   getSurfaceHeightAt(x: number, z: number, knownBiome?: BiomeType): number;
 }
@@ -450,6 +452,13 @@ export function buildLodRingBuffers(
 
   let cellCount = 0;
   const dim = world.dimension;
+  const preset = world.worldPreset ?? 'default';
+
+  // Skyblock floats over pure sky/void — never draw distant ground pillars or oceans!
+  if (dim === 'overworld' && preset === 'skyblock') {
+    return { spec, opaque: null, water: null, cellCount: 0 };
+  }
+  const isSuperflat = dim === 'overworld' && preset === 'superflat';
 
   // Pass 1: Sample heights & biomes only for active cells inside the ring annulus
   for (let gz = 0; gz < gridSide; gz++) {
@@ -473,7 +482,7 @@ export function buildLodRingBuffers(
       let h = world.getSurfaceHeightAt(sampleX, sampleZ, biome);
 
       // Add crisp subtle tree-canopy relief in wooded biomes so distant forests look lush & textured
-      if (dim === 'overworld' && h > SEA_LEVEL + 1) {
+      if (dim === 'overworld' && !isSuperflat && h > SEA_LEVEL + 1) {
         if (biome === 'Oak Forest' || biome === 'Birch Forest') {
           if (cellHash01(gx - 31, gz + 13) > 0.46) h += 3;
         } else if (biome === 'Taiga') {
@@ -482,14 +491,14 @@ export function buildLodRingBuffers(
       }
 
       heights[idx] = h;
-      biomes[idx] = biome;
+      biomes[idx] = isSuperflat ? 'Plains' : biome;
       valid[idx] = 1;
       cellCount++;
     }
   }
 
   // Pass 1.5: Smooth isolated 1-cell biome-boundary monolith spikes while preserving real mountain ridges
-  if (dim === 'overworld') {
+  if (dim === 'overworld' && !isSuperflat) {
     const smoothed = new Int16Array(heights);
     for (let gz = 1; gz < gridSide - 1; gz++) {
       const rowOff = gz * gridSide;
@@ -516,7 +525,8 @@ export function buildLodRingBuffers(
   const opaqueAcc = new LodBufferAccumulator(cellCount * 8, cellCount * 12);
   const waterAcc = new LodBufferAccumulator(Math.max(256, cellCount * 2), Math.max(384, cellCount * 3));
 
-  const liquidLevel = dim === 'nether' ? NETHER_LAVA_LEVEL : dim === 'overworld' ? SEA_LEVEL : -999;
+  const liquidLevel =
+    dim === 'nether' ? NETHER_LAVA_LEVEL : dim === 'overworld' && !isSuperflat ? SEA_LEVEL : -999;
 
   // Pass 2: Emit stepped voxel tops, seamless cliff skirts, and reflective water/lava plains
   for (let gz = 0; gz < gridSide; gz++) {
@@ -535,7 +545,8 @@ export function buildLodRingBuffers(
       const x1 = x0 + step;
       const topY = h + 1;
 
-      sampleLinearLodColors(dim, biomes[idx]!, h, gx, gz, _topRgb, _cliffRgb);
+      const colorHeight = isSuperflat ? SEA_LEVEL + 4 : h;
+      sampleLinearLodColors(dim, biomes[idx]!, colorHeight, gx, gz, _topRgb, _cliffRgb);
 
       // Top face (+Y) — counter-clockwise winding seen from above
       opaqueAcc.pushQuad(
@@ -548,8 +559,14 @@ export function buildLodRingBuffers(
       );
 
       // Emit vertical stepped cliff walls wherever this column rises above an adjacent column
+      const fallbackSkirtY = isSuperflat
+        ? h
+        : liquidLevel > -500
+          ? Math.min(h - 3, liquidLevel)
+          : h - 3;
+
       // (+X face)
-      const hPosX = gx + 1 < gridSide && valid[idx + 1] ? heights[idx + 1] : Math.min(h - 3, liquidLevel);
+      const hPosX = gx + 1 < gridSide && valid[idx + 1] ? heights[idx + 1] : fallbackSkirtY;
       if (h > hPosX) {
         const yBot = hPosX + 1;
         const cr = _cliffRgb.r * 0.80;
@@ -566,7 +583,7 @@ export function buildLodRingBuffers(
       }
 
       // (-X face)
-      const hNegX = gx > 0 && valid[idx - 1] ? heights[idx - 1] : Math.min(h - 3, liquidLevel);
+      const hNegX = gx > 0 && valid[idx - 1] ? heights[idx - 1] : fallbackSkirtY;
       if (h > hNegX) {
         const yBot = hNegX + 1;
         const cr = _cliffRgb.r * 0.76;
@@ -583,7 +600,7 @@ export function buildLodRingBuffers(
       }
 
       // (+Z face)
-      const hPosZ = gz + 1 < gridSide && valid[idx + gridSide] ? heights[idx + gridSide] : Math.min(h - 3, liquidLevel);
+      const hPosZ = gz + 1 < gridSide && valid[idx + gridSide] ? heights[idx + gridSide] : fallbackSkirtY;
       if (h > hPosZ) {
         const yBot = hPosZ + 1;
         const cr = _cliffRgb.r * 0.88;
@@ -600,7 +617,7 @@ export function buildLodRingBuffers(
       }
 
       // (-Z face)
-      const hNegZ = gz > 0 && valid[idx - gridSide] ? heights[idx - gridSide] : Math.min(h - 3, liquidLevel);
+      const hNegZ = gz > 0 && valid[idx - gridSide] ? heights[idx - gridSide] : fallbackSkirtY;
       if (h > hNegZ) {
         const yBot = hNegZ + 1;
         const cr = _cliffRgb.r * 0.84;

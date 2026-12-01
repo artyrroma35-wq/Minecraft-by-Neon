@@ -61,10 +61,20 @@ import {
   type BlueprintId,
   BuildUndoHistory,
   computeBlueprintWorldBlocks,
+  computeFillPlatformBlocks,
+  computeSphereBlocks,
   resolvePickBlockAction,
   STRUCTURE_BLUEPRINTS,
+  type WorldVoxelEdit,
 } from '../game/builderTools';
+import { STARTER_KITS, type StarterKitId } from '../game/kits';
+import { clampPhotoFov, normalizePhotoTime } from '../game/photoMode';
 import { STATUS_EFFECT_META } from '../game/statusEffects';
+import {
+  getWorldPresetConfig,
+  normalizeWorldPreset,
+  type WorldPresetId,
+} from '../game/worldPresets';
 import {
   AdvancementDef,
   AdvancementId,
@@ -284,6 +294,7 @@ export interface HudSnapshot {
   appState: AppState;
   mode: GameMode;
   difficulty: DifficultyId;
+  worldPreset: WorldPresetId;
   dimension: DimensionId;
   graphicsQuality: GraphicsQuality;
   shaderPackEnabled: boolean;
@@ -312,6 +323,7 @@ export interface HudSnapshot {
   headingDeg: number;
   biome: BiomeType;
   timeLabel: 'Dawn' | 'Day' | 'Sunset' | 'Night';
+  timeOfDay: number;
   weather: WeatherType;
   cameraView: CameraView;
   dayCount: number;
@@ -360,6 +372,7 @@ export interface HudSnapshot {
   gameRules: GameRulesState;
   stats: PersistedWorldStats;
   lastDeathPos: { x: number; y: number; z: number; dimension: DimensionId } | null;
+  undoDepth: number;
   usingCraftingTable: boolean;
   hasCustomSpawn: boolean;
   muted: boolean;
@@ -508,6 +521,8 @@ export class MinecraftEngine {
 
   // Performance Governor, Spatial Index, Shared Drop Caches & Zero-GC Scratch Buffers
   private readonly perfController = new AdaptivePerformanceController();
+  private worldPreset: WorldPresetId = 'default';
+  private photoFovOverride: number | null = null;
   private basePixelRatio = 1;
   private appliedDprScale = 1;
   private tabHidden = false;
@@ -1319,13 +1334,21 @@ export class MinecraftEngine {
     }
   }
 
-  startGame(mode?: GameMode, seed?: string, difficulty?: DifficultyId): void {
+  startGame(
+    mode?: GameMode,
+    seed?: string,
+    difficulty?: DifficultyId,
+    worldPreset?: WorldPresetId,
+  ): void {
     if (mode) this.mode = mode;
     if (difficulty) {
       this.setDifficulty(difficulty, false);
     }
-    if (seed && seed !== this.world.seed) {
-      this.resetWorldWithSeed(seed, this.mode);
+    const nextPreset = worldPreset ? normalizeWorldPreset(worldPreset) : this.worldPreset;
+    const presetChanged = nextPreset !== this.worldPreset;
+    const seedChanged = Boolean(seed && seed !== this.world.seed);
+    if (seedChanged || presetChanged) {
+      this.resetWorldWithSeed(seed || this.world.seed, this.mode, undefined, nextPreset);
     } else if (this.appState === 'title') {
       this.inventory = createStarterInventory(this.mode === 'creative');
       this.hp = this.maxHp;
@@ -2121,6 +2144,10 @@ export class MinecraftEngine {
         this.applyStatusEffect(effect, durationSec);
       },
       buildStructure: (blueprint) => this.buildStructure(blueprint),
+      fillRegion: (blockId, radius) => this.fillRegion(blockId, radius),
+      buildSphere: (blockId, radius, hollow) => this.buildSphere(blockId, radius, hollow),
+      grantStarterKit: (kitId) => this.grantStarterKit(kitId),
+      getWorldInfoSummary: () => this.getWorldInfoSummary(),
       undoLastBuild: () => this.undoLastBuild(),
       grantXpLevels: (levels) => {
         this.grantXpLevels(levels);
@@ -2176,19 +2203,13 @@ export class MinecraftEngine {
     this.emitHud(true);
   }
 
-  buildStructure(blueprintId: BlueprintId): number {
-    const edits = computeBlueprintWorldBlocks(
-      blueprintId,
-      this.player.x,
-      this.player.y,
-      this.player.z,
-      this.player.yaw,
-    );
-    const previousBlocks: Array<{ x: number; y: number; z: number; blockId: BlockId }> = [];
+  private applyBatchVoxelEdits(edits: readonly WorldVoxelEdit[], label: string): number {
+    const previousBlocks: WorldVoxelEdit[] = [];
     let placed = 0;
     for (const edit of edits) {
       const prev = this.world.getBlock(edit.x, edit.y, edit.z);
       if (prev === BlockId.Bedrock) continue;
+      if (prev === edit.blockId) continue;
       previousBlocks.push({ x: edit.x, y: edit.y, z: edit.z, blockId: prev });
       if (this.world.setBlock(edit.x, edit.y, edit.z, edit.blockId)) {
         placed++;
@@ -2201,18 +2222,81 @@ export class MinecraftEngine {
       }
     }
     if (previousBlocks.length > 0) {
-      const meta = STRUCTURE_BLUEPRINTS[blueprintId];
       this.buildUndoHistory.push({
-        label: meta.labelRu,
+        label,
         dimension: this.dimension,
         previousBlocks,
       });
       this.blocksPlaced += placed;
       this.sound.playBlockPlace('wood');
-      this.showToast(`Построено: ${meta.labelRu} (${placed} блоков)`);
+      this.showToast(`${label} (${placed} блоков)`);
       this.emitHud(true);
     }
     return placed;
+  }
+
+  buildStructure(blueprintId: BlueprintId): number {
+    const edits = computeBlueprintWorldBlocks(
+      blueprintId,
+      this.player.x,
+      this.player.y,
+      this.player.z,
+      this.player.yaw,
+    );
+    const meta = STRUCTURE_BLUEPRINTS[blueprintId];
+    return this.applyBatchVoxelEdits(edits, `Построено: ${meta.labelRu}`);
+  }
+
+  fillRegion(blockId: BlockId, radius: number): number {
+    const edits = computeFillPlatformBlocks(this.player.x, this.player.y, this.player.z, radius, blockId);
+    const label = blockId === BlockId.Air ? `Расчистка R=${radius}` : `Площадка R=${radius}`;
+    return this.applyBatchVoxelEdits(edits, label);
+  }
+
+  buildSphere(blockId: BlockId, radius: number, hollow: boolean): number {
+    const edits = computeSphereBlocks(
+      this.player.x,
+      this.player.y + 1,
+      this.player.z,
+      radius,
+      blockId,
+      hollow,
+    );
+    const label = hollow ? `Купол R=${radius}` : `Сфера R=${radius}`;
+    return this.applyBatchVoxelEdits(edits, label);
+  }
+
+  grantStarterKit(kitId: StarterKitId): number {
+    const kit = STARTER_KITS[kitId];
+    for (const grant of kit.items) {
+      addItemToInventory(this.inventory, grant.itemId, grant.count);
+    }
+    this.updateHeldViewmodel();
+    this.sound.playPickup();
+    this.showToast(`Выдан: ${kit.labelRu}`);
+    this.emitHud(true);
+    return kit.items.length;
+  }
+
+  getWorldInfoSummary(): string {
+    const presetCfg = getWorldPresetConfig(this.worldPreset);
+    const diffCfg = getDifficultyConfig(this.difficulty);
+    const dimLabel =
+      this.dimension === 'nether' ? 'Незер' : this.dimension === 'end' ? 'Край' : 'Обычный мир';
+    return `Мир «${this.world.seed}» · Тип: ${presetCfg.labelRu} · Измерение: ${dimLabel} · Сложность: ${diffCfg.labelRu} · Отмены /undo: ${this.buildUndoHistory.size}`;
+  }
+
+  setNormalizedTimeOfDay(timeOfDay: number): void {
+    this.sky.timeOfDay = normalizePhotoTime(timeOfDay);
+    this.emitHud(true);
+  }
+
+  setPhotoFovOverride(fov: number | null): void {
+    this.photoFovOverride = fov === null ? null : clampPhotoFov(fov);
+    if (this.photoFovOverride !== null) {
+      this.camera.fov = this.photoFovOverride;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   undoLastBuild(): { label: string; restored: number } | null {
@@ -2810,7 +2894,12 @@ export class MinecraftEngine {
     this.emitHud(true);
   }
 
-  resetWorldWithSeed(seed: string, mode: GameMode = this.mode, geoProfile?: GeoWorldProfile): void {
+  resetWorldWithSeed(
+    seed: string,
+    mode: GameMode = this.mode,
+    geoProfile?: GeoWorldProfile,
+    worldPreset?: WorldPresetId,
+  ): void {
     this.chunkWorkers.invalidateAll();
     for (const rec of this.chunkMeshes.values()) {
       this.disposeChunkMesh(rec);
@@ -2848,10 +2937,15 @@ export class MinecraftEngine {
     this.netherArrivalBuilt = false;
     this.endDimensionSystem.resetForNewWorld();
     this.worldSim.resetTimers();
+    this.buildUndoHistory.clear();
+    this.lastDeathPos = null;
 
     this.mode = mode;
     this.geoProfile = geoProfile ?? null;
-    this.overworldWorld = new VoxelWorld(seed, 'overworld', geoProfile);
+    this.worldPreset = geoProfile
+      ? 'default'
+      : normalizeWorldPreset(worldPreset ?? this.worldPreset);
+    this.overworldWorld = new VoxelWorld(seed, 'overworld', geoProfile, this.worldPreset);
     this.netherWorld = new VoxelWorld(`${seed}-NETHER`, 'nether');
     this.endWorld = new VoxelWorld(`${seed}-END`, 'end');
     this.endDragon = createInitialEndDragonState(END_ISLAND_BASE_Y);
@@ -2961,6 +3055,7 @@ export class MinecraftEngine {
       seed: this.world.seed,
       mode: this.mode,
       difficulty: this.difficulty,
+      worldPreset: this.worldPreset,
       player: {
         x: this.player.x,
         y: this.player.y,
@@ -3000,7 +3095,12 @@ export class MinecraftEngine {
       this.gmailOpenedFromTitle = false;
       this.gmapsOpenedFromTitle = false;
       this.workspaceOpenedFromTitle = false;
-      this.resetWorldWithSeed(data.seed || 'MINECRAFT-42', data.mode || 'survival');
+      this.resetWorldWithSeed(
+        data.seed || 'MINECRAFT-42',
+        data.mode || 'survival',
+        undefined,
+        normalizeWorldPreset(data.worldPreset),
+      );
       this.world.importModifications(data.modifications || []);
       for (const chunk of this.world.getLoadedChunks()) {
         if (chunk.dirty) {
@@ -6095,7 +6195,10 @@ export class MinecraftEngine {
 
     // Camera position (1st or 3rd person with collision pull-in), sneak dip, sprint FOV & trauma shake
     const eyeHeight = this.player.sneaking ? PLAYER_EYE_HEIGHT - 0.22 : PLAYER_EYE_HEIGHT;
-    const baseFov = computeEffectiveBaseFov(this.playerSettings.fov, this.camera.aspect);
+    const baseFov =
+      this.photoFovOverride !== null
+        ? this.photoFovOverride
+        : computeEffectiveBaseFov(this.playerSettings.fov, this.camera.aspect);
     const justLandedImpact = !prevOnGround && this.player.onGround && !this.player.inWater;
     const camFeel = stepCameraFeel(this.cameraFeel, {
       dt,
@@ -6142,7 +6245,8 @@ export class MinecraftEngine {
       this.avatar.group.visible = true;
     } else {
       this.camera.position.set(this.player.x + shakeX, this.player.y + effectiveEyeHeight + shakeY, this.player.z);
-      this.viewmodelGroup.visible = !this.spyglassZooming && !this.quickZooming;
+      this.viewmodelGroup.visible =
+        !this.spyglassZooming && !this.quickZooming && this.photoFovOverride === null;
       this.avatar.group.visible = false;
     }
 
@@ -6644,6 +6748,7 @@ export class MinecraftEngine {
       appState: this.appState,
       mode: this.mode,
       difficulty: this.difficulty,
+      worldPreset: this.worldPreset,
       dimension: this.dimension,
       graphicsQuality: this.graphicsQuality,
       shaderPackEnabled: this.shaderPackEnabled,
@@ -6679,6 +6784,7 @@ export class MinecraftEngine {
       headingDeg,
       biome,
       timeLabel,
+      timeOfDay: this.sky.timeOfDay,
       weather: this.sky.weather,
       cameraView: this.cameraView,
       dayCount: this.sky.dayCount,
@@ -6726,6 +6832,7 @@ export class MinecraftEngine {
       gameRules: { ...this.gameRules },
       stats: { ...this.worldStats },
       lastDeathPos: this.lastDeathPos ? { ...this.lastDeathPos } : null,
+      undoDepth: this.buildUndoHistory.size,
       usingCraftingTable: this.usingCraftingTable,
       hasCustomSpawn: this.customSpawn !== null,
       muted: this.sound.muted,

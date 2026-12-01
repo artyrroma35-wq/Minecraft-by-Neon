@@ -26,6 +26,16 @@ import {
 import { fastChunkKey } from './graphicsMath';
 import { SeededNoise } from './noise';
 import { packBlockKey, unpackBlockKey, type UnpackedCoord } from './perfOptimizer';
+import {
+  applyAmplifiedRelief,
+  computeSkyblockColumnBounds,
+  getSkyblockIslandForColumn,
+  getSuperflatBlockAtY,
+  normalizeWorldPreset,
+  SKYBLOCK_SPAWN_ISLAND_Y,
+  SUPERFLAT_SURFACE_Y,
+  type WorldPresetId,
+} from './worldPresets';
 
 export const CHUNK_SIZE = 16;
 export const CHUNK_HEIGHT = 64;
@@ -99,6 +109,7 @@ export function worldToLocal(v: number): number {
 export class VoxelWorld {
   readonly seed: string;
   readonly dimension: DimensionId;
+  readonly worldPreset: WorldPresetId;
   readonly geoProfile?: GeoWorldProfile;
   private readonly geoRoadSet: Set<number>;
   private readonly geoLampSet: Set<number>;
@@ -118,9 +129,15 @@ export class VoxelWorld {
   /** Monotonic version incremented on every block mutation so minimap terrain cache invalidates cleanly. */
   terrainVersion = 0;
 
-  constructor(seed = 'BLOCKCRAFT-42', dimension: DimensionId = 'overworld', geoProfile?: GeoWorldProfile) {
+  constructor(
+    seed = 'BLOCKCRAFT-42',
+    dimension: DimensionId = 'overworld',
+    geoProfile?: GeoWorldProfile,
+    worldPreset: WorldPresetId = 'default',
+  ) {
     this.seed = seed;
     this.dimension = dimension;
+    this.worldPreset = dimension === 'overworld' && !geoProfile ? normalizeWorldPreset(worldPreset) : 'default';
     this.geoProfile = dimension === 'overworld' ? geoProfile : undefined;
     if (this.geoProfile) {
       const roadCells = new Set<number>();
@@ -234,6 +251,14 @@ export class VoxelWorld {
       return Math.max(8, Math.min(40, Math.floor(h)));
     }
 
+    if (this.worldPreset === 'superflat') {
+      return SUPERFLAT_SURFACE_Y;
+    }
+    if (this.worldPreset === 'skyblock') {
+      const island = getSkyblockIslandForColumn(x, z);
+      return island ? island.topY : 0;
+    }
+
     const continent = this.noise.fbm2D(x * 0.012, z * 0.012, 4);
     const hills = this.noise.fbm2D(x * 0.032 + 52.1, z * 0.032 - 31.4, 3);
     const biome = knownBiome ?? this.getBiomeAt(x, z);
@@ -292,6 +317,10 @@ export class VoxelWorld {
     if (distMountainSq < 484) {
       const mFactor = Math.cos((Math.sqrt(distMountainSq) / 22) * (Math.PI / 2));
       height += mFactor * mFactor * 19;
+    }
+
+    if (this.worldPreset === 'amplified') {
+      return applyAmplifiedRelief(height, SEA_LEVEL, CHUNK_HEIGHT);
     }
 
     return Math.max(5, Math.min(CHUNK_HEIGHT - 8, Math.floor(height)));
@@ -445,12 +474,98 @@ export class VoxelWorld {
     return true;
   }
 
+  private generateSuperflatChunk(cx: number, cz: number): ChunkData {
+    const blocks = new Uint8Array(CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE);
+    for (let y = 0; y <= SUPERFLAT_SURFACE_Y; y++) {
+      const id = getSuperflatBlockAtY(y);
+      if (id === BlockId.Air) continue;
+      const sliceOffset = y << 8;
+      blocks.fill(id, sliceOffset, sliceOffset + 256);
+    }
+    const hasPlayerMods = this.applyChunkModifications(cx, cz, blocks);
+    return this.finalizeChunk(cx, cz, blocks, hasPlayerMods);
+  }
+
+  private generateSkyblockChunk(cx: number, cz: number): ChunkData {
+    const blocks = new Uint8Array(CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE);
+    const startX = cx * CHUNK_SIZE;
+    const startZ = cz * CHUNK_SIZE;
+
+    for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        const wx = startX + lx;
+        const wz = startZ + lz;
+        const island = getSkyblockIslandForColumn(wx, wz);
+        if (!island) continue;
+        const bounds = computeSkyblockColumnBounds(island, wx, wz);
+        if (!bounds) continue;
+
+        for (let y = bounds.bottomY; y <= bounds.topY; y++) {
+          let id = island.coreBlock;
+          if (y === bounds.topY) {
+            id = island.topBlock;
+          } else if (y >= bounds.topY - 1) {
+            id = island.subBlock;
+          } else if (island.cx === 0 && island.cz === 0 && wx === 0 && wz === 0 && y === bounds.bottomY) {
+            id = BlockId.Bedrock;
+          }
+          blocks[blockIndex(lx, y, lz)] = id;
+        }
+
+        // Starter oak tree on starter island at (+2, -2) and center trees on wooded satellite islands
+        const isStarterTree = island.cx === 0 && island.cz === 0 && wx === 2 && wz === -2;
+        const isSatelliteTree =
+          !(island.cx === 0 && island.cz === 0) && island.hasTree && wx === island.cx && wz === island.cz;
+        if ((isStarterTree || isSatelliteTree) && lx >= 2 && lx <= 13 && lz >= 2 && lz <= 13) {
+          const base = bounds.topY + 1;
+          for (let ty = 0; ty < 4; ty++) {
+            if (base + ty < CHUNK_HEIGHT) blocks[blockIndex(lx, base + ty, lz)] = BlockId.OakLog;
+          }
+          for (let dy = 2; dy <= 4; dy++) {
+            const r = dy === 4 ? 1 : 2;
+            for (let dz = -r; dz <= r; dz++) {
+              for (let dx = -r; dx <= r; dx++) {
+                if (dx === 0 && dz === 0 && dy < 4) continue;
+                if (Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
+                const nlx = lx + dx;
+                const nlz = lz + dz;
+                const ny = base + dy;
+                if (nlx >= 0 && nlx < 16 && nlz >= 0 && nlz < 16 && ny < CHUNK_HEIGHT) {
+                  if (blocks[blockIndex(nlx, ny, nlz)] === BlockId.Air) {
+                    blocks[blockIndex(nlx, ny, nlz)] = BlockId.OakLeaves;
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // Starter island chest & glowing lantern welcome landmark
+        if (island.cx === 0 && island.cz === 0 && wx === -2 && wz === -2) {
+          blocks[blockIndex(lx, SKYBLOCK_SPAWN_ISLAND_Y + 1, lz)] = BlockId.Chest;
+        }
+        if (island.cx === 0 && island.cz === 0 && wx === -2 && wz === 2) {
+          blocks[blockIndex(lx, SKYBLOCK_SPAWN_ISLAND_Y + 1, lz)] = BlockId.Lantern;
+        }
+      }
+    }
+
+    const hasPlayerMods = this.applyChunkModifications(cx, cz, blocks);
+    return this.finalizeChunk(cx, cz, blocks, hasPlayerMods);
+  }
+
   private generateChunk(cx: number, cz: number): ChunkData {
     if (this.dimension === 'nether') {
       return this.generateNetherChunk(cx, cz);
     }
     if (this.dimension === 'end') {
       return this.generateEndChunk(cx, cz);
+    }
+    if (this.worldPreset === 'superflat') {
+      return this.generateSuperflatChunk(cx, cz);
+    }
+    if (this.worldPreset === 'skyblock') {
+      return this.generateSkyblockChunk(cx, cz);
     }
 
     const blocks = new Uint8Array(CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE);
