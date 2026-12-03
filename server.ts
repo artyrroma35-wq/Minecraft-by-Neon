@@ -3,500 +3,94 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { WebSocketServer, WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import {
-  MultiplayerRoomState,
-  isValidWorldDimension,
-  sanitizeRoomId,
-  type ClientToServerMsg,
-  type ServerToClientMsg,
-} from './src/game/multiplayerProtocol.ts';
-import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
-import {
-  createRateLimiter,
-  isAllowedRequestOrigin,
-  securityHeadersMiddleware,
-} from './src/middleware/security.ts';
-import { compressionMiddleware } from './src/middleware/compression.ts';
-import { getOrCreateUser } from './src/db/users.ts';
-import {
-  QuotaExceededError,
-  createUserWaypoint,
-  deleteUserSavedWorld,
-  deleteUserWaypoint,
-  getUserPlayerStats,
-  getUserSavedWorldById,
-  listUserSavedWorlds,
-  listUserWaypoints,
-  saveUserWorld,
-  upsertUserPlayerStats,
-} from './src/db/worlds.ts';
-import {
-  parsePositiveIntId,
-  parseSaveWorldBody,
-  parseStatsBody,
-  parseWaypointBody,
-} from './src/services/cloudSavesValidation.ts';
+  sanitizePlayerName,
+  sanitizeRoomCode,
+  type ClientPacket,
+  type RemotePlayerState,
+  type ServerPacket,
+} from './src/core/protocol.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const WS_MAX_PAYLOAD_BYTES = 16 * 1024;
-const WS_MAX_CONNECTIONS_PER_IP = 12;
-const WS_MAX_MSGS_PER_SECOND = 40;
-const WS_HEARTBEAT_INTERVAL_MS = 30_000;
-const SERVER_START_MS = Date.now();
+export const SERVER_VERSION = '5.0.0';
 
-interface ClientSession {
+interface ConnectedPeer {
+  id: string;
   ws: WebSocket;
-  ip: string;
-  playerId: string;
-  roomId: string | null;
+  roomId: string;
   name: string;
-  msgWindowStart: number;
-  msgWindowCount: number;
-  isAlive: boolean;
+  heroClass: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  msgCountWindow: number;
+  windowResetAt: number;
 }
 
-const roomState = new MultiplayerRoomState({ maxRooms: 200, maxPlayersPerRoom: 32 });
-const sessions = new Map<WebSocket, ClientSession>();
-const roomSockets = new Map<string, Set<WebSocket>>();
-const wsConnectionsByIp = new Map<string, number>();
+export interface VNeonServerHandle {
+  app: express.Express;
+  httpServer: http.Server;
+  wss: WebSocketServer;
+  close: () => Promise<void>;
+}
 
-function sendMsg(ws: WebSocket, msg: ServerToClientMsg): void {
+function sendJson(ws: WebSocket, pkt: ServerPacket): void {
   if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(msg));
+    ws.send(JSON.stringify(pkt));
   }
 }
 
-function broadcastRoom(roomId: string, msg: ServerToClientMsg, exclude?: WebSocket): void {
-  const set = roomSockets.get(roomId);
-  if (!set) return;
-  const payload = JSON.stringify(msg);
-  for (const sock of set) {
-    if (sock !== exclude && sock.readyState === WebSocket.OPEN) {
-      sock.send(payload);
-    }
-  }
-}
-
-function detachSession(session: ClientSession): void {
-  if (!session.roomId) return;
-  const oldRoom = session.roomId;
-  session.roomId = null;
-  const set = roomSockets.get(oldRoom);
-  if (set) {
-    set.delete(session.ws);
-    if (set.size === 0) roomSockets.delete(oldRoom);
-  }
-  const removed = roomState.removePlayer(oldRoom, session.playerId);
-  if (removed) {
-    broadcastRoom(oldRoom, {
-      type: 'player_leave',
-      playerId: removed.id,
-      name: removed.name,
-    });
-    const sysMsg = roomState.addChatMessage(oldRoom, 'Сервер', `${removed.name} покинул мир`, 'system');
-    if (sysMsg) {
-      broadcastRoom(oldRoom, { type: 'chat', message: sysMsg });
-    }
-  }
-}
-
-function cleanupSocketConnection(ws: WebSocket, session: ClientSession): void {
-  if (!sessions.has(ws)) return;
-  detachSession(session);
-  sessions.delete(ws);
-  const current = wsConnectionsByIp.get(session.ip) ?? 0;
-  if (current <= 1) {
-    wsConnectionsByIp.delete(session.ip);
-  } else {
-    wsConnectionsByIp.set(session.ip, current - 1);
-  }
-}
-
-export interface CreateServerOptions {
-  mountFrontend?: boolean;
-}
-
-export async function createMinecraftServer(options: CreateServerOptions = {}) {
-  const mountFrontend = options.mountFrontend ?? true;
+export async function createVNeonServer(options?: {
+  withFrontend?: boolean;
+}): Promise<VNeonServerHandle> {
   const app = express();
-  app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(securityHeadersMiddleware);
-  app.use(compressionMiddleware);
+  app.use(express.json({ limit: '128kb' }));
 
-  // Strict 64 KB default JSON limit; 5 MB is allowed ONLY on POST /api/cloud/worlds
-  const smallJsonParser = express.json({ limit: '64kb' });
-  const worldSaveJsonParser = express.json({ limit: '5mb' });
-
-  const generalApiLimiter = createRateLimiter({
-    windowMs: 60_000,
-    maxRequests: 90,
-    keyPrefix: 'general',
-  });
-  const mapsConfigLimiter = createRateLimiter({
-    windowMs: 60_000,
-    maxRequests: 30,
-    keyPrefix: 'maps-config',
-  });
-  const mapsEnvironmentLimiter = createRateLimiter({
-    windowMs: 60_000,
-    maxRequests: 30,
-    keyPrefix: 'maps-env',
-  });
-  const cloudApiLimiter = createRateLimiter({
-    windowMs: 60_000,
-    maxRequests: 60,
-    keyPrefix: 'cloud',
-  });
-
-  app.get('/api/health', generalApiLimiter.middleware, (_req, res) => {
-    const summary = roomState.getSummary();
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({
-      ok: true,
-      rooms: summary.activeRooms,
-      activePlayers: summary.totalPlayers,
-      uptimeSec: Math.floor((Date.now() - SERVER_START_MS) / 1000),
-    });
-  });
-
-  // Expose only aggregate room/player counts without revealing private room codes
-  app.get('/api/rooms', generalApiLimiter.middleware, (_req, res) => {
-    const summary = roomState.getSummary();
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({
-      activeRooms: summary.activeRooms,
-      totalPlayers: summary.totalPlayers,
-    });
-  });
-
-  app.get('/api/maps-config', mapsConfigLimiter.middleware, (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!isAllowedRequestOrigin(req)) {
-      return res.status(403).json({ error: 'Forbidden origin' });
-    }
-    const apiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
-    res.json({ apiKey });
-  });
-
-  app.get('/api/maps/environment', mapsEnvironmentLimiter.middleware, async (req, res) => {
-    const lat = Number(req.query.lat);
-    const lng = Number(req.query.lng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
-      return res.status(400).json({ error: 'Invalid lat/lng coordinates' });
-    }
-
-    const now = new Date();
-    const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60;
-    const solarHour = (((utcHours + lng / 15) % 24) + 24) % 24;
-    const fallbackHour = Math.floor(solarHour);
-    const fallbackMin = Math.floor((solarHour - fallbackHour) * 60);
-    const fallbackTimeLabel = `${String(fallbackHour).padStart(2, '0')}:${String(fallbackMin).padStart(2, '0')}`;
-
-    const apiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
-    if (!apiKey) {
-      return res.json({
-        source: 'solar-fallback',
-        temperatureC: null,
-        conditionType: 'CLEAR',
-        conditionText: null,
-        isDaytime: solarHour >= 6 && solarHour < 19,
-        localHour: solarHour,
-        localTimeLabel: fallbackTimeLabel,
-        timeZoneId: null,
-      });
-    }
-
-    try {
-      const url = new URL('https://weather.googleapis.com/v1/currentConditions:lookup');
-      url.searchParams.set('key', apiKey);
-      url.searchParams.set('location.latitude', lat.toFixed(5));
-      url.searchParams.set('location.longitude', lng.toFixed(5));
-      url.searchParams.set('unitsSystem', 'METRIC');
-      url.searchParams.set('languageCode', 'ru');
-
-      const weatherRes = await fetch(url.toString(), {
-        method: 'GET',
-        headers: {
-          'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
-        },
-        signal: AbortSignal.timeout(4500),
-      });
-
-      if (weatherRes.status === 429) {
-        return res.status(429).json({ quotaExceeded: true, error: 'RESOURCE_EXHAUSTED' });
-      }
-
-      if (!weatherRes.ok) {
-        return res.json({
-          source: 'solar-fallback',
-          temperatureC: null,
-          conditionType: 'CLEAR',
-          conditionText: null,
-          isDaytime: solarHour >= 6 && solarHour < 19,
-          localHour: solarHour,
-          localTimeLabel: fallbackTimeLabel,
-          timeZoneId: null,
-        });
-      }
-
-      const data = (await weatherRes.json()) as {
-        timeZone?: { id?: string };
-        isDaytime?: boolean;
-        weatherCondition?: { type?: string; description?: { text?: string } };
-        temperature?: { degrees?: number };
-      };
-
-      const timeZoneId = data.timeZone?.id ?? null;
-      let localHour = solarHour;
-      let localTimeLabel = fallbackTimeLabel;
-      if (timeZoneId) {
-        try {
-          const parts = new Intl.DateTimeFormat('en-GB', {
-            timeZone: timeZoneId,
-            hour: '2-digit',
-            minute: '2-digit',
-            hour12: false,
-          }).formatToParts(now);
-          const h = Number(parts.find((p) => p.type === 'hour')?.value);
-          const m = Number(parts.find((p) => p.type === 'minute')?.value);
-          if (Number.isFinite(h) && Number.isFinite(m)) {
-            localHour = (h % 24) + m / 60;
-            localTimeLabel = `${String(h % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-          }
-        } catch {
-          // Keep solar fallback time
-        }
-      }
-
-      return res.json({
-        source: 'google-weather',
-        temperatureC:
-          typeof data.temperature?.degrees === 'number' ? Math.round(data.temperature.degrees) : null,
-        conditionType: data.weatherCondition?.type ?? 'CLEAR',
-        conditionText: data.weatherCondition?.description?.text ?? null,
-        isDaytime: typeof data.isDaytime === 'boolean' ? data.isDaytime : localHour >= 6 && localHour < 19,
-        localHour,
-        localTimeLabel,
-        timeZoneId,
-      });
-    } catch {
-      return res.json({
-        source: 'solar-fallback',
-        temperatureC: null,
-        conditionType: 'CLEAR',
-        conditionText: null,
-        isDaytime: solarHour >= 6 && solarHour < 19,
-        localHour: solarHour,
-        localTimeLabel: fallbackTimeLabel,
-        timeZoneId: null,
-      });
-    }
-  });
-
-  async function resolveSqlUser(req: AuthRequest) {
-    const uid = req.user?.uid;
-    if (!uid) {
-      throw new Error('Unauthorized');
-    }
-    const email = req.user?.email || `${uid}@firebase.local`;
-    const displayName = typeof req.user?.name === 'string' ? req.user.name : null;
-    return getOrCreateUser(uid, email, displayName);
-  }
-
-  app.use('/api/cloud', cloudApiLimiter.middleware, (_req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
   });
 
-  app.get('/api/cloud/me', requireAuth, async (req: AuthRequest, res) => {
-    try {
-      const user = await resolveSqlUser(req);
-      const [worlds, stats] = await Promise.all([
-        listUserSavedWorlds(user.id),
-        getUserPlayerStats(user.id),
-      ]);
-      res.json({
-        user: {
-          id: user.id,
-          uid: user.uid,
-          email: user.email,
-          displayName: user.displayName,
-        },
-        worlds,
-        stats,
-      });
-    } catch (error: unknown) {
-      console.error('Error in GET /api/cloud/me:', error instanceof Error ? error.message : 'unknown');
-      res.status(500).json({ error: 'Failed to load profile' });
+  const rooms = new Map<string, Map<string, ConnectedPeer>>();
+
+  const getRoomStats = () => {
+    let totalPlayers = 0;
+    const list: { roomId: string; players: number }[] = [];
+    for (const [roomId, members] of rooms.entries()) {
+      totalPlayers += members.size;
+      list.push({ roomId, players: members.size });
     }
+    return { totalPlayers, list };
+  };
+
+  app.get('/api/health', (_req, res) => {
+    const stats = getRoomStats();
+    res.json({
+      status: 'ok',
+      version: SERVER_VERSION,
+      engine: 'Minecraft by Neon — vNeon 5.0 Remake',
+      rooms: stats.list.length,
+      players: stats.totalPlayers,
+    });
   });
 
-  app.get('/api/cloud/worlds', requireAuth, async (req: AuthRequest, res) => {
-    try {
-      const user = await resolveSqlUser(req);
-      const worlds = await listUserSavedWorlds(user.id);
-      res.json({ worlds });
-    } catch (error: unknown) {
-      console.error('Error in GET /api/cloud/worlds:', error instanceof Error ? error.message : 'unknown');
-      res.status(500).json({ error: 'Failed to fetch saved worlds' });
-    }
+  app.get('/api/rooms', (_req, res) => {
+    const stats = getRoomStats();
+    res.json({
+      version: SERVER_VERSION,
+      rooms: stats.list,
+      totalPlayers: stats.totalPlayers,
+    });
   });
 
-  app.get('/api/cloud/worlds/:id', requireAuth, async (req: AuthRequest, res) => {
-    const worldId = parsePositiveIntId(req.params.id);
-    if (!worldId) {
-      return res.status(400).json({ error: 'Invalid world ID' });
-    }
-    try {
-      const user = await resolveSqlUser(req);
-      const world = await getUserSavedWorldById(user.id, worldId);
-      if (!world) {
-        return res.status(404).json({ error: 'Saved world not found' });
-      }
-      res.json({ world });
-    } catch (error: unknown) {
-      console.error('Error in GET /api/cloud/worlds/:id:', error instanceof Error ? error.message : 'unknown');
-      res.status(500).json({ error: 'Failed to load saved world' });
-    }
-  });
-
-  app.post('/api/cloud/worlds', requireAuth, worldSaveJsonParser, async (req: AuthRequest, res) => {
-    const parsed = parseSaveWorldBody(req.body);
-    if (!parsed) {
-      return res.status(400).json({ error: 'Invalid world save payload' });
-    }
-    try {
-      const user = await resolveSqlUser(req);
-      const world = await saveUserWorld(user.id, parsed);
-      const statsInput = parseStatsBody({
-        blocksMined: parsed.blocksMined,
-        blocksPlaced: parsed.blocksPlaced,
-        mobsDefeated: parsed.mobsDefeated,
-        dayCount: parsed.dayCount,
-        xpLevel: parsed.xpLevel,
-        advancementsUnlocked: req.body?.advancementsUnlocked ?? 0,
-      });
-      if (statsInput) {
-        await upsertUserPlayerStats(user.id, statsInput);
-      }
-      res.status(201).json({ world });
-    } catch (error: unknown) {
-      if (error instanceof QuotaExceededError) {
-        return res.status(409).json({ error: error.message });
-      }
-      console.error('Error in POST /api/cloud/worlds:', error instanceof Error ? error.message : 'unknown');
-      res.status(500).json({ error: 'Failed to save world' });
-    }
-  });
-
-  app.delete('/api/cloud/worlds/:id', requireAuth, async (req: AuthRequest, res) => {
-    const worldId = parsePositiveIntId(req.params.id);
-    if (!worldId) {
-      return res.status(400).json({ error: 'Invalid world ID' });
-    }
-    try {
-      const user = await resolveSqlUser(req);
-      const deleted = await deleteUserSavedWorld(user.id, worldId);
-      if (!deleted) {
-        return res.status(404).json({ error: 'Saved world not found' });
-      }
-      res.json({ ok: true });
-    } catch (error: unknown) {
-      console.error('Error in DELETE /api/cloud/worlds/:id:', error instanceof Error ? error.message : 'unknown');
-      res.status(500).json({ error: 'Failed to delete saved world' });
-    }
-  });
-
-  app.get('/api/cloud/waypoints', requireAuth, async (req: AuthRequest, res) => {
-    try {
-      const user = await resolveSqlUser(req);
-      const seed = typeof req.query.seed === 'string' && req.query.seed.trim()
-        ? req.query.seed.trim().slice(0, 64)
-        : undefined;
-      const waypoints = await listUserWaypoints(user.id, seed);
-      res.json({ waypoints });
-    } catch (error: unknown) {
-      console.error('Error in GET /api/cloud/waypoints:', error instanceof Error ? error.message : 'unknown');
-      res.status(500).json({ error: 'Failed to fetch waypoints' });
-    }
-  });
-
-  app.post('/api/cloud/waypoints', requireAuth, smallJsonParser, async (req: AuthRequest, res) => {
-    const parsed = parseWaypointBody(req.body);
-    if (!parsed) {
-      return res.status(400).json({ error: 'Invalid waypoint payload' });
-    }
-    try {
-      const user = await resolveSqlUser(req);
-      const waypoint = await createUserWaypoint(user.id, parsed);
-      res.status(201).json({ waypoint });
-    } catch (error: unknown) {
-      if (error instanceof QuotaExceededError) {
-        return res.status(409).json({ error: error.message });
-      }
-      console.error('Error in POST /api/cloud/waypoints:', error instanceof Error ? error.message : 'unknown');
-      res.status(500).json({ error: 'Failed to save waypoint' });
-    }
-  });
-
-  app.delete('/api/cloud/waypoints/:id', requireAuth, async (req: AuthRequest, res) => {
-    const waypointId = parsePositiveIntId(req.params.id);
-    if (!waypointId) {
-      return res.status(400).json({ error: 'Invalid waypoint ID' });
-    }
-    try {
-      const user = await resolveSqlUser(req);
-      const deleted = await deleteUserWaypoint(user.id, waypointId);
-      if (!deleted) {
-        return res.status(404).json({ error: 'Waypoint not found' });
-      }
-      res.json({ ok: true });
-    } catch (error: unknown) {
-      console.error('Error in DELETE /api/cloud/waypoints/:id:', error instanceof Error ? error.message : 'unknown');
-      res.status(500).json({ error: 'Failed to delete waypoint' });
-    }
-  });
-
-  app.post('/api/cloud/stats', requireAuth, smallJsonParser, async (req: AuthRequest, res) => {
-    const parsed = parseStatsBody(req.body);
-    if (!parsed) {
-      return res.status(400).json({ error: 'Invalid stats payload' });
-    }
-    try {
-      const user = await resolveSqlUser(req);
-      const stats = await upsertUserPlayerStats(user.id, parsed);
-      res.json({ stats });
-    } catch (error: unknown) {
-      console.error('Error in POST /api/cloud/stats:', error instanceof Error ? error.message : 'unknown');
-      res.status(500).json({ error: 'Failed to update player stats' });
-    }
-  });
-
-  // Return safe JSON error for oversized or malformed JSON bodies on /api/*
-  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
-    if (req.path.startsWith('/api/') && err && typeof err === 'object') {
-      const status =
-        'status' in err && typeof (err as { status?: unknown }).status === 'number'
-          ? (err as { status: number }).status
-          : 400;
-      if (status === 413) {
-        return res.status(413).json({ error: 'Payload too large' });
-      }
-      if (status >= 400 && status < 500) {
-        return res.status(status).json({ error: 'Malformed request body' });
-      }
-      return res.status(500).json({ error: 'Internal server error' });
-    }
-    next(err);
-  });
-
-  const isProd = process.env.NODE_ENV === 'production';
-  if (mountFrontend) {
-    if (!isProd) {
+  if (options?.withFrontend) {
+    if (process.env.NODE_ENV !== 'production') {
       const { createServer: createViteServer } = await import('vite');
       const vite = await createViteServer({
         server: { middlewareMode: true },
@@ -505,283 +99,177 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
       app.use(vite.middlewares);
     } else {
       const distDir = path.resolve(__dirname, 'dist');
-      app.use(
-        '/assets',
-        express.static(path.join(distDir, 'assets'), {
-          maxAge: '1y',
-          immutable: true,
-          etag: true,
-        }),
-      );
-      app.use(
-        express.static(distDir, {
-          maxAge: '1h',
-          etag: true,
-          setHeaders: (res, filePath) => {
-            if (filePath.endsWith('.html')) {
-              res.setHeader('Cache-Control', 'no-cache');
-            }
-          },
-        }),
-      );
+      app.use(express.static(distDir, { maxAge: '1h' }));
       app.get('*', (_req, res) => {
-        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }
   }
 
-  const server = http.createServer(app);
-  const wss = new WebSocketServer({
-    server,
-    path: '/ws',
-    maxPayload: WS_MAX_PAYLOAD_BYTES,
-    verifyClient: (info, callback) => {
-      if (!isAllowedRequestOrigin(info.req)) {
-        callback(false, 403, 'Forbidden origin');
-        return;
-      }
-      const forwarded = typeof info.req.headers['x-forwarded-for'] === 'string'
-        ? info.req.headers['x-forwarded-for'].split(',')[0].trim()
-        : '';
-      const ip = (forwarded || info.req.socket?.remoteAddress || 'unknown').slice(0, 64);
-      const count = wsConnectionsByIp.get(ip) ?? 0;
-      if (count >= WS_MAX_CONNECTIONS_PER_IP) {
-        callback(false, 429, 'Too many connections');
-        return;
-      }
-      callback(true);
-    },
-  });
+  const httpServer = http.createServer(app);
+  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
 
-  wss.on('connection', (ws, req) => {
-    const forwarded = typeof req.headers['x-forwarded-for'] === 'string'
-      ? req.headers['x-forwarded-for'].split(',')[0].trim()
-      : '';
-    const ip = (forwarded || req.socket?.remoteAddress || 'unknown').slice(0, 64);
-    wsConnectionsByIp.set(ip, (wsConnectionsByIp.get(ip) ?? 0) + 1);
+  const broadcastRoom = (roomId: string, pkt: ServerPacket, excludeId?: string) => {
+    const members = rooms.get(roomId);
+    if (!members) return;
+    for (const peer of members.values()) {
+      if (peer.id !== excludeId) sendJson(peer.ws, pkt);
+    }
+  };
 
-    const session: ClientSession = {
-      ws,
-      ip,
-      playerId: `p_${crypto.randomBytes(8).toString('hex')}`,
-      roomId: null,
-      name: 'Игрок',
-      msgWindowStart: Date.now(),
-      msgWindowCount: 0,
-      isAlive: true,
-    };
-    sessions.set(ws, session);
+  wss.on('connection', (ws) => {
+    let peer: ConnectedPeer | null = null;
 
-    ws.on('pong', () => {
-      session.isAlive = true;
-    });
-
-    ws.on('message', (rawBuf) => {
+    ws.on('message', (raw) => {
       const now = Date.now();
-      if (now - session.msgWindowStart >= 1000) {
-        session.msgWindowStart = now;
-        session.msgWindowCount = 1;
-      } else {
-        session.msgWindowCount += 1;
-        if (session.msgWindowCount > WS_MAX_MSGS_PER_SECOND) {
-          ws.close(1008, 'Rate limit exceeded');
-          return;
+      if (peer) {
+        if (now > peer.windowResetAt) {
+          peer.msgCountWindow = 0;
+          peer.windowResetAt = now + 1000;
         }
+        peer.msgCountWindow++;
+        if (peer.msgCountWindow > 60) return;
       }
 
-      let msg: ClientToServerMsg;
+      let pkt: ClientPacket;
       try {
-        msg = JSON.parse(String(rawBuf)) as ClientToServerMsg;
+        pkt = JSON.parse(String(raw)) as ClientPacket;
       } catch {
-        return;
-      }
-      if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
-
-      if (msg.type === 'ping') {
-        const ts = typeof msg.ts === 'number' && Number.isFinite(msg.ts) ? msg.ts : now;
-        sendMsg(ws, { type: 'pong', ts });
+        sendJson(ws, { type: 'error', message: 'Invalid JSON packet' });
         return;
       }
 
-      if (msg.type === 'join') {
-        if (typeof msg.roomId !== 'string' || typeof msg.name !== 'string') return;
-        const nextRoomId = sanitizeRoomId(msg.roomId);
-        if (!roomState.canJoinRoom(nextRoomId, session.playerId)) {
-          ws.close(1013, 'Room or server capacity reached');
-          return;
-        }
-        if (session.roomId && session.roomId !== nextRoomId) {
-          detachSession(session);
-        }
-        let joined: ReturnType<MultiplayerRoomState['joinPlayer']>;
-        try {
-          joined = roomState.joinPlayer(
-            nextRoomId,
-            session.playerId,
-            msg.name,
-            typeof msg.color === 'string' ? msg.color : undefined,
-          );
-        } catch {
-          ws.close(1013, 'Room or server capacity reached');
-          return;
-        }
-        const { room, player, alreadyJoined } = joined;
-        session.roomId = room.id;
-        session.name = player.name;
-        let sockSet = roomSockets.get(room.id);
-        if (!sockSet) {
-          sockSet = new Set();
-          roomSockets.set(room.id, sockSet);
-        }
-        sockSet.add(ws);
+      if (pkt.type === 'join') {
+        const roomId = sanitizeRoomCode(pkt.roomId);
+        const name = sanitizePlayerName(pkt.name);
+        const heroClass = typeof pkt.heroClass === 'string' ? pkt.heroClass.slice(0, 20) : 'vanguard';
+        const id = crypto.randomBytes(6).toString('hex');
 
-        const snap = roomState.getRoomSnapshot(room.id);
-        sendMsg(ws, {
-          type: 'welcome',
-          playerId: session.playerId,
-          roomId: room.id,
-          players: snap.players,
-          blocks: snap.blocks,
-          chat: snap.chat,
-        });
-
-        if (!alreadyJoined) {
-          broadcastRoom(room.id, { type: 'player_join', player }, ws);
-          const joinChat = roomState.addChatMessage(
-            room.id,
-            'Сервер',
-            `${player.name} присоединился к миру (${room.id})`,
-            'system',
-          );
-          if (joinChat) {
-            broadcastRoom(room.id, { type: 'chat', message: joinChat });
-          }
+        let members = rooms.get(roomId);
+        if (!members) {
+          members = new Map();
+          rooms.set(roomId, members);
         }
-        return;
-      }
 
-      if (!session.roomId) return;
+        const existingPlayers: RemotePlayerState[] = [...members.values()].map((m) => ({
+          id: m.id,
+          name: m.name,
+          x: m.x,
+          y: m.y,
+          z: m.z,
+          yaw: m.yaw,
+          heroClass: m.heroClass,
+        }));
 
-      if (msg.type === 'pose') {
-        if (!isValidWorldDimension(msg.dimension)) return;
-        const updated = roomState.updatePlayerPose(session.roomId, session.playerId, {
-          dimension: msg.dimension,
-          x: msg.x,
-          y: msg.y,
-          z: msg.z,
-          yaw: msg.yaw,
-          pitch: msg.pitch,
-          heldItem: msg.heldItem,
-          swinging: msg.swinging,
-          gliding: msg.gliding,
-          sneaking: msg.sneaking,
-        });
-        if (updated) {
-          broadcastRoom(session.roomId, { type: 'player_pose', player: updated }, ws);
-        }
-        return;
-      }
+        peer = {
+          id,
+          ws,
+          roomId,
+          name,
+          heroClass,
+          x: 0.5,
+          y: 22,
+          z: 2.2,
+          yaw: 0,
+          msgCountWindow: 0,
+          windowResetAt: now + 1000,
+        };
+        members.set(id, peer);
 
-      if (msg.type === 'block') {
-        if (!isValidWorldDimension(msg.dimension)) return;
-        const delta = roomState.applyBlockDelta(
-          session.roomId,
-          session.playerId,
-          msg.dimension,
-          msg.x,
-          msg.y,
-          msg.z,
-          msg.id,
+        sendJson(ws, { type: 'welcome', playerId: id, roomId, players: existingPlayers });
+        broadcastRoom(
+          roomId,
+          {
+            type: 'player_join',
+            player: {
+              id: peer.id,
+              name: peer.name,
+              x: peer.x,
+              y: peer.y,
+              z: peer.z,
+              yaw: peer.yaw,
+              heroClass: peer.heroClass,
+            },
+          },
+          id,
         );
-        if (delta) {
-          broadcastRoom(session.roomId, { type: 'block_update', delta }, ws);
-        }
         return;
       }
 
-      if (msg.type === 'chat') {
-        if (typeof msg.text !== 'string') return;
-        const chatMsg = roomState.addChatMessage(session.roomId, session.name, msg.text, 'player');
-        if (chatMsg) {
-          broadcastRoom(session.roomId, { type: 'chat', message: chatMsg });
+      if (!peer) return;
+
+      if (pkt.type === 'move') {
+        if (
+          Number.isFinite(pkt.x) &&
+          Number.isFinite(pkt.y) &&
+          Number.isFinite(pkt.z) &&
+          Number.isFinite(pkt.yaw)
+        ) {
+          peer.x = pkt.x;
+          peer.y = pkt.y;
+          peer.z = pkt.z;
+          peer.yaw = pkt.yaw;
+          broadcastRoom(
+            peer.roomId,
+            { type: 'player_move', playerId: peer.id, x: peer.x, y: peer.y, z: peer.z, yaw: peer.yaw },
+            peer.id,
+          );
+        }
+      } else if (pkt.type === 'block') {
+        if (
+          Number.isInteger(pkt.x) &&
+          Number.isInteger(pkt.y) &&
+          Number.isInteger(pkt.z) &&
+          Number.isInteger(pkt.id) &&
+          pkt.id >= 0 &&
+          pkt.id <= 255
+        ) {
+          broadcastRoom(
+            peer.roomId,
+            { type: 'block_sync', x: pkt.x, y: pkt.y, z: pkt.z, id: pkt.id, by: peer.name },
+            peer.id,
+          );
+        }
+      } else if (pkt.type === 'chat') {
+        const text = String(pkt.text ?? '').trim().slice(0, 180);
+        if (text) {
+          broadcastRoom(peer.roomId, { type: 'chat_msg', sender: peer.name, text }, peer.id);
         }
       }
     });
 
     ws.on('close', () => {
-      cleanupSocketConnection(ws, session);
-    });
-
-    ws.on('error', () => {
-      cleanupSocketConnection(ws, session);
+      if (!peer) return;
+      const members = rooms.get(peer.roomId);
+      if (members) {
+        members.delete(peer.id);
+        if (members.size === 0) {
+          rooms.delete(peer.roomId);
+        } else {
+          broadcastRoom(peer.roomId, { type: 'player_leave', playerId: peer.id, name: peer.name });
+        }
+      }
+      peer = null;
     });
   });
 
-  const heartbeatTimer = setInterval(() => {
-    for (const [ws, session] of sessions.entries()) {
-      if (!session.isAlive) {
-        cleanupSocketConnection(ws, session);
-        ws.terminate();
-        continue;
-      }
-      session.isAlive = false;
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.ping();
-      }
-    }
-  }, WS_HEARTBEAT_INTERVAL_MS);
-  heartbeatTimer.unref();
-
-  const close = async (): Promise<void> => {
-    clearInterval(heartbeatTimer);
-    for (const ws of wss.clients) {
-      try {
-        ws.close(1001, 'Server shutting down');
-      } catch {
-        ws.terminate();
-      }
-    }
-    await new Promise<void>((resolve) => {
+  const close = () =>
+    new Promise<void>((resolve) => {
       wss.close(() => {
-        if (server.listening) {
-          server.close(() => resolve());
-        } else {
-          resolve();
-        }
+        httpServer.close(() => resolve());
       });
     });
-  };
 
-  return { app, server, wss, close };
+  return { app, httpServer, wss, close };
 }
 
-async function startServer(): Promise<void> {
-  const { server, close } = await createMinecraftServer({ mountFrontend: true });
-
-  let shuttingDown = false;
-  const gracefulShutdown = (signal: string) => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    console.log(`Received ${signal}, shutting down Minecraft server gracefully...`);
-    const forceExit = setTimeout(() => process.exit(1), 5000);
-    forceExit.unref();
-    close().then(() => process.exit(0)).catch(() => process.exit(1));
-  };
-
-  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
-  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
-
+// Start server only when executed directly as main entry point
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+if (isMain) {
   const PORT = Number(process.env.PORT) || 3000;
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Minecraft server running on http://0.0.0.0:${PORT} (WebSocket /ws)`);
-  });
-}
-
-const isMainEntry = Boolean(process.argv[1] && path.resolve(process.argv[1]) === __filename);
-if (isMainEntry) {
-  startServer().catch((err) => {
-    console.error('Failed to start Minecraft server:', err);
-    process.exit(1);
+  createVNeonServer({ withFrontend: true }).then(({ httpServer }) => {
+    httpServer.listen(PORT, '0.0.0.0', () => {
+      console.log(`[vNeon 5.0] Server listening on http://localhost:${PORT}`);
+    });
   });
 }

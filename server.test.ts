@@ -1,189 +1,74 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
+import test from 'node:test';
 import { WebSocket } from 'ws';
-import { createMinecraftServer } from './server';
+import { createVNeonServer, SERVER_VERSION } from './server';
+import type { ServerPacket } from './src/core/protocol';
 
-interface JsonRecord {
-  type?: string;
-  [key: string]: unknown;
-}
-
-function waitForMessage(
-  ws: WebSocket,
-  predicate: (msg: JsonRecord) => boolean,
-  timeoutMs = 3000,
-): Promise<JsonRecord> {
+function waitForMessage(ws: WebSocket, predicate: (pkt: ServerPacket) => boolean): Promise<ServerPacket> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      cleanup();
-      reject(new Error('Timed out waiting for WebSocket message'));
-    }, timeoutMs);
-
-    const onMessage = (raw: Buffer | string) => {
-      try {
-        const parsed = JSON.parse(String(raw)) as JsonRecord;
-        if (predicate(parsed)) {
-          cleanup();
-          resolve(parsed);
-        }
-      } catch {
-        // Ignore malformed non-JSON test frames
+    const timer = setTimeout(() => reject(new Error('WS packet timeout')), 4000);
+    const handler = (raw: WebSocket.RawData) => {
+      const pkt = JSON.parse(String(raw)) as ServerPacket;
+      if (predicate(pkt)) {
+        clearTimeout(timer);
+        ws.off('message', handler);
+        resolve(pkt);
       }
     };
-
-    const onError = (err: Error) => {
-      cleanup();
-      reject(err);
-    };
-
-    const cleanup = () => {
-      clearTimeout(timer);
-      ws.off('message', onMessage);
-      ws.off('error', onError);
-    };
-
-    ws.on('message', onMessage);
-    ws.on('error', onError);
+    ws.on('message', handler);
   });
 }
 
-test('HTTP API exposes health, rooms, security headers, and coordinate validation cleanly', async () => {
-  const { server, close } = await createMinecraftServer({ mountFrontend: false });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = (server.address() as AddressInfo).port;
+test('vNeon 5.0 server serves /api/health, /api/rooms and syncs multiplayer WS rooms', async () => {
+  const srv = await createVNeonServer({ withFrontend: false });
+  await new Promise<void>((resolve) => srv.httpServer.listen(0, '127.0.0.1', resolve));
+  const port = (srv.httpServer.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${port}`;
+  const wsUrl = `ws://127.0.0.1:${port}/ws`;
 
   try {
     const healthRes = await fetch(`${baseUrl}/api/health`);
     assert.equal(healthRes.status, 200);
-    assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff');
-    assert.equal(healthRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
-    assert.equal(healthRes.headers.get('cache-control'), 'no-store');
-    assert.ok(healthRes.headers.get('x-ratelimit-limit'));
+    const health = (await healthRes.json()) as { status: string; version: string };
+    assert.equal(health.status, 'ok');
+    assert.equal(health.version, SERVER_VERSION);
 
-    const health = (await healthRes.json()) as {
-      ok: boolean;
-      rooms: number;
-      activePlayers: number;
-      uptimeSec: number;
-    };
-    assert.equal(health.ok, true);
-    assert.equal(typeof health.rooms, 'number');
-    assert.equal(typeof health.activePlayers, 'number');
-    assert.ok(health.uptimeSec >= 0);
+    const c1 = new WebSocket(wsUrl);
+    const c2 = new WebSocket(wsUrl);
+    await Promise.all([
+      new Promise<void>((r) => c1.once('open', r)),
+      new Promise<void>((r) => c2.once('open', r)),
+    ]);
 
+    const w1 = waitForMessage(c1, (p) => p.type === 'welcome');
+    c1.send(JSON.stringify({ type: 'join', roomId: 'ALPHA', name: 'HeroOne', heroClass: 'vanguard' }));
+    const welcome1 = await w1;
+    assert.equal(welcome1.type, 'welcome');
+
+    const joinNotice = waitForMessage(c1, (p) => p.type === 'player_join');
+    const w2 = waitForMessage(c2, (p) => p.type === 'welcome');
+    c2.send(JSON.stringify({ type: 'join', roomId: 'ALPHA', name: 'HeroTwo', heroClass: 'striker' }));
+    await Promise.all([joinNotice, w2]);
+
+    // Verify block edit broadcast
+    const blockSync = waitForMessage(c2, (p) => p.type === 'block_sync');
+    c1.send(JSON.stringify({ type: 'block', x: 5, y: 20, z: -4, id: 29 }));
+    const synced = await blockSync;
+    assert.equal(synced.type, 'block_sync');
+    if (synced.type === 'block_sync') {
+      assert.equal(synced.x, 5);
+      assert.equal(synced.id, 29);
+    }
+
+    // Verify rooms API sees 2 players
     const roomsRes = await fetch(`${baseUrl}/api/rooms`);
-    assert.equal(roomsRes.status, 200);
-    const rooms = (await roomsRes.json()) as { activeRooms: number; totalPlayers: number };
-    assert.equal(typeof rooms.activeRooms, 'number');
-    assert.equal(typeof rooms.totalPlayers, 'number');
+    const roomsJson = (await roomsRes.json()) as { totalPlayers: number };
+    assert.equal(roomsJson.totalPlayers, 2);
 
-    // Invalid coordinates must be rejected with 400
-    const badEnv = await fetch(`${baseUrl}/api/maps/environment?lat=999&lng=10`);
-    assert.equal(badEnv.status, 400);
-
-    // Valid coordinates return structured solar or weather payload
-    const goodEnv = await fetch(`${baseUrl}/api/maps/environment?lat=55.7558&lng=37.6173`);
-    assert.equal(goodEnv.status, 200);
-    const envBody = (await goodEnv.json()) as { localHour: number; localTimeLabel: string };
-    assert.equal(typeof envBody.localHour, 'number');
-    assert.match(envBody.localTimeLabel, /^\d{2}:\d{2}$/);
+    c1.close();
+    c2.close();
   } finally {
-    await close();
-  }
-});
-
-test('WebSocket multiplayer /ws supports room join, block sync, chat broadcast, origin enforcement, and disconnect cleanup', async () => {
-  const { server, close } = await createMinecraftServer({ mountFrontend: false });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = (server.address() as AddressInfo).port;
-  const wsUrl = `ws://127.0.0.1:${port}/ws`;
-
-  let ws1: WebSocket | null = null;
-  let ws2: WebSocket | null = null;
-
-  try {
-    // 1. Cross-site Origin header must be rejected during upgrade (403)
-    await assert.rejects(
-      new Promise<void>((resolve, reject) => {
-        const badWs = new WebSocket(wsUrl, {
-          headers: { origin: 'https://evil-attacker.example' },
-        });
-        badWs.once('open', () => {
-          badWs.close();
-          resolve();
-        });
-        badWs.once('unexpected-response', (_req, res) => {
-          assert.equal(res.statusCode, 403);
-          reject(new Error('Rejected with 403'));
-        });
-        badWs.once('error', reject);
-      }),
-    );
-
-    // 2. Two legitimate clients join room INT-TEST-1
-    ws1 = new WebSocket(wsUrl);
-    await new Promise<void>((resolve, reject) => {
-      ws1!.once('open', () => resolve());
-      ws1!.once('error', reject);
-    });
-
-    const welcome1Promise = waitForMessage(ws1, (m) => m.type === 'welcome');
-    ws1.send(JSON.stringify({ type: 'join', roomId: 'INT-TEST-1', name: 'Alex' }));
-    const welcome1 = await welcome1Promise;
-    assert.equal(welcome1.roomId, 'INT-TEST-1');
-
-    ws2 = new WebSocket(wsUrl);
-    await new Promise<void>((resolve, reject) => {
-      ws2!.once('open', () => resolve());
-      ws2!.once('error', reject);
-    });
-
-    const joinNotifPromise = waitForMessage(ws1, (m) => m.type === 'player_join');
-    const welcome2Promise = waitForMessage(ws2, (m) => m.type === 'welcome');
-    ws2.send(JSON.stringify({ type: 'join', roomId: 'INT-TEST-1', name: 'Steve' }));
-    const [joinNotif, welcome2] = await Promise.all([joinNotifPromise, welcome2Promise]);
-    assert.equal(welcome2.roomId, 'INT-TEST-1');
-    assert.equal((joinNotif.player as { name: string }).name, 'Steve');
-
-    // 3. Block delta sent by ws1 is broadcast to ws2
-    const blockUpdatePromise = waitForMessage(ws2, (m) => m.type === 'block_update');
-    ws1.send(
-      JSON.stringify({
-        type: 'block',
-        dimension: 'overworld',
-        x: 12,
-        y: 25,
-        z: -4,
-        id: 5,
-      }),
-    );
-    const blockUpdate = await blockUpdatePromise;
-    const delta = blockUpdate.delta as { x: number; y: number; z: number; id: number };
-    assert.equal(delta.x, 12);
-    assert.equal(delta.y, 25);
-    assert.equal(delta.z, -4);
-    assert.equal(delta.id, 5);
-
-    // 4. Chat message broadcast reaches both players
-    const chatPromise = waitForMessage(
-      ws2,
-      (m) => m.type === 'chat' && (m.message as { text?: string })?.text === 'Привет из теста!',
-    );
-    ws1.send(JSON.stringify({ type: 'chat', text: 'Привет из теста!' }));
-    const chatEvt = await chatPromise;
-    assert.equal((chatEvt.message as { sender: string }).sender, 'Alex');
-
-    // 5. Disconnect notifies remaining player cleanly
-    const leavePromise = waitForMessage(ws1, (m) => m.type === 'player_leave');
-    ws2.close();
-    ws2 = null;
-    const leaveEvt = await leavePromise;
-    assert.equal(leaveEvt.name, 'Steve');
-  } finally {
-    ws1?.close();
-    ws2?.close();
-    await close();
+    await srv.close();
   }
 });
