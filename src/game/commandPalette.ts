@@ -8,9 +8,9 @@ export interface CommandPaletteAction {
   keywords: string;
   badge: string;
   accentColor: string;
-  /** Either a slash command dispatched to engine.sendChatMessage, or a UI action token. */
+  /** Either a slash command dispatched to engine.sendChatOrCommand, or a UI action token. */
   command?: string;
-  uiAction?: 'photo_mode' | 'world_map' | 'advancements' | 'controls' | 'screenshot' | 'worlds';
+  uiAction?: 'photo_mode' | 'world_map' | 'advancements' | 'controls' | 'screenshot' | 'worlds' | 'neo_journal';
 }
 
 export interface PaletteCategoryTab {
@@ -29,6 +29,26 @@ export const PALETTE_CATEGORIES: readonly PaletteCategoryTab[] = [
 
 export const COMMAND_PALETTE_ACTIONS: readonly CommandPaletteAction[] = [
   // Building & Terraforming
+  {
+    id: 'build-pagoda',
+    category: 'build',
+    titleRu: 'Построить Нео-Пагоду (3 яруса)',
+    subtitleRu: 'Трёхъярусная восточная пагода с резными карнизами и фонарями',
+    keywords: 'build pagoda temple пагода храм восток neo постройка',
+    badge: '/build pagoda',
+    accentColor: '#f43f5e',
+    command: '/build pagoda',
+  },
+  {
+    id: 'build-observatory',
+    category: 'build',
+    titleRu: 'Построить Обсерваторию Neo',
+    subtitleRu: 'Стеклянный купол с золотым телескопом и библиотекой зачарования',
+    keywords: 'build observatory dome telescope обсерватория купол телескоп neo',
+    badge: '/build observatory',
+    accentColor: '#38bdf8',
+    command: '/build observatory',
+  },
   {
     id: 'build-castle',
     category: 'build',
@@ -118,6 +138,16 @@ export const COMMAND_PALETTE_ACTIONS: readonly CommandPaletteAction[] = [
     badge: '/sphere glass 5 hollow',
     accentColor: '#38bdf8',
     command: '/sphere glass 5 hollow',
+  },
+  {
+    id: 'terraform-pyramid',
+    category: 'build',
+    titleRu: 'Построить Пирамиду (радиус 5)',
+    subtitleRu: 'Ступенчатая песчаниковая пирамида с полой сокровищницей',
+    keywords: 'pyramid sand пирамида пустыня worldedit',
+    badge: '/pyramid sand 5 hollow',
+    accentColor: '#eab308',
+    command: '/pyramid sand 5 hollow',
   },
   {
     id: 'terraform-platform',
@@ -318,10 +348,60 @@ export const COMMAND_PALETTE_ACTIONS: readonly CommandPaletteAction[] = [
 
   // Studio & UI Shortcuts
   {
+    id: 'studio-neo-journal',
+    category: 'studio',
+    titleRu: 'Дневник мастерства Neo (J)',
+    subtitleRu: '8 испытаний мира, боевая серия и живой Ранг Neo',
+    keywords: 'journal quests rank neo дневник журнал испытания ранг j',
+    badge: 'J',
+    accentColor: '#2dd4bf',
+    uiAction: 'neo_journal',
+  },
+  {
+    id: 'studio-shader-neo',
+    category: 'studio',
+    titleRu: 'Включить Шейдеры Neo 2.0',
+    subtitleRu: 'Северное сияние, метеоры, объёмные лучи и чёткость пикселей',
+    keywords: 'shader neo vibrant shaders шейдеры нео графика',
+    badge: '/shader neo',
+    accentColor: '#38bdf8',
+    command: '/shader neo',
+  },
+  {
+    id: 'studio-grade-golden',
+    category: 'studio',
+    titleRu: 'LUT-фильтр: Золотой час',
+    subtitleRu: 'Тёплая янтарная цветокоррекция для архитектурных кадров',
+    keywords: 'grade golden lut sunset фильтр золотой закат',
+    badge: '/grade golden',
+    accentColor: '#f59e0b',
+    command: '/grade golden',
+  },
+  {
+    id: 'studio-grade-nordic',
+    category: 'studio',
+    titleRu: 'LUT-фильтр: Нордический холод',
+    subtitleRu: 'Ледяная бирюза в тенях и альпийская чистота света',
+    keywords: 'grade nordic lut ice фильтр нордик холод',
+    badge: '/grade nordic',
+    accentColor: '#67e8f9',
+    command: '/grade nordic',
+  },
+  {
+    id: 'studio-grade-retro',
+    category: 'studio',
+    titleRu: 'LUT-фильтр: Ностальгия Alpha',
+    subtitleRu: 'Сочная классическая зелень первых версий Minecraft',
+    keywords: 'grade retro alpha lut classic фильтр альфа классика',
+    badge: '/grade retro',
+    accentColor: '#4ade80',
+    command: '/grade retro',
+  },
+  {
     id: 'studio-photomode',
     category: 'studio',
     titleRu: 'Открыть Фоторежим (F4)',
-    subtitleRu: 'Скрыть HUD, крутить солнце, погоду, FOV и снять кадр',
+    subtitleRu: 'Скрыть HUD, крутить солнце, LUT-фильтры, шейдеры и FOV',
     keywords: 'photo mode фоторежим скриншот камера f4',
     badge: 'F4',
     accentColor: '#38bdf8',

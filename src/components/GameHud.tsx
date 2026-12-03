@@ -7,6 +7,7 @@ import { getEfficiencySpeedMultiplier } from '../game/enchanting';
 import { computeLowHealthUrgency } from '../game/gameplayPolish';
 import { formatCoordinates } from '../game/hudPrefs';
 import { tBeaconEffect, tBiome, tDimension, tEffect, tItemName, tTime } from '../game/i18n';
+import { formatComboLabelRu } from '../game/neoCombat';
 import { HudSnapshot, MinimapData } from '../engine/MinecraftEngine';
 import { formatLatLngRu } from '../services/googleMapsHelpers';
 import { getStatusEffectAccent } from '../game/statusEffects';
@@ -547,6 +548,14 @@ export const GameHud = memo(function GameHud({
               <span className="text-sky-300">Полёт</span>
             </>
           )}
+          {hud.handheldLightLabel && (
+            <>
+              <span className="text-white/50" aria-hidden="true">·</span>
+              <span className="text-[#fde68a] font-semibold whitespace-nowrap" data-testid="hud-dynamic-light-badge">
+                ☀ {hud.handheldLightLabel}
+              </span>
+            </>
+          )}
           {hud.multiplayer.connected && (
             <>
               <span className="text-white/50" aria-hidden="true">·</span>
@@ -1010,7 +1019,40 @@ export const GameHud = memo(function GameHud({
             />
           </div>
         ) : null}
+
+        {hud.comboStreak >= 2 && hud.appState === 'playing' && (
+          <span
+            data-testid="hud-combo-streak"
+            className="mt-2 px-2 py-0.5 font-pixel text-[10px] text-[#fde047] mc-text-shadow whitespace-nowrap"
+            style={{
+              backgroundColor: 'rgba(24, 16, 12, 0.78)',
+              border: '1px solid rgba(250, 204, 21, 0.65)',
+            }}
+          >
+            {formatComboLabelRu(hud.comboStreak, hud.comboLastCrit)}
+          </span>
+        )}
       </div>
+
+      {/* Biome Discovery Announcement Banner */}
+      {hud.biomeBannerRu && hud.appState === 'playing' && (
+        <div
+          data-testid="biome-discovery-banner"
+          className="fixed left-1/2 -translate-x-1/2 top-24 px-4 py-1.5 text-center pointer-events-none"
+          style={{
+            backgroundColor: 'rgba(14, 20, 28, 0.82)',
+            borderTop: '2px solid rgba(56, 189, 248, 0.7)',
+            borderBottom: '2px solid rgba(56, 189, 248, 0.7)',
+          }}
+        >
+          <div className="font-pixel text-[9px] uppercase tracking-widest text-[#7dd3fc] mc-text-shadow">
+            Открыт новый биом
+          </div>
+          <div className="font-pixel text-sm text-white mc-text-shadow mt-0.5">
+            {hud.biomeBannerRu}
+          </div>
+        </div>
+      )}
 
       {/* Toast message */}
       {hud.toastMessage && (

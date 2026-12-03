@@ -1,6 +1,6 @@
 import { BlockId } from './blocks';
 
-export type WorldPresetId = 'default' | 'amplified' | 'superflat' | 'skyblock';
+export type WorldPresetId = 'default' | 'amplified' | 'superflat' | 'skyblock' | 'neo_archipelago';
 
 export interface WorldPresetConfig {
   id: WorldPresetId;
@@ -50,6 +50,15 @@ export const WORLD_PRESETS: Record<WorldPresetId, WorldPresetConfig> = {
     accentColor: '#c084fc',
     defaultSpawnY: 28,
   },
+  neo_archipelago: {
+    id: 'neo_archipelago',
+    labelRu: 'Нео-Архипелаг',
+    shortRu: 'Архипелаг',
+    labelEn: 'Neo Archipelago',
+    descriptionRu: 'Тропические острова, бирюзовые лагуны и живописные утёсы',
+    accentColor: '#2dd4bf',
+    defaultSpawnY: 22,
+  },
 };
 
 export const WORLD_PRESET_ORDER: readonly WorldPresetId[] = [
@@ -57,13 +66,20 @@ export const WORLD_PRESET_ORDER: readonly WorldPresetId[] = [
   'amplified',
   'superflat',
   'skyblock',
+  'neo_archipelago',
 ];
 
 export const SUPERFLAT_SURFACE_Y = 6;
 export const SKYBLOCK_SPAWN_ISLAND_Y = 26;
 
 export function isWorldPresetId(raw: unknown): raw is WorldPresetId {
-  return raw === 'default' || raw === 'amplified' || raw === 'superflat' || raw === 'skyblock';
+  return (
+    raw === 'default' ||
+    raw === 'amplified' ||
+    raw === 'superflat' ||
+    raw === 'skyblock' ||
+    raw === 'neo_archipelago'
+  );
 }
 
 export function normalizeWorldPreset(raw: unknown): WorldPresetId {
@@ -97,6 +113,11 @@ const PRESET_ALIASES: Record<string, WorldPresetId> = {
   islands: 'skyblock',
   скайблок: 'skyblock',
   небо: 'skyblock',
+  neo_archipelago: 'neo_archipelago',
+  archipelago: 'neo_archipelago',
+  neo: 'neo_archipelago',
+  архипелаг: 'neo_archipelago',
+  нео: 'neo_archipelago',
 };
 
 export function parseWorldPresetToken(raw: string | undefined): WorldPresetId | null {
@@ -122,6 +143,33 @@ export function applyAmplifiedRelief(baseHeight: number, seaLevel: number, chunk
   const delta = baseHeight - seaLevel;
   const boosted = seaLevel + delta * 1.65 + (delta > 3 ? 6 : 0);
   return Math.max(5, Math.min(chunkHeight - 5, Math.round(boosted)));
+}
+
+/**
+ * Sculpts dramatic tropical emerald & volcanic islands separated by deep crystal turquoise lagoons,
+ * guaranteeing a welcoming lush starter island around world origin (0, 0).
+ */
+export function computeNeoArchipelagoHeight(
+  wx: number,
+  wz: number,
+  islandNoise: number,
+  ridgeNoise: number,
+  seaLevel: number,
+  chunkHeight: number,
+): number {
+  const distOrigin = Math.hypot(wx, wz);
+  // Lush curved starter island around (0, 0) radius ~18 blocks
+  const originBoost = Math.max(0, 1 - distOrigin / 22);
+  const combined = islandNoise * 1.15 + ridgeNoise * 0.45 + originBoost * 0.82;
+
+  if (combined < 0.06) {
+    // Deep turquoise lagoon seabed
+    const depth = Math.min(7, Math.max(2, Math.round((0.06 - combined) * 14)));
+    return Math.max(4, seaLevel - depth);
+  }
+  // Dramatic coastal beaches rising into stepped tropical cliffs & volcanic peaks
+  const elevation = Math.pow(combined - 0.06, 1.15) * 24 + (ridgeNoise > 0.35 ? (ridgeNoise - 0.35) * 18 : 0);
+  return Math.max(seaLevel + 1, Math.min(chunkHeight - 6, Math.round(seaLevel + 1 + elevation)));
 }
 
 export interface SkyblockIslandSpec {

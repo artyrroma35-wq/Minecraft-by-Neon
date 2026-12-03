@@ -1,7 +1,7 @@
 import type { DimensionId, GraphicsQuality } from './dimensions';
 import type { BiomeType } from './world';
 
-export type ShaderMode = 'off' | 'standard' | 'vibrant';
+export type ShaderMode = 'off' | 'standard' | 'vibrant' | 'neo';
 
 export type BiomeAtmosphereKind =
   | 'fireflies'
@@ -30,6 +30,7 @@ export interface ShaderPackRuntimeParams {
   enabled: boolean;
   mode: ShaderMode;
   vibrantStrength: number;
+  neoStrength: number;
   bloomStrength: number;
   bloomThreshold: number;
   bloomRadius: number;
@@ -97,6 +98,7 @@ const QUALITY_BLOOM_SCALE: Record<GraphicsQuality, number> = {
 export function cycleShaderMode(current: ShaderMode): ShaderMode {
   if (current === 'off') return 'standard';
   if (current === 'standard') return 'vibrant';
+  if (current === 'vibrant') return 'neo';
   return 'off';
 }
 
@@ -122,6 +124,7 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
       enabled: false,
       mode: 'off',
       vibrantStrength: 0,
+      neoStrength: 0,
       bloomStrength: 0,
       bloomThreshold: 1.0,
       bloomRadius: 0,
@@ -148,8 +151,10 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
     };
   }
 
-  const isVibrant = effectiveMode === 'vibrant';
-  const vibrantStrength = isVibrant ? 1.0 : 0.0;
+  const isNeo = effectiveMode === 'neo';
+  const isVibrant = effectiveMode === 'vibrant' || isNeo;
+  const vibrantStrength = isNeo ? 1.0 : effectiveMode === 'vibrant' ? 1.0 : 0.0;
+  const neoStrength = isNeo ? 1.0 : 0.0;
   const daylight = clamp01(input.daylight);
   const twilight = clamp01(input.twilight);
   const weather = clamp01(input.weatherBlend);
@@ -160,7 +165,8 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
       enabled: true,
       mode: effectiveMode,
       vibrantStrength,
-      bloomStrength: (isVibrant ? 0.74 : 0.62) * qScale,
+      neoStrength,
+      bloomStrength: (isNeo ? 0.78 : isVibrant ? 0.74 : 0.62) * qScale,
       bloomThreshold: isVibrant ? 0.72 : 0.78,
       bloomRadius: isVibrant ? 0.72 : 0.64,
       godRaysBaseStrength: 0,
@@ -191,7 +197,8 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
       enabled: true,
       mode: effectiveMode,
       vibrantStrength,
-      bloomStrength: (isVibrant ? 0.78 : 0.66) * qScale,
+      neoStrength,
+      bloomStrength: (isNeo ? 0.82 : isVibrant ? 0.78 : 0.66) * qScale,
       bloomThreshold: isVibrant ? 0.70 : 0.76,
       bloomRadius: isVibrant ? 0.74 : 0.68,
       godRaysBaseStrength: 0,
@@ -282,33 +289,52 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
     enabled: true,
     mode: effectiveMode,
     vibrantStrength,
-    bloomStrength: baseBloom * qScale,
-    bloomThreshold,
-    bloomRadius,
-    godRaysBaseStrength,
+    neoStrength,
+    bloomStrength: baseBloom * (isNeo ? 1.06 : 1.0) * qScale,
+    bloomThreshold: isNeo ? Math.max(bloomThreshold, lerp(1.52, 0.94, nightFactor)) : bloomThreshold,
+    bloomRadius: isNeo ? bloomRadius + 0.04 : bloomRadius,
+    godRaysBaseStrength: isNeo ? Math.min(0.95, godRaysBaseStrength * 1.15) : godRaysBaseStrength,
     godRaysDecay: lerp(0.942, 0.958, twilight),
     godRaysDensity: lerp(0.86, 0.94, twilight),
     godRaysWeight: lerp(isVibrant ? 0.24 : 0.22, isVibrant ? 0.34 : 0.30, twilight),
     godRaysColor,
-    causticsIntensity,
+    causticsIntensity: isNeo ? Math.min(1.0, causticsIntensity * 1.08) : causticsIntensity,
     underwaterGrade,
-    emissiveBoost: isVibrant ? lerp(2.1, 2.55, nightFactor) : lerp(1.9, 2.25, nightFactor),
-    sunDiskHdrScale: isVibrant ? lerp(2.35, 2.85, twilight) : lerp(2.25, 2.75, twilight),
+    emissiveBoost: isNeo
+      ? lerp(2.25, 2.75, nightFactor)
+      : isVibrant
+        ? lerp(2.1, 2.55, nightFactor)
+        : lerp(1.9, 2.25, nightFactor),
+    sunDiskHdrScale: isNeo ? lerp(2.45, 3.0, twilight) : isVibrant ? lerp(2.35, 2.85, twilight) : lerp(2.25, 2.75, twilight),
     exposure: input.underwater
       ? isVibrant
         ? 1.04
         : 1.02
-      : isVibrant
-        ? lerp(1.03, 1.01, nightFactor)
-        : lerp(1.05, 1.02, nightFactor),
+      : isNeo
+        ? lerp(1.04, 1.02, nightFactor)
+        : isVibrant
+          ? lerp(1.03, 1.01, nightFactor)
+          : lerp(1.05, 1.02, nightFactor),
     warmthTint,
-    vibrance: isVibrant ? (input.underwater ? 0.28 : lerp(0.36, 0.24, weather)) : 0.06,
-    contrast: isVibrant ? lerp(1.11, 1.05, weather) : 1.02,
-    clarityStrength: isVibrant ? 0.24 : 0,
-    aerialScatter: isVibrant ? lerp(0.46, 0.34, nightFactor) * (1 - weather * 0.3) : 0.12,
-    skyBounceStrength: isVibrant ? lerp(0.44, 0.28, nightFactor) : 0.12,
-    pixelSpecularStrength: isVibrant ? lerp(0.88, 0.52, nightFactor) : 0.22,
-    waterReflectionStrength: isVibrant ? lerp(0.92, 0.68, weather) : 0.28,
+    vibrance: isNeo
+      ? input.underwater
+        ? 0.31
+        : lerp(0.39, 0.27, weather)
+      : isVibrant
+        ? input.underwater
+          ? 0.28
+          : lerp(0.36, 0.24, weather)
+        : 0.06,
+    contrast: isNeo ? lerp(1.13, 1.06, weather) : isVibrant ? lerp(1.11, 1.05, weather) : 1.02,
+    clarityStrength: isNeo ? 0.28 : isVibrant ? 0.24 : 0,
+    aerialScatter: isNeo
+      ? lerp(0.54, 0.40, nightFactor) * (1 - weather * 0.28)
+      : isVibrant
+        ? lerp(0.46, 0.34, nightFactor) * (1 - weather * 0.3)
+        : 0.12,
+    skyBounceStrength: isNeo ? lerp(0.50, 0.34, nightFactor) : isVibrant ? lerp(0.44, 0.28, nightFactor) : 0.12,
+    pixelSpecularStrength: isNeo ? lerp(0.94, 0.58, nightFactor) : isVibrant ? lerp(0.88, 0.52, nightFactor) : 0.22,
+    waterReflectionStrength: isNeo ? lerp(0.96, 0.74, weather) : isVibrant ? lerp(0.92, 0.68, weather) : 0.28,
     shadowTint,
     highlightTint,
   };

@@ -6,6 +6,8 @@ import { type GameRuleId, parseGameRuleBool, parseGameRuleName } from './gamerul
 import type { InventorySlot, ItemStack } from './crafting';
 import { RU_ITEM_NAMES } from './i18n';
 import { parseStarterKitId, type StarterKitId } from './kits';
+import { type ColorGradeId, parseColorGradeToken } from './neoRemaster';
+import type { ShaderMode } from './shaderPack';
 import { clampEffectDuration, parseStatusEffectToken, STATUS_EFFECT_META } from './statusEffects';
 
 // ============================================================================
@@ -386,6 +388,9 @@ export type ParsedCommand =
   | { type: 'build'; blueprint: BlueprintId }
   | { type: 'fill'; blockId: BlockId; radius: number }
   | { type: 'sphere'; blockId: BlockId; radius: number; hollow: boolean }
+  | { type: 'pyramid'; blockId: BlockId; radius: number; hollow: boolean }
+  | { type: 'shader'; mode: ShaderMode }
+  | { type: 'grade'; grade: ColorGradeId }
   | { type: 'kit'; kitId: StarterKitId }
   | { type: 'worldinfo' }
   | { type: 'undo' }
@@ -608,7 +613,7 @@ export function parseChatCommand(raw: string): ParsedCommand | null {
         return {
           type: 'error',
           message:
-            'Использование: /build <house|tower|bridge|portal|farm|castle|lighthouse|mansion>',
+            'Использование: /build <house|tower|bridge|portal|farm|castle|lighthouse|mansion|pagoda|observatory>',
         };
       }
       return { type: 'build', blueprint: bp };
@@ -642,6 +647,43 @@ export function parseChatCommand(raw: string): ParsedCommand | null {
       const hollowFlag = (parts[3] ?? '').toLowerCase();
       const hollow = hollowFlag === 'hollow' || hollowFlag === 'полая' || hollowFlag === 'h';
       return { type: 'sphere', blockId, radius, hollow };
+    }
+
+    case 'pyramid':
+    case 'пирамида': {
+      const blockId = parseTerraformingBlock(parts[1]);
+      if (blockId === null) {
+        return {
+          type: 'error',
+          message: 'Использование: /pyramid <sand|stone|gold|bricks|...> [радиус 2-10] [hollow]',
+        };
+      }
+      const rawR = parts[2] ? Number(parts[2]) : 5;
+      const radius = Number.isFinite(rawR) ? Math.max(2, Math.min(10, Math.round(rawR))) : 5;
+      const hollowFlag = (parts[3] ?? '').toLowerCase();
+      const hollow = hollowFlag === 'hollow' || hollowFlag === 'полая' || hollowFlag === 'h';
+      return { type: 'pyramid', blockId, radius, hollow };
+    }
+
+    case 'shader':
+    case 'шейдер':
+    case 'шейдеры': {
+      const arg = (parts[1] ?? '').toLowerCase();
+      if (arg === 'off' || arg === 'выкл' || arg === '0') return { type: 'shader', mode: 'off' };
+      if (arg === 'standard' || arg === 'bsl' || arg === '1') return { type: 'shader', mode: 'standard' };
+      if (arg === 'vibrant' || arg === 'v' || arg === '2') return { type: 'shader', mode: 'vibrant' };
+      if (arg === 'neo' || arg === 'нео' || arg === '3') return { type: 'shader', mode: 'neo' };
+      return { type: 'error', message: 'Использование: /shader <off|standard|vibrant|neo>' };
+    }
+
+    case 'grade':
+    case 'lut':
+    case 'фильтр': {
+      const grade = parseColorGradeToken(parts[1]);
+      if (!grade) {
+        return { type: 'error', message: 'Использование: /grade <neo|golden|nordic|retro>' };
+      }
+      return { type: 'grade', grade };
     }
 
     case 'kit':

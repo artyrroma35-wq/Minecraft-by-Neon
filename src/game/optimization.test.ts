@@ -39,10 +39,11 @@ test('ultra_lite graphics preset minimizes DPR, disables shadows/clouds/shaders/
   assert.equal(shaderParams.bloomStrength, 0);
 });
 
-test('Шейдеры+ (vibrant mode) delivers Bedrock Vibrant Visuals calibration over BSL standard and off', () => {
+test('Шейдеры Neo 2.0 и Vibrant Visuals обеспечивают 4-уровневую калибровку поверх BSL и ВЫКЛ', () => {
   assert.equal(cycleShaderMode('off'), 'standard');
   assert.equal(cycleShaderMode('standard'), 'vibrant');
-  assert.equal(cycleShaderMode('vibrant'), 'off');
+  assert.equal(cycleShaderMode('vibrant'), 'neo');
+  assert.equal(cycleShaderMode('neo'), 'off');
 
   const baseInput = {
     enabled: true,
@@ -57,18 +58,22 @@ test('Шейдеры+ (vibrant mode) delivers Bedrock Vibrant Visuals calibratio
   const off = computeShaderPackParams({ ...baseInput, enabled: false, mode: 'off' });
   const bsl = computeShaderPackParams({ ...baseInput, mode: 'standard' });
   const vibrant = computeShaderPackParams({ ...baseInput, mode: 'vibrant' });
+  const neo = computeShaderPackParams({ ...baseInput, mode: 'neo' });
 
   assert.equal(off.mode, 'off');
   assert.equal(off.vibrantStrength, 0);
+  assert.equal(off.neoStrength, 0);
   assert.equal(off.waterReflectionStrength, 0);
   assert.equal(off.pixelSpecularStrength, 0);
 
   assert.equal(bsl.mode, 'standard');
   assert.equal(bsl.vibrantStrength, 0);
+  assert.equal(bsl.neoStrength, 0);
   assert.equal(bsl.clarityStrength, 0);
 
   assert.equal(vibrant.mode, 'vibrant');
   assert.equal(vibrant.vibrantStrength, 1);
+  assert.equal(vibrant.neoStrength, 0);
   assert.ok(vibrant.vibrance > bsl.vibrance, 'Vibrant Visuals should boost selective vibrance');
   assert.ok(vibrant.contrast > bsl.contrast, 'Vibrant Visuals should elevate contrast');
   assert.ok(vibrant.clarityStrength > 0.15, 'Vibrant Visuals should enable pixel-crisp clarity');
@@ -79,6 +84,11 @@ test('Шейдеры+ (vibrant mode) delivers Bedrock Vibrant Visuals calibratio
   // Cool sky-blue shadow split-toning + warm golden highlight split-toning
   assert.ok(vibrant.shadowTint[2] > vibrant.shadowTint[0], 'Shadows should lean cool blue');
   assert.ok(vibrant.highlightTint[0] > vibrant.highlightTint[2], 'Highlights should lean warm gold');
+
+  assert.equal(neo.mode, 'neo');
+  assert.equal(neo.vibrantStrength, 1);
+  assert.equal(neo.neoStrength, 1);
+  assert.ok(neo.clarityStrength >= vibrant.clarityStrength);
 });
 
 test('Distant Horizons 32-chunk LOD covers 4,225 chunks (512m radius) in <= 6 draw calls with zero NaNs', () => {

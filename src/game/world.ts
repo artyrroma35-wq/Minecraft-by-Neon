@@ -28,6 +28,7 @@ import { SeededNoise } from './noise';
 import { packBlockKey, unpackBlockKey, type UnpackedCoord } from './perfOptimizer';
 import {
   applyAmplifiedRelief,
+  computeNeoArchipelagoHeight,
   computeSkyblockColumnBounds,
   getSkyblockIslandForColumn,
   getSuperflatBlockAtY,
@@ -257,6 +258,11 @@ export class VoxelWorld {
     if (this.worldPreset === 'skyblock') {
       const island = getSkyblockIslandForColumn(x, z);
       return island ? island.topY : 0;
+    }
+    if (this.worldPreset === 'neo_archipelago') {
+      const islandNoise = this.noise.fbm2D(x * 0.021 + 14.3, z * 0.021 - 8.7, 4);
+      const ridgeNoise = this.noise.fbm2D(x * 0.045 - 31.2, z * 0.045 + 19.6, 3);
+      return computeNeoArchipelagoHeight(x, z, islandNoise, ridgeNoise, SEA_LEVEL, CHUNK_HEIGHT);
     }
 
     const continent = this.noise.fbm2D(x * 0.012, z * 0.012, 4);

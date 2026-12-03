@@ -1,7 +1,17 @@
 import { BlockId, getItemDef } from './blocks';
 import { HOTBAR_SIZE, type InventorySlot } from './crafting';
 
-export type BlueprintId = 'house' | 'tower' | 'bridge' | 'portal' | 'farm' | 'castle' | 'lighthouse' | 'mansion';
+export type BlueprintId =
+  | 'house'
+  | 'tower'
+  | 'bridge'
+  | 'portal'
+  | 'farm'
+  | 'castle'
+  | 'lighthouse'
+  | 'mansion'
+  | 'pagoda'
+  | 'observatory';
 
 export interface BlueprintVoxel {
   dx: number;
@@ -347,6 +357,124 @@ function buildMansionVoxels(): BlueprintVoxel[] {
   return voxels;
 }
 
+function buildPagodaVoxels(): BlueprintVoxel[] {
+  const voxels: BlueprintVoxel[] = [];
+  // Stone courtyard foundation (9x9, dz = 0..8, center dz = 4)
+  for (let dz = 0; dz <= 8; dz++) {
+    for (let dx = -4; dx <= 4; dx++) {
+      const isBorder = Math.abs(dx) === 4 || dz === 0 || dz === 8;
+      voxels.push({ dx, dy: 0, dz, block: isBorder ? BlockId.Cobblestone : BlockId.Stone });
+    }
+  }
+  // 3 tapered architectural tiers with flared upturned eaves & hanging lanterns
+  const tiers = [
+    { baseY: 1, wallR: 3, wallH: 3, eaveR: 4 },
+    { baseY: 5, wallR: 2, wallH: 3, eaveR: 3 },
+    { baseY: 9, wallR: 1, wallH: 2, eaveR: 2 },
+  ];
+  const cz = 4;
+  for (let t = 0; t < tiers.length; t++) {
+    const { baseY, wallR, wallH, eaveR } = tiers[t];
+    // Interior walls + pillars + doorway on tier 0
+    for (let h = 0; h < wallH; h++) {
+      const dy = baseY + h;
+      for (let dz = cz - wallR; dz <= cz + wallR; dz++) {
+        for (let dx = -wallR; dx <= wallR; dx++) {
+          const onEdge = Math.abs(dx) === wallR || Math.abs(dz - cz) === wallR;
+          const isCorner = Math.abs(dx) === wallR && Math.abs(dz - cz) === wallR;
+          if (!onEdge) {
+            voxels.push({ dx, dy, dz, block: BlockId.Air });
+          } else if (t === 0 && dz === cz - wallR && dx === 0 && h <= 1) {
+            voxels.push({ dx, dy, dz, block: h === 0 ? BlockId.DoorClosed : BlockId.Air });
+          } else if (isCorner) {
+            voxels.push({ dx, dy, dz, block: BlockId.SpruceLog });
+          } else if (h === 1 && (dx === 0 || dz === cz)) {
+            voxels.push({ dx, dy, dz, block: BlockId.Glass });
+          } else {
+            voxels.push({ dx, dy, dz, block: h === 0 ? BlockId.WoolRed : BlockId.OakPlanks });
+          }
+        }
+      }
+    }
+    // Flared upturned roof eaves + hanging lanterns on corners
+    const roofY = baseY + wallH;
+    for (let dz = cz - eaveR; dz <= cz + eaveR; dz++) {
+      for (let dx = -eaveR; dx <= eaveR; dx++) {
+        const isEaveCorner = Math.abs(dx) === eaveR && Math.abs(dz - cz) === eaveR;
+        const isOuter = Math.abs(dx) === eaveR || Math.abs(dz - cz) === eaveR;
+        voxels.push({
+          dx,
+          dy: isEaveCorner ? roofY + 1 : roofY,
+          dz,
+          block: isOuter ? BlockId.NetherBricks : BlockId.Bricks,
+        });
+        if (isEaveCorner) {
+          voxels.push({ dx, dy: roofY - 1, dz, block: BlockId.Lantern });
+        }
+      }
+    }
+  }
+  // Golden finial spire & glowing shrine centerpiece
+  voxels.push({ dx: 0, dy: 12, dz: cz, block: BlockId.GoldBlock });
+  voxels.push({ dx: 0, dy: 13, dz: cz, block: BlockId.GoldBlock });
+  voxels.push({ dx: 0, dy: 14, dz: cz, block: BlockId.Glowstone });
+  voxels.push({ dx: 0, dy: 1, dz: cz, block: BlockId.Lantern });
+  voxels.push({ dx: -2, dy: 1, dz: cz + 2, block: BlockId.EnchantingTable });
+  voxels.push({ dx: 2, dy: 1, dz: cz + 2, block: BlockId.Bookshelf });
+  return voxels;
+}
+
+function buildObservatoryVoxels(): BlueprintVoxel[] {
+  const voxels: BlueprintVoxel[] = [];
+  const cz = 4;
+  // Circular-ish stone base & 4-block tall rotunda walls (radius 3.5)
+  for (let dz = cz - 4; dz <= cz + 4; dz++) {
+    for (let dx = -4; dx <= 4; dx++) {
+      const dist = Math.hypot(dx, dz - cz);
+      if (dist > 4.2) continue;
+      const isRing = dist >= 3.1;
+      voxels.push({ dx, dy: 0, dz, block: isRing ? BlockId.Cobblestone : BlockId.BirchLog });
+      for (let dy = 1; dy <= 4; dy++) {
+        if (!isRing) {
+          voxels.push({ dx, dy, dz, block: BlockId.Air });
+        } else if (dz < cz && Math.abs(dx) <= 1 && dy <= 2 && dz === cz - 4) {
+          voxels.push({ dx, dy, dz, block: dy === 1 && dx === 0 ? BlockId.DoorClosed : BlockId.Air });
+        } else if (dy === 2 && (Math.abs(dx) <= 1 || Math.abs(dz - cz) <= 1)) {
+          voxels.push({ dx, dy, dz, block: BlockId.Glass });
+        } else {
+          voxels.push({ dx, dy, dz, block: dy === 4 ? BlockId.ChiseledSandstone : BlockId.Stone });
+        }
+      }
+    }
+  }
+  // Glass hemisphere dome (dy = 5..8)
+  for (let dy = 5; dy <= 8; dy++) {
+    const r = Math.max(0.8, 3.8 - (dy - 4) * 0.85);
+    for (let dz = cz - 4; dz <= cz + 4; dz++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const dist = Math.hypot(dx, dz - cz);
+        if (dist <= r + 0.45 && dist >= r - 0.85) {
+          voxels.push({
+            dx,
+            dy,
+            dz,
+            block: dy === 8 ? BlockId.Glowstone : dx === 0 ? BlockId.IronBlock : BlockId.Glass,
+          });
+        }
+      }
+    }
+  }
+  // Telescope beacon spire + starlight library interior
+  voxels.push({ dx: 0, dy: 1, dz: cz, block: BlockId.IronBlock });
+  voxels.push({ dx: 0, dy: 2, dz: cz, block: BlockId.Beacon });
+  voxels.push({ dx: -2, dy: 1, dz: cz + 2, block: BlockId.Bookshelf });
+  voxels.push({ dx: -1, dy: 1, dz: cz + 2, block: BlockId.Bookshelf });
+  voxels.push({ dx: 2, dy: 1, dz: cz + 2, block: BlockId.EnchantingTable });
+  voxels.push({ dx: 0, dy: 4, dz: cz - 2, block: BlockId.Lantern });
+  voxels.push({ dx: 0, dy: 4, dz: cz + 2, block: BlockId.Lantern });
+  return voxels;
+}
+
 export const STRUCTURE_BLUEPRINTS: Record<BlueprintId, BlueprintMeta> = {
   house: {
     id: 'house',
@@ -404,6 +532,20 @@ export const STRUCTURE_BLUEPRINTS: Record<BlueprintId, BlueprintMeta> = {
     forwardOffset: 4,
     voxels: buildMansionVoxels(),
   },
+  pagoda: {
+    id: 'pagoda',
+    labelRu: 'Нео-Пагода (3 яруса)',
+    descriptionRu: 'Многоярусная пагода с изогнутыми карнизами, башнями и фонарями',
+    forwardOffset: 4,
+    voxels: buildPagodaVoxels(),
+  },
+  observatory: {
+    id: 'observatory',
+    labelRu: 'Обсерватория Neo',
+    descriptionRu: 'Каменный купол со стеклянным телескопом, маяком и библиотекой',
+    forwardOffset: 4,
+    voxels: buildObservatoryVoxels(),
+  },
 };
 
 export const BLUEPRINT_LIST: readonly BlueprintMeta[] = [
@@ -415,6 +557,8 @@ export const BLUEPRINT_LIST: readonly BlueprintMeta[] = [
   STRUCTURE_BLUEPRINTS.castle,
   STRUCTURE_BLUEPRINTS.lighthouse,
   STRUCTURE_BLUEPRINTS.mansion,
+  STRUCTURE_BLUEPRINTS.pagoda,
+  STRUCTURE_BLUEPRINTS.observatory,
 ];
 
 const BLUEPRINT_ALIASES: Record<string, BlueprintId> = {
@@ -446,6 +590,14 @@ const BLUEPRINT_ALIASES: Record<string, BlueprintId> = {
   villa: 'mansion',
   особняк: 'mansion',
   вилла: 'mansion',
+  pagoda: 'pagoda',
+  temple: 'pagoda',
+  пагода: 'pagoda',
+  храм: 'pagoda',
+  observatory: 'observatory',
+  dome: 'observatory',
+  обсерватория: 'observatory',
+  телескоп: 'observatory',
 };
 
 export function parseBlueprintId(raw: string | undefined): BlueprintId | null {
@@ -569,6 +721,43 @@ export function computeSphereBlocks(
       for (let dx = -r; dx <= r; dx++) {
         const dSq = dx * dx + dy * dy + dz * dz;
         if (dSq <= outerSq && (!hollow || dSq >= innerSq)) {
+          edits.push({ x: cx + dx, y, z: cz + dz, blockId });
+        }
+      }
+    }
+  }
+  return edits;
+}
+
+/**
+ * Generates a stepped architectural pyramid for `/pyramid <block> [radius] [hollow]` (radius clamped 2..10).
+ */
+export function computePyramidBlocks(
+  centerX: number,
+  baseY: number,
+  centerZ: number,
+  radius: number,
+  blockId: BlockId,
+  hollow = false,
+): WorldVoxelEdit[] {
+  const r = Math.max(2, Math.min(10, Math.round(radius)));
+  const cx = Math.floor(centerX);
+  const startY = Math.max(1, Math.min(54, Math.floor(baseY)));
+  const cz = Math.floor(centerZ);
+  const edits: WorldVoxelEdit[] = [];
+
+  for (let dy = 0; dy <= r; dy++) {
+    const y = startY + dy;
+    if (y > 62) break;
+    const span = r - dy;
+    for (let dz = -span; dz <= span; dz++) {
+      for (let dx = -span; dx <= span; dx++) {
+        const isShell =
+          dy === 0 ||
+          dy === r ||
+          Math.abs(dx) === span ||
+          Math.abs(dz) === span;
+        if (!hollow || isShell) {
           edits.push({ x: cx + dx, y, z: cz + dz, blockId });
         }
       }

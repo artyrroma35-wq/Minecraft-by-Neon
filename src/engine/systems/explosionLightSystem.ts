@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BlockId } from '../../game/blocks';
-import { getDynamicHeldLightStrength } from '../../game/jukebox';
 import { getBlockEmission } from '../../game/lighting';
+import { computeHandheldLightSpec } from '../../game/neoRemaster';
 import type { VoxelWorld } from '../../game/world';
 
 export interface BlastMobLike {
@@ -112,11 +112,9 @@ export class ExplosionLightSystem {
     return blocksDestroyed;
   }
 
-  updateDynamicLight(ctx: DynamicLightUpdateContext): void {
+  updateDynamicLight(ctx: DynamicLightUpdateContext): string {
     const { dt, nowMs, activePlay, heldMainId, heldOffhandId, player, world, torchLight } = ctx;
-    const mainLight = getDynamicHeldLightStrength(heldMainId);
-    const offLight = getDynamicHeldLightStrength(heldOffhandId);
-    const heldStrength = Math.max(mainLight, offLight);
+    const heldSpec = computeHandheldLightSpec(heldMainId, heldOffhandId, nowMs * 0.001);
 
     // Periodically scan for the nearest placed Torch / Glowstone / Campfire within 7 blocks
     this.torchScanTimer -= dt;
@@ -156,11 +154,16 @@ export class ExplosionLightSystem {
     }
 
     const flicker = 1 + Math.sin(nowMs * 0.014) * 0.08;
-    if (heldStrength > 0 && activePlay) {
+    if (heldSpec.active && activePlay) {
       torchLight.position.set(player.x, player.y + 1.55, player.z);
-      torchLight.intensity = (1.6 + heldStrength * 2.0) * flicker;
+      torchLight.color.setHex(heldSpec.colorHex);
+      torchLight.distance = heldSpec.distance;
+      torchLight.intensity = heldSpec.intensity;
+      return heldSpec.labelRu;
     } else if (this.hasNearbyLight) {
       torchLight.position.copy(this.nearbyLightPos);
+      torchLight.color.setHex(0xffb454);
+      torchLight.distance = 15;
       torchLight.intensity = 2.8 * flicker;
       if (Math.random() < dt * 4.5) {
         ctx.onSpawnParticles(
@@ -171,8 +174,10 @@ export class ExplosionLightSystem {
           1,
         );
       }
+      return '';
     } else {
       torchLight.intensity = THREE.MathUtils.damp(torchLight.intensity, 0, 8, dt);
+      return '';
     }
   }
 }

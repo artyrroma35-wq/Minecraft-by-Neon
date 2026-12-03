@@ -64,7 +64,7 @@ export const CommandPaletteModal = memo(function CommandPaletteModal({
       className="fixed inset-0 z-50 flex items-start justify-center pt-12 sm:pt-16 px-4 bg-black/65"
       role="dialog"
       aria-modal="true"
-      aria-label="Командная палитра v2.0"
+      aria-label="Командная палитра Neo v2.1"
       data-testid="command-palette-modal"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -74,10 +74,10 @@ export const CommandPaletteModal = memo(function CommandPaletteModal({
         <div className="flex items-center justify-between gap-3 mb-3">
           <div>
             <h2 className="font-pixel text-base sm:text-lg text-[#1f1f1f] leading-tight">
-              Командная палитра v2.0
+              Командная палитра Neo v2.1
             </h2>
             <p className="text-[11px] text-[#454545]">
-              Быстрые постройки, сферы, наборы, эффекты и фоторежим · История /undo: {undoDepth}
+              10 чертежей, пирамиды, шейдеры Neo, 4 LUT, журнал и фотостудия · /undo: {undoDepth}
             </p>
           </div>
           <button
@@ -104,7 +104,7 @@ export const CommandPaletteModal = memo(function CommandPaletteModal({
               setQuery(e.target.value);
               setActiveIdx(0);
             }}
-            placeholder="Поиск: замок, сфера, купол, набор, закат, фоторежим, /kit..."
+            placeholder="Поиск: пагода, обсерватория, пирамида, золотой, дневник, фото..."
             className="w-full px-3 py-2 font-mono text-xs sm:text-sm text-white border-2 border-[#1c1c1c] outline-none focus:border-[#70b84c]"
             style={{ backgroundColor: 'rgba(18, 22, 28, 0.92)' }}
           />

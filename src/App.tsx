@@ -48,6 +48,9 @@ const MobileControls = lazy(() =>
 const MultiplayerModal = lazy(() =>
   import('./components/MultiplayerModal').then((m) => ({ default: m.MultiplayerModal })),
 );
+const NeoJournalModal = lazy(() =>
+  import('./components/NeoJournalModal').then((m) => ({ default: m.NeoJournalModal })),
+);
 const PauseModal = lazy(() => import('./components/PauseModal').then((m) => ({ default: m.PauseModal })));
 const PhotoModeOverlay = lazy(() =>
   import('./components/PhotoModeOverlay').then((m) => ({ default: m.PhotoModeOverlay })),
@@ -84,6 +87,7 @@ import { BeaconEffectId } from './game/beacon';
 import { BlockId } from './game/blocks';
 import { createStarterInventory, InventorySlot, SmeltRecipe } from './game/crafting';
 import { GraphicsQuality } from './game/dimensions';
+import { type ColorGradeId, parseColorGradeToken } from './game/neoRemaster';
 import type { ShaderMode } from './game/shaderPack';
 import { EnchantOption } from './game/enchanting';
 import { createRaidState } from './game/expansions';
@@ -130,7 +134,15 @@ const INITIAL_HUD: HudSnapshot = {
   dimension: 'overworld',
   graphicsQuality: 'high',
   shaderPackEnabled: true,
-  shaderMode: 'vibrant',
+  shaderMode: 'neo',
+  colorGrade: 'neo',
+  handheldLightLabel: '',
+  comboStreak: 0,
+  comboBestStreak: 0,
+  comboLastCrit: false,
+  structuresBuilt: 0,
+  biomesVisitedCount: 1,
+  biomeBannerRu: null,
   seed: 'MINECRAFT-42',
   hp: 20,
   maxHp: 20,
@@ -258,6 +270,7 @@ export default function App() {
   const [worldsOpen, setWorldsOpen] = useState<boolean>(false);
   const [controlsOpen, setControlsOpen] = useState<boolean>(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [neoJournalOpen, setNeoJournalOpen] = useState<boolean>(false);
   const [photoModeOpen, setPhotoModeOpen] = useState<boolean>(false);
   const [photoFov, setPhotoFov] = useState<number>(72);
   const [trackedWaypoint, setTrackedWaypoint] = useState<TrackedWaypointTarget | null>(null);
@@ -442,6 +455,9 @@ export default function App() {
       }
       if (action.uiAction === 'photo_mode') {
         if (!photoModeOpen) handleTogglePhotoMode();
+      } else if (action.uiAction === 'neo_journal') {
+        setNeoJournalOpen(true);
+        if (document.pointerLockElement) document.exitPointerLock?.();
       } else if (action.uiAction === 'screenshot') {
         void handleQuickScreenshot();
       } else if (action.uiAction === 'world_map') {
@@ -535,13 +551,23 @@ export default function App() {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.code === 'KeyK' && hudRef.current.appState === 'playing' && !hudRef.current.chatOpen) {
         e.preventDefault();
+        setNeoJournalOpen(false);
         setCommandPaletteOpen((v) => {
+          const next = !v;
+          if (next && document.pointerLockElement) document.exitPointerLock?.();
+          return next;
+        });
+      } else if (e.code === 'KeyJ' && hudRef.current.appState === 'playing' && !hudRef.current.chatOpen) {
+        e.preventDefault();
+        setCommandPaletteOpen(false);
+        setNeoJournalOpen((v) => {
           const next = !v;
           if (next && document.pointerLockElement) document.exitPointerLock?.();
           return next;
         });
       } else if (e.code === 'F4' && hudRef.current.appState === 'playing' && !hudRef.current.chatOpen) {
         e.preventDefault();
+        setNeoJournalOpen(false);
         handleTogglePhotoMode();
       } else if (e.code === 'KeyB') {
         manualMinimapPrefRef.current = true;
@@ -562,6 +588,9 @@ export default function App() {
       } else if (e.code === 'F3') {
         e.preventDefault();
         setDebugOverlayVisible((v) => !v);
+      } else if (e.code === 'Escape' && neoJournalOpen) {
+        e.preventDefault();
+        setNeoJournalOpen(false);
       } else if (e.code === 'Escape' && photoModeOpen) {
         e.preventDefault();
         handleClosePhotoMode();
@@ -575,7 +604,7 @@ export default function App() {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [handleQuickScreenshot, handleTogglePhotoMode, handleClosePhotoMode, cinematicHudHidden, photoModeOpen]);
+  }, [handleQuickScreenshot, handleTogglePhotoMode, handleClosePhotoMode, cinematicHudHidden, photoModeOpen, neoJournalOpen]);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -610,8 +639,14 @@ export default function App() {
       engine.setShaderMode('off', false);
     } else if (shadersParam === 'bsl' || shadersParam === 'standard') {
       engine.setShaderMode('standard', false);
-    } else if (shadersParam === '1' || shadersParam === 'true' || shadersParam === 'vibrant' || shadersParam === 'plus') {
+    } else if (shadersParam === 'vibrant' || shadersParam === 'plus') {
       engine.setShaderMode('vibrant', false);
+    } else if (shadersParam === '1' || shadersParam === 'true' || shadersParam === 'neo') {
+      engine.setShaderMode('neo', false);
+    }
+    const gradeParam = parseColorGradeToken(params.get('grade') ?? undefined);
+    if (gradeParam) {
+      engine.setColorGrade(gradeParam, false);
     }
     const weatherParam = params.get('weather');
     if (weatherParam === 'rain' || weatherParam === 'snow') {
@@ -846,6 +881,10 @@ export default function App() {
 
   const handleChangeShaderMode = useCallback((mode: ShaderMode) => {
     engineRef.current?.setShaderMode(mode);
+  }, []);
+
+  const handleChangeColorGrade = useCallback((grade: ColorGradeId) => {
+    engineRef.current?.setColorGrade(grade);
   }, []);
 
   const handleUpdatePlayerSettings = useCallback((patch: Partial<PlayerSettings>) => {
@@ -1143,9 +1182,13 @@ export default function App() {
             weather={hud.weather}
             fov={photoFov}
             cameraView={hud.cameraView}
+            shaderMode={hud.shaderMode}
+            colorGrade={hud.colorGrade}
             onChangeTime={handlePhotoTimeChange}
             onChangeWeather={handlePhotoWeatherChange}
             onChangeFov={handlePhotoFovChange}
+            onChangeShaderMode={handleChangeShaderMode}
+            onChangeColorGrade={handleChangeColorGrade}
             onToggleCameraView={handleToggleCameraView}
             onCapturePhoto={handleQuickScreenshot}
             onClose={handleClosePhotoMode}
@@ -1157,6 +1200,14 @@ export default function App() {
             undoDepth={hud.undoDepth}
             onExecute={handleExecutePaletteAction}
             onClose={() => setCommandPaletteOpen(false)}
+          />
+        )}
+
+        {neoJournalOpen && hud.appState === 'playing' && (
+          <NeoJournalModal
+            hud={hud}
+            onClose={() => setNeoJournalOpen(false)}
+            onOpenPalette={() => setCommandPaletteOpen(true)}
           />
         )}
 

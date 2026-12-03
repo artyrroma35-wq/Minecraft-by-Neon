@@ -159,13 +159,13 @@ export const TitleScreen = memo(function TitleScreen({
           >
             {pickTitleSplash(seedIdx)}
           </span>
-          {/* Iconic v2.0 edition badge */}
+          {/* Iconic v2.1 Neo edition badge */}
           <span
             data-testid="title-v2-badge"
-            className="font-pixel text-[10px] sm:text-xs text-[#fde68a] px-2 py-0.5 border border-[#70b84c] mc-text-shadow absolute left-1 sm:left-0 -bottom-5 whitespace-nowrap"
-            style={{ backgroundColor: 'rgba(18, 24, 32, 0.85)' }}
+            className="font-pixel text-[10px] sm:text-xs text-[#bae6fd] px-2 py-0.5 border border-[#38bdf8] mc-text-shadow absolute left-1 sm:left-0 -bottom-5 whitespace-nowrap"
+            style={{ backgroundColor: 'rgba(12, 20, 32, 0.88)' }}
           >
-            BY NEON v2.0
+            BY NEON · v2.1 NEO
           </span>
         </div>
       </div>
@@ -284,6 +284,14 @@ export const TitleScreen = memo(function TitleScreen({
           </button>
         </div>
 
+        {/* Clean unboxed 1-line preset description */}
+        <p
+          data-testid="title-preset-desc"
+          className="text-[11px] text-white/90 text-center mc-text-shadow leading-tight px-2"
+        >
+          {presetCfg.labelRu}: {presetCfg.descriptionRu}
+        </p>
+
         {/* Custom Seed Input + Curated Preset Switcher */}
         <div className="flex items-stretch gap-2 w-full">
           <label htmlFor="title-seed-input" className="sr-only">
@@ -319,7 +327,7 @@ export const TitleScreen = memo(function TitleScreen({
           Крестовина — ходьба · Свайп — обзор · Копать / Ставить / Прыжок
         </span>
         <span className="hidden sm:inline">
-          WASD Ходьба · Пробел Прыжок · K Палитра v2.0 · F4 Фоторежим · E Инвентарь · M Карта · H Справка · Esc Пауза
+          WASD Ходьба · Пробел Прыжок · J Журнал Neo · K Палитра · F4 Фоторежим · E Инвентарь · M Карта · H Справка
         </span>
       </p>
     </div>

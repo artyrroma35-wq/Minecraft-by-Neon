@@ -7,6 +7,7 @@ import {
   BuildUndoHistory,
   computeBlueprintWorldBlocks,
   computeFillPlatformBlocks,
+  computePyramidBlocks,
   computeSphereBlocks,
   parseBlueprintId,
   parseTerraformingBlock,
@@ -73,8 +74,10 @@ test('parseBlueprintId resolves English and Russian aliases and rejects unknown 
   assert.equal(parseBlueprintId('замок'), 'castle');
   assert.equal(parseBlueprintId('маяк'), 'lighthouse');
   assert.equal(parseBlueprintId('особняк'), 'mansion');
+  assert.equal(parseBlueprintId('пагода'), 'pagoda');
+  assert.equal(parseBlueprintId('обсерватория'), 'observatory');
   assert.equal(parseBlueprintId('castle_unknown'), null);
-  assert.equal(BLUEPRINT_LIST.length, 8);
+  assert.equal(BLUEPRINT_LIST.length, 10);
 });
 
 test('computeBlueprintWorldBlocks places structures ahead of player within valid world height', () => {
@@ -120,4 +123,13 @@ test('v2.0 blueprints (castle, lighthouse, mansion) and WorldEdit /fill + /spher
   const solidSphere = computeSphereBlocks(0, 28, 0, 4, BlockId.Glass, false);
   assert.ok(hollowSphere.length > 40 && hollowSphere.length < solidSphere.length);
   assert.ok(!hollowSphere.some((e) => e.x === 0 && e.y === 28 && e.z === 0));
+
+  const pagoda = computeBlueprintWorldBlocks('pagoda', 0, 26, 0, 0);
+  const observatory = computeBlueprintWorldBlocks('observatory', 0, 26, 0, 0);
+  assert.ok(pagoda.length > 150);
+  assert.ok(observatory.some((b) => b.blockId === BlockId.Glass));
+
+  const solidPyr = computePyramidBlocks(0, 20, 0, 4, BlockId.Sandstone, false);
+  const hollowPyr = computePyramidBlocks(0, 20, 0, 4, BlockId.Sandstone, true);
+  assert.ok(hollowPyr.length > 40 && hollowPyr.length < solidPyr.length);
 });

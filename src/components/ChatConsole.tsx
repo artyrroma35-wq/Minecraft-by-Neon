@@ -11,14 +11,14 @@ interface ChatConsoleProps {
 
 const QUICK_COMMANDS = [
   { label: '/help', cmd: '/help' },
+  { label: 'Пагода', cmd: '/build pagoda' },
+  { label: 'Обсерватория', cmd: '/build observatory' },
+  { label: 'Пирамида', cmd: '/pyramid sandstone 7' },
   { label: 'Замок', cmd: '/build castle' },
-  { label: 'Купол', cmd: '/sphere glass 5 hollow' },
   { label: '/undo', cmd: '/undo' },
-  { label: 'Набор рыцаря', cmd: '/kit knight' },
-  { label: 'Ночное зрение', cmd: '/effect nightvision 120' },
-  { label: 'Прыгучесть', cmd: '/effect jump 60' },
+  { label: 'Золотой LUT', cmd: '/grade golden' },
+  { label: 'Шейдер Neo', cmd: '/shader neo' },
   { label: 'Сводка мира', cmd: '/worldinfo' },
-  { label: 'keepInventory', cmd: '/gamerule keepInventory true' },
 ];
 
 export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsoleProps) {
@@ -68,6 +68,9 @@ export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsolePr
       command === '/build' ||
       command === '/fill' ||
       command === '/sphere' ||
+      command === '/pyramid' ||
+      command === '/shader' ||
+      command === '/grade' ||
       command === '/kit' ||
       command === '/xp' ||
       command === '/summon' ||

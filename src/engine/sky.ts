@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { DimensionId, GraphicsPresetConfig } from '../game/dimensions';
 import { computeNetherAtmosphere, computeSkyAtmosphere } from '../game/graphicsMath';
+import { createShootingStarPool, type ShootingStar, stepShootingStars } from '../game/neoRemaster';
 import { WeatherType } from '../game/weatherSim';
 import { BiomeType } from '../game/world';
 
@@ -53,6 +54,7 @@ const SKY_DOME_FRAG = /* glsl */ `
   uniform vec3 uSunDir;
   uniform float uGlowStrength;
   uniform float uVibrantStrength;
+  uniform float uNeoStrength;
   uniform float uNightFactor;
   uniform float uTime;
   varying vec3 vLocalDir;
@@ -62,11 +64,11 @@ const SKY_DOME_FRAG = /* glsl */ `
     // Smooth Rayleigh vertical gradient from warm/luminous horizon up to rich deep zenith azure
     float up = clamp(dir.y, 0.0, 1.0);
     float horizonCurve = pow(1.0 - up, mix(2.35, 2.85, uVibrantStrength));
-    vec3 richZenith = mix(uZenithColor, uZenithColor * vec3(0.72, 0.90, 1.18), uVibrantStrength);
-    vec3 sky = mix(richZenith, uHorizonColor * mix(1.0, 0.94, uVibrantStrength), horizonCurve);
+    vec3 richZenith = mix(uZenithColor, uZenithColor * vec3(0.72, 0.90, 1.18), min(1.0, uVibrantStrength));
+    vec3 sky = mix(richZenith, uHorizonColor * mix(1.0, 0.94, min(1.0, uVibrantStrength)), horizonCurve);
 
     // Subtle atmospheric horizon warmth without pushing luminance into bloom blowout
-    float horizonBand = exp(-abs(dir.y) * 10.5) * uVibrantStrength;
+    float horizonBand = exp(-abs(dir.y) * 10.5) * min(1.15, uVibrantStrength);
     sky = mix(sky, mix(uHorizonColor, uSunGlowColor, 0.24), horizonBand * 0.28);
 
     // Calibrated double-lobe Mie atmospheric forward-scatter halo around the sun disk
@@ -76,12 +78,17 @@ const SKY_DOME_FRAG = /* glsl */ `
     float tightHalo = pow(sunAmt, 44.0) * (0.42 + uVibrantStrength * 0.14);
     sky += uSunGlowColor * (broadHalo + tightHalo) * uGlowStrength;
 
-    // Subtle high-altitude aurora ribbon at clear night in Шейдеры+
-    if (uVibrantStrength > 0.4 && uNightFactor > 0.2 && dir.y > 0.12) {
-      float ribbon = sin(dir.x * 5.2 + dir.z * 3.8 + uTime * 0.14 + sin(dir.z * 7.0 - uTime * 0.11));
-      float auroraMask = smoothstep(0.55, 0.98, ribbon) * smoothstep(0.12, 0.42, dir.y) * smoothstep(0.85, 0.35, dir.y);
-      vec3 auroraCol = mix(vec3(0.08, 0.55, 0.48), vec3(0.24, 0.36, 0.78), 0.5 + 0.5 * sin(dir.x * 3.0 + uTime * 0.09));
-      sky += auroraCol * auroraMask * uNightFactor * uVibrantStrength * 0.14;
+    // Multi-layered Northern Lights Aurora Curtain at clear night/twilight in Шейдеры+ & Neo 2.0
+    if (uVibrantStrength > 0.4 && uNightFactor > 0.16 && dir.y > 0.10) {
+      float wave1 = sin(dir.x * 5.2 + dir.z * 3.8 + uTime * 0.16 + sin(dir.z * 7.0 - uTime * 0.12));
+      float wave2 = sin(dir.x * 9.5 - dir.z * 6.2 - uTime * 0.22 + cos(dir.x * 4.5 + uTime * 0.1));
+      float ribbon = smoothstep(0.52, 0.98, wave1) * smoothstep(0.10, 0.40, dir.y) * smoothstep(0.86, 0.34, dir.y);
+      float curtain = smoothstep(0.35, 0.96, wave1 * 0.6 + wave2 * 0.4) * smoothstep(0.14, 0.45, dir.y) * smoothstep(0.82, 0.38, dir.y);
+      vec3 emeraldCyan = mix(vec3(0.08, 0.68, 0.56), vec3(0.18, 0.48, 0.92), 0.5 + 0.5 * sin(dir.x * 3.0 + uTime * 0.09));
+      vec3 violetVeil = vec3(0.46, 0.22, 0.88);
+      vec3 auroraCol = mix(emeraldCyan, violetVeil, smoothstep(0.35, 0.72, dir.y) * (0.4 + uNeoStrength * 0.45));
+      float boost = 0.14 + uNeoStrength * 0.16;
+      sky += auroraCol * (ribbon + curtain * uNeoStrength * 0.7) * uNightFactor * min(1.15, uVibrantStrength) * boost;
     }
 
     // Gentle band smoothing below horizon so terrain fog blends invisibly
@@ -103,6 +110,9 @@ export class SkySystem {
   private readonly sunMesh: THREE.Mesh;
   private readonly moonMesh: THREE.Mesh;
   private readonly stars: THREE.Points;
+  private readonly shootingStarPool: ShootingStar[] = createShootingStarPool(6);
+  private readonly shootingStarPositions = new Float32Array(6 * 2 * 3);
+  private readonly shootingStarLines: THREE.LineSegments;
   private readonly cloudsInstanced: THREE.InstancedMesh;
   private readonly cloudData: CloudInstanceData[] = [];
   private readonly cloudMat: THREE.MeshLambertMaterial;
@@ -121,6 +131,7 @@ export class SkySystem {
   twilight = 0;
   private shaderPackEnabled = true;
   private vibrantStrength = 1.0;
+  private neoStrength = 1.0;
   private sunDiskHdrScale = 2.6;
   private skyElapsedTime = 0;
   private cloudUploadAccum = 0;
@@ -179,6 +190,7 @@ export class SkySystem {
         uSunDir: { value: new THREE.Vector3(0.2, 0.9, -0.2).normalize() },
         uGlowStrength: { value: 0.35 },
         uVibrantStrength: { value: 1.0 },
+        uNeoStrength: { value: 1.0 },
         uNightFactor: { value: 0.0 },
         uTime: { value: 0.0 },
       },
@@ -239,6 +251,22 @@ export class SkySystem {
     });
     this.stars = new THREE.Points(starGeo, starMat);
     this.group.add(this.stars);
+
+    // Pooled Neo Night-Sky Shooting Stars (1 draw call, zero GC)
+    const meteorGeo = new THREE.BufferGeometry();
+    meteorGeo.setAttribute('position', new THREE.BufferAttribute(this.shootingStarPositions, 3));
+    const meteorMat = new THREE.LineBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.85,
+      fog: false,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.shootingStarLines = new THREE.LineSegments(meteorGeo, meteorMat);
+    this.shootingStarLines.frustumCulled = false;
+    this.shootingStarLines.visible = false;
+    this.group.add(this.shootingStarLines);
 
     // Single InstancedMesh for up to 54 multi-tier drifting blocky clouds (1 draw call!)
     // Extended with Vibrant Visuals sunlit tops & cool/golden-hour backlit undersides
@@ -346,11 +374,13 @@ export class SkySystem {
     return this.timeOfDay > 0.54 && this.timeOfDay < 0.96;
   }
 
-  setShaderPackState(enabled: boolean, sunDiskHdrScale: number, vibrantStrength = 0): void {
+  setShaderPackState(enabled: boolean, sunDiskHdrScale: number, vibrantStrength = 0, neoStrength = 0): void {
     this.shaderPackEnabled = enabled;
     this.sunDiskHdrScale = sunDiskHdrScale;
     this.vibrantStrength = enabled ? vibrantStrength : 0;
-    this.cloudVibrantUniform.value = this.vibrantStrength;
+    this.neoStrength = enabled ? neoStrength : 0;
+    this.skyDomeMat.uniforms.uNeoStrength.value = this.neoStrength;
+    this.cloudVibrantUniform.value = Math.min(1.15, this.vibrantStrength);
   }
 
   getSunDirection(out: THREE.Vector3): THREE.Vector3 {
@@ -393,6 +423,7 @@ export class SkySystem {
         this.moonMesh.visible = false;
         this.cloudsGroup.visible = false;
         this.stars.visible = false;
+        this.shootingStarLines.visible = false;
         (this.stars.material as THREE.PointsMaterial).opacity = 0;
         (this.skyDomeMat.uniforms.uZenithColor.value as THREE.Color).setRGB(atmo.zenith.r, atmo.zenith.g, atmo.zenith.b);
         (this.skyDomeMat.uniforms.uHorizonColor.value as THREE.Color).setRGB(atmo.horizon.r, atmo.horizon.g, atmo.horizon.b);
@@ -427,6 +458,7 @@ export class SkySystem {
         this.moonMesh.visible = false;
         this.cloudsGroup.visible = false;
         this.stars.visible = true;
+        this.shootingStarLines.visible = false;
         (this.stars.material as THREE.PointsMaterial).opacity = 0.94;
 
         (this.skyDomeMat.uniforms.uZenithColor.value as THREE.Color).setRGB(0.03, 0.02, 0.07);
@@ -593,6 +625,38 @@ export class SkySystem {
       (this.stars.material as THREE.PointsMaterial).opacity = starOpacity;
     }
 
+    // Neo Night-Sky Shooting Stars (zero-GC pooled LineSegments)
+    const nightClear = underwater ? 0 : Math.max(0, 1 - daylight * 1.45) * (1 - this.weatherBlend);
+    stepShootingStars(this.shootingStarPool, dt, nightClear);
+    let anyMeteor = false;
+    for (let i = 0; i < this.shootingStarPool.length; i++) {
+      const m = this.shootingStarPool[i];
+      const off = i * 6;
+      if (m.active && nightClear > 0.15) {
+        anyMeteor = true;
+        const speed = Math.hypot(m.vx, m.vy, m.vz) || 1;
+        const tailScale = m.tailLength / speed;
+        this.shootingStarPositions[off] = m.x;
+        this.shootingStarPositions[off + 1] = m.y;
+        this.shootingStarPositions[off + 2] = m.z;
+        this.shootingStarPositions[off + 3] = m.x - m.vx * tailScale;
+        this.shootingStarPositions[off + 4] = m.y - m.vy * tailScale;
+        this.shootingStarPositions[off + 5] = m.z - m.vz * tailScale;
+      } else {
+        this.shootingStarPositions[off] = 0;
+        this.shootingStarPositions[off + 1] = -9999;
+        this.shootingStarPositions[off + 2] = 0;
+        this.shootingStarPositions[off + 3] = 0;
+        this.shootingStarPositions[off + 4] = -9999;
+        this.shootingStarPositions[off + 5] = 0;
+      }
+    }
+    this.shootingStarLines.visible = anyMeteor;
+    if (anyMeteor) {
+      (this.shootingStarLines.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      (this.shootingStarLines.material as THREE.LineBasicMaterial).opacity = Math.min(0.9, nightClear * 0.95);
+    }
+
     // Drift instanced clouds via 30Hz-throttled direct matrix[12] write (halves GPU uploads with zero stutter!)
     this.cloudsGroup.visible = !underwater && this.activeCloudCount > 0;
     if (this.cloudsGroup.visible && dt > 0) {
@@ -640,6 +704,8 @@ export class SkySystem {
     (this.moonMesh.material as THREE.Material).dispose();
     this.stars.geometry.dispose();
     (this.stars.material as THREE.Material).dispose();
+    this.shootingStarLines.geometry.dispose();
+    (this.shootingStarLines.material as THREE.Material).dispose();
     this.cloudsInstanced.geometry.dispose();
     this.cloudsInstanced.dispose();
     this.cloudMat.dispose();

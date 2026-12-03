@@ -3,6 +3,7 @@ import test from 'node:test';
 import { BlockId } from './blocks';
 import {
   applyAmplifiedRelief,
+  computeNeoArchipelagoHeight,
   computeSkyblockColumnBounds,
   cycleWorldPreset,
   getSkyblockIslandForColumn,
@@ -13,17 +14,27 @@ import {
   SUPERFLAT_SURFACE_Y,
 } from './worldPresets';
 
-test('cycleWorldPreset and parseWorldPresetToken handle all 4 presets and Russian aliases', () => {
+test('cycleWorldPreset and parseWorldPresetToken handle all 5 presets and Russian aliases', () => {
   assert.equal(cycleWorldPreset('default'), 'amplified');
   assert.equal(cycleWorldPreset('amplified'), 'superflat');
   assert.equal(cycleWorldPreset('superflat'), 'skyblock');
-  assert.equal(cycleWorldPreset('skyblock'), 'default');
+  assert.equal(cycleWorldPreset('skyblock'), 'neo_archipelago');
+  assert.equal(cycleWorldPreset('neo_archipelago'), 'default');
 
   assert.equal(parseWorldPresetToken('плоский'), 'superflat');
   assert.equal(parseWorldPresetToken('скайблок'), 'skyblock');
   assert.equal(parseWorldPresetToken('усиленный'), 'amplified');
+  assert.equal(parseWorldPresetToken('архипелаг'), 'neo_archipelago');
+  assert.equal(parseWorldPresetToken('archipelago'), 'neo_archipelago');
   assert.equal(parseWorldPresetToken('unknown'), null);
   assert.equal(normalizeWorldPreset('invalid'), 'default');
+
+  // Starter island at (0,0) in Neo Archipelago is always well above SEA_LEVEL (12)
+  const spawnIslandY = computeNeoArchipelagoHeight(0, 0, 0.2, 0.3, 12, 64);
+  assert.ok(spawnIslandY >= 20 && spawnIslandY <= 58);
+  // Deep lagoon far from origin with negative island noise drops below sea level
+  const lagoonY = computeNeoArchipelagoHeight(120, 120, -0.45, -0.2, 12, 64);
+  assert.ok(lagoonY < 12 && lagoonY >= 4);
 });
 
 test('getSuperflatBlockAtY builds Bedrock -> Stone -> Dirt -> Grass -> Air layers', () => {

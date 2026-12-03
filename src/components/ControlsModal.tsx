@@ -40,22 +40,22 @@ const CONTROL_GROUPS: readonly ControlGroup[] = [
     accent: '#38bdf8',
     entries: [
       { key: 'V / F5', label: 'Вид от 1-го / 3-го лица' },
-      { key: 'K / Ctrl+K', label: 'Командная палитра v2.0 (поиск действий)' },
-      { key: 'F4', label: 'Кинематографичный Фоторежим (солнце, FOV)' },
+      { key: 'J', label: 'Дневник мастерства Neo (8 испытаний)' },
+      { key: 'K / Ctrl+K', label: 'Командная палитра Neo (40 действий)' },
+      { key: 'F4', label: 'Фотостудия Neo (солнце, FOV, LUT, шейдеры)' },
       { key: 'M / B / Z', label: 'Карта мира / Миникарта / Зум' },
-      { key: 'L / H', label: 'Достижения / Справка клавиш' },
       { key: 'F1 / F2 / F3', label: 'Скрыть HUD / Скриншот / Отладка' },
     ],
   },
   {
-    title: 'Чат и слэш-команды (27)',
+    title: 'Чат и слэш-команды (30)',
     accent: '#c084fc',
     entries: [
       { key: 'T или /', label: 'Открыть чат (Tab — автодополнение)' },
-      { key: '/build · /undo', label: '8 построек: house, castle, mansion, lighthouse...' },
-      { key: '/fill · /sphere', label: 'WorldEdit: площадки, расчистка и сферы/купола' },
-      { key: '/kit · /worldinfo', label: 'Наборы (miner/builder/knight/redstone) и сводка' },
-      { key: '/effect · /xp', label: 'Баффы (nightvision, jump, speed...) и опыт' },
+      { key: '/build · /undo', label: '10 чертежей: pagoda, observatory, castle...' },
+      { key: '/fill · /sphere', label: 'WorldEdit: площадки, сферы и /pyramid' },
+      { key: '/shader · /grade', label: 'Шейдеры Neo 2.0 и 4 LUT-цветокоррекции' },
+      { key: '/kit · /effect', label: 'Наборы, баффы статуса и выдача опыта /xp' },
       { key: '/gamerule · /tp', label: 'Правила мира, сложность и телепортация' },
     ],
   },
@@ -76,7 +76,7 @@ export const ControlsModal = memo(function ControlsModal({ onClose }: ControlsMo
           <div>
             <h2 className="font-pixel text-base sm:text-lg text-[#242424]">Управление и команды</h2>
             <p className="text-[11px] text-[#4a4a4a]">
-              Полный справочник клавиш Minecraft by Neon v2.0.0
+              Полный справочник клавиш Minecraft by Neon v2.1.0 Neo
             </p>
           </div>
           <button

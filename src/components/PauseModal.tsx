@@ -417,24 +417,27 @@ export function PauseModal({
           </div>
         </div>
 
-        {/* Graphics Quality Preset & Shaders (ВЫКЛ / BSL / Шейдеры+ Vibrant Visuals) */}
+        {/* Graphics Quality Preset & Shaders (ВЫКЛ / BSL / Vibrant / Neo 2.0) */}
         <div className="flex flex-col gap-1.5 pt-1 border-t border-[#8a8a8a]/50">
           <div className="flex items-center justify-between gap-2">
             <span className="font-pixel text-[11px] text-[#3b3b3b]">Графика и шейдеры</span>
             <span className="text-[10px] font-medium text-[#4a4a4a]">
-              {hud.shaderMode === 'vibrant'
-                ? 'Vibrant Visuals'
-                : hud.shaderMode === 'standard'
-                  ? 'BSL Classic'
-                  : 'Без шейдеров'}
+              {hud.shaderMode === 'neo'
+                ? 'Neo 2.0 Cinema'
+                : hud.shaderMode === 'vibrant'
+                  ? 'Vibrant Visuals'
+                  : hud.shaderMode === 'standard'
+                    ? 'BSL Classic'
+                    : 'Без шейдеров'}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5" data-testid="shader-mode-selector">
+          <div className="grid grid-cols-4 gap-1.5" data-testid="shader-mode-selector">
             {(
               [
                 ['off', 'ВЫКЛ'],
                 ['standard', 'BSL'],
-                ['vibrant', 'Шейдеры+'],
+                ['vibrant', 'Vibrant'],
+                ['neo', 'Neo 2.0'],
               ] as const
             ).map(([m, label]) => (
               <button
@@ -443,7 +446,7 @@ export function PauseModal({
                 onClick={() => onChangeShaderMode(m)}
                 aria-pressed={hud.shaderMode === m}
                 data-testid={`shader-mode-${m}`}
-                className={`${hud.shaderMode === m ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-2 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+                className={`${hud.shaderMode === m ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-1.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
               >
                 {label}
               </button>

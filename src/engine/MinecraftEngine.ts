@@ -62,6 +62,7 @@ import {
   BuildUndoHistory,
   computeBlueprintWorldBlocks,
   computeFillPlatformBlocks,
+  computePyramidBlocks,
   computeSphereBlocks,
   resolvePickBlockAction,
   STRUCTURE_BLUEPRINTS,
@@ -263,8 +264,22 @@ import {
   WardenAcousticState,
   WorldWaypoint,
 } from '../game/expansions';
-import { tItemName, tMob } from '../game/i18n';
+import { tBiome, tItemName, tMob } from '../game/i18n';
 import { ChatMessage } from '../game/multiplayerProtocol';
+import {
+  applyColorGradeToShaderParams,
+  type ColorGradeId,
+  getColorGradeConfig,
+  normalizeColorGrade,
+} from '../game/neoRemaster';
+import {
+  createNeoCombatState,
+  evaluateAerialCrit,
+  type NeoCombatState,
+  registerCombatHit,
+  stepNeoCombat,
+} from '../game/neoCombat';
+import { evaluateNeoJournal } from '../game/neoQuests';
 
 export type GameMode = 'survival' | 'creative';
 export type AppState =
@@ -299,6 +314,14 @@ export interface HudSnapshot {
   graphicsQuality: GraphicsQuality;
   shaderPackEnabled: boolean;
   shaderMode: ShaderMode;
+  colorGrade: ColorGradeId;
+  handheldLightLabel: string;
+  comboStreak: number;
+  comboBestStreak: number;
+  comboLastCrit: boolean;
+  structuresBuilt: number;
+  biomesVisitedCount: number;
+  biomeBannerRu: string | null;
   seed: string;
   hp: number;
   maxHp: number;
@@ -489,8 +512,18 @@ export class MinecraftEngine {
   private readonly postPipeline: ShaderPostPipeline;
   private readonly atmosphereParticles: BiomeAtmosphereSystem;
   private readonly distantHorizons: DistantHorizonsSystem;
-  private shaderMode: ShaderMode = 'vibrant';
+  private shaderMode: ShaderMode = 'neo';
+  private colorGrade: ColorGradeId = 'neo';
   private shaderPackEnabled = true;
+  private handheldLightLabel = '';
+  private structuresBuilt = 0;
+  private readonly biomesVisited = new Set<BiomeType>();
+  private lastVisitedBiome: BiomeType | null = null;
+  private biomeBannerRu: string | null = null;
+  private biomeBannerTimer = 0;
+  private neoCombat: NeoCombatState = createNeoCombatState();
+  private readonly completedNeoChallenges = new Set<string>();
+  private neoJournalCheckAccum = 0;
   private lastShadowUpdateMs = 0;
   private lastShadowX = NaN;
   private lastShadowY = NaN;
@@ -2146,6 +2179,9 @@ export class MinecraftEngine {
       buildStructure: (blueprint) => this.buildStructure(blueprint),
       fillRegion: (blockId, radius) => this.fillRegion(blockId, radius),
       buildSphere: (blockId, radius, hollow) => this.buildSphere(blockId, radius, hollow),
+      buildPyramid: (blockId, radius, hollow) => this.buildPyramid(blockId, radius, hollow),
+      setShaderMode: (mode) => this.setShaderMode(mode, true),
+      setColorGrade: (grade) => this.setColorGrade(grade, true),
       grantStarterKit: (kitId) => this.grantStarterKit(kitId),
       getWorldInfoSummary: () => this.getWorldInfoSummary(),
       undoLastBuild: () => this.undoLastBuild(),
@@ -2244,7 +2280,13 @@ export class MinecraftEngine {
       this.player.yaw,
     );
     const meta = STRUCTURE_BLUEPRINTS[blueprintId];
-    return this.applyBatchVoxelEdits(edits, `Построено: ${meta.labelRu}`);
+    const placed = this.applyBatchVoxelEdits(edits, `Построено: ${meta.labelRu}`);
+    if (placed > 0) {
+      this.structuresBuilt++;
+      this.checkNeoJournalCompletions();
+      this.emitHud(true);
+    }
+    return placed;
   }
 
   fillRegion(blockId: BlockId, radius: number): number {
@@ -2263,7 +2305,32 @@ export class MinecraftEngine {
       hollow,
     );
     const label = hollow ? `Купол R=${radius}` : `Сфера R=${radius}`;
-    return this.applyBatchVoxelEdits(edits, label);
+    const placed = this.applyBatchVoxelEdits(edits, label);
+    if (placed > 0) {
+      this.structuresBuilt++;
+      this.checkNeoJournalCompletions();
+      this.emitHud(true);
+    }
+    return placed;
+  }
+
+  buildPyramid(blockId: BlockId, radius: number, hollow: boolean): number {
+    const edits = computePyramidBlocks(
+      this.player.x,
+      this.player.y,
+      this.player.z,
+      radius,
+      blockId,
+      hollow,
+    );
+    const label = hollow ? `Полая пирамида R=${radius}` : `Пирамида R=${radius}`;
+    const placed = this.applyBatchVoxelEdits(edits, label);
+    if (placed > 0) {
+      this.structuresBuilt++;
+      this.checkNeoJournalCompletions();
+      this.emitHud(true);
+    }
+    return placed;
   }
 
   grantStarterKit(kitId: StarterKitId): number {
@@ -2553,7 +2620,7 @@ export class MinecraftEngine {
     const enabled = mode !== 'off';
     this.shaderPackEnabled = enabled;
     this.shaderPackUniform.value = enabled ? 1.0 : 0.0;
-    this.vibrantStrengthUniform.value = mode === 'vibrant' ? 1.0 : 0.0;
+    this.vibrantStrengthUniform.value = mode === 'vibrant' || mode === 'neo' ? 1.0 : 0.0;
     this.postPipeline.setEnabled(enabled);
     if (!enabled) {
       this.causticsIntensityUniform.value = 0;
@@ -2565,23 +2632,55 @@ export class MinecraftEngine {
       this.opaqueMaterial.emissiveIntensity = 1.15;
       this.cutoutMaterial.emissiveIntensity = 1.05;
       this.renderer.toneMappingExposure = 1.08;
-      this.sky.setShaderPackState(false, 1.0, 0);
+      this.sky.setShaderPackState(false, 1.0, 0, 0);
     }
     this.syncDocumentState();
     if (notify) {
       const label =
-        mode === 'vibrant'
-          ? 'Шейдеры+: Vibrant Visuals ВКЛ'
-          : mode === 'standard'
-            ? 'Шейдеры: BSL ВКЛ'
-            : 'Шейдеры: ВЫКЛ';
+        mode === 'neo'
+          ? 'Шейдеры Neo 2.0 ВКЛ'
+          : mode === 'vibrant'
+            ? 'Шейдеры+: Vibrant Visuals ВКЛ'
+            : mode === 'standard'
+              ? 'Шейдеры: BSL ВКЛ'
+              : 'Шейдеры: ВЫКЛ';
       this.showToast(label);
       this.emitHud(true);
     }
   }
 
+  setColorGrade(grade: ColorGradeId, notify = true): void {
+    this.colorGrade = normalizeColorGrade(grade);
+    const cfg = getColorGradeConfig(this.colorGrade);
+    if (notify) {
+      this.showToast(`Цветокоррекция: ${cfg.labelRu}`);
+    }
+    this.emitHud(true);
+  }
+
+  private checkNeoJournalCompletions(): void {
+    const summary = evaluateNeoJournal({
+      blocksMined: this.blocksMined,
+      blocksPlaced: this.blocksPlaced,
+      mobsDefeated: this.mobsDefeated,
+      distanceMeters: this.worldStats.distanceWalked,
+      biomesVisitedCount: this.biomesVisited.size,
+      structuresBuilt: this.structuresBuilt,
+      bestComboStreak: this.neoCombat.bestStreak,
+      advancementsUnlocked: this.unlockedAdvancements.size,
+    });
+    for (const ch of summary.challenges) {
+      if (ch.completed && !this.completedNeoChallenges.has(ch.id)) {
+        this.completedNeoChallenges.add(ch.id);
+        this.xpLevel += ch.rewardXpLevels;
+        this.sound.playAdvancement();
+        this.showToast(`Испытание Neo: ${ch.titleRu} (+${ch.rewardXpLevels} ур. опыта)`);
+      }
+    }
+  }
+
   setShaderPackEnabled(enabled: boolean, notify = true): void {
-    this.setShaderMode(enabled ? 'vibrant' : 'off', notify);
+    this.setShaderMode(enabled ? 'neo' : 'off', notify);
   }
 
   toggleShaderPack(): void {
@@ -2970,6 +3069,14 @@ export class MinecraftEngine {
     this.blocksMined = 0;
     this.blocksPlaced = 0;
     this.mobsDefeated = 0;
+    this.structuresBuilt = 0;
+    this.biomesVisited.clear();
+    this.biomesVisited.add(this.world.getBiomeAt(Math.floor(spawn.x), Math.floor(spawn.z)));
+    this.lastVisitedBiome = this.world.getBiomeAt(Math.floor(spawn.x), Math.floor(spawn.z));
+    this.biomeBannerRu = null;
+    this.biomeBannerTimer = 0;
+    this.neoCombat = createNeoCombatState();
+    this.completedNeoChallenges.clear();
     this.gameRules = createDefaultGameRules();
     this.worldStats = createDefaultPersistedStats();
     if (geoProfile?.syncEnvironment && geoProfile.environment) {
@@ -3056,6 +3163,10 @@ export class MinecraftEngine {
       mode: this.mode,
       difficulty: this.difficulty,
       worldPreset: this.worldPreset,
+      colorGrade: this.colorGrade,
+      structuresBuilt: this.structuresBuilt,
+      biomesVisited: Array.from(this.biomesVisited),
+      bestComboStreak: this.neoCombat.bestStreak,
       player: {
         x: this.player.x,
         y: this.player.y,
@@ -3144,6 +3255,14 @@ export class MinecraftEngine {
       this.blocksMined = data.blocksMined ?? 0;
       this.blocksPlaced = data.blocksPlaced ?? 0;
       this.mobsDefeated = data.mobsDefeated ?? 0;
+      this.structuresBuilt = data.structuresBuilt ?? 0;
+      this.colorGrade = normalizeColorGrade(data.colorGrade);
+      this.biomesVisited.clear();
+      if (Array.isArray(data.biomesVisited)) {
+        for (const b of data.biomesVisited) this.biomesVisited.add(b);
+      }
+      this.neoCombat = createNeoCombatState();
+      this.neoCombat.bestStreak = Math.max(0, data.bestComboStreak ?? 0);
       this.gameRules = normalizeGameRules(data.gameRules);
       this.worldStats = normalizePersistedStats(data.stats);
       if (Array.isArray(data.beacons)) {
@@ -3827,14 +3946,22 @@ export class MinecraftEngine {
     );
     if (!hitMob) return;
 
-    const isFallingCrit = !this.player.onGround && !this.player.inWater && this.player.vy < -0.6 && chargeMult > 0.85;
+    const aerial = evaluateAerialCrit(
+      this.player.vy,
+      this.player.onGround,
+      this.player.inWater,
+      false,
+    );
+    const isFallingCrit = aerial.isCrit && chargeMult > 0.85;
     const sharpnessBonus = getSharpnessBonusDamage(heldStack);
     const { damage: rawDmg, critical } = computeAttackDamage(heldId, isFallingCrit, sharpnessBonus);
-    const dmg = Math.max(1, Math.round(rawDmg * chargeMult));
+    const baseChargeDmg = Math.max(1, Math.round(rawDmg * chargeMult));
+    const comboHit = registerCombatHit(this.neoCombat, baseChargeDmg, critical, hitMob.hp <= baseChargeDmg);
+    const dmg = comboHit.finalDamage;
     const killed = this.mobs.damageMob(hitMob, dmg, this.player.x, this.player.z);
     this.wearSelectedSlotDurability(1);
     this.sound.playHurt();
-    this.hitstopTimer = critical ? 0.055 : 0.04;
+    this.hitstopTimer = Math.max(critical ? 0.055 : 0.04, comboHit.hitstop);
     this.hitMarkerTimer = critical ? 0.30 : 0.22;
     this.hitMarkerCrit = critical;
     this.lastHitMobId = killed ? null : hitMob.id;
@@ -3842,7 +3969,7 @@ export class MinecraftEngine {
     this.cameraTrauma = Math.min(1, this.cameraTrauma + (critical ? 0.24 : 0.16));
     this.spawnParticles(hitMob.x, hitMob.y + 0.9, hitMob.z, critical ? '#ffe066' : '#e04a4a', killed ? 18 : critical ? 12 : 7);
     if (critical) {
-      this.showToast(`Критический удар! (-${dmg})`);
+      this.showToast(`Критический удар! (-${dmg}${comboHit.streak >= 2 ? ` · ${comboHit.streak}×` : ''})`);
     }
     this.emitHud(true);
 
@@ -5260,7 +5387,7 @@ export class MinecraftEngine {
   }
 
   private updateDynamicLight(dt: number): void {
-    this.explosionLightSystem.updateDynamicLight({
+    this.handheldLightLabel = this.explosionLightSystem.updateDynamicLight({
       dt,
       nowMs: performance.now(),
       activePlay: this.appState === 'playing',
@@ -6356,8 +6483,34 @@ export class MinecraftEngine {
       }
     }
 
-    // Update sky/Nether/End atmosphere, BSL shaderpack post-processing & biome particles, weather, torch light, etc.
+    // Update sky/Nether/End atmosphere, Neo 2.0 shaderpack post-processing & biome particles, weather, torch light, etc.
     const currentBiome = this.world.getBiomeAt(Math.floor(this.player.x), Math.floor(this.player.z));
+    stepNeoCombat(this.neoCombat, dt);
+    if (this.biomeBannerTimer > 0) {
+      this.biomeBannerTimer = Math.max(0, this.biomeBannerTimer - dt);
+      if (this.biomeBannerTimer === 0) {
+        this.biomeBannerRu = null;
+      }
+    }
+    if (activePlay) {
+      if (this.lastVisitedBiome === null) {
+        this.lastVisitedBiome = currentBiome;
+        this.biomesVisited.add(currentBiome);
+      } else if (currentBiome !== this.lastVisitedBiome) {
+        this.lastVisitedBiome = currentBiome;
+        const isNewDiscovery = !this.biomesVisited.has(currentBiome);
+        this.biomesVisited.add(currentBiome);
+        if (isNewDiscovery) {
+          this.biomeBannerRu = tBiome(currentBiome);
+          this.biomeBannerTimer = 3.2;
+        }
+      }
+      this.neoJournalCheckAccum += dt;
+      if (this.neoJournalCheckAccum >= 1.5) {
+        this.neoJournalCheckAccum = 0;
+        this.checkNeoJournalCompletions();
+      }
+    }
     this.sky.update(
       dt,
       this.player.x,
@@ -6584,7 +6737,7 @@ export class MinecraftEngine {
     biome: BiomeType,
     underwater: boolean,
   ): void {
-    const params = computeShaderPackParams({
+    const rawParams = computeShaderPackParams({
       enabled: this.shaderPackEnabled,
       mode: this.shaderMode,
       quality: this.graphicsQuality,
@@ -6594,6 +6747,7 @@ export class MinecraftEngine {
       weatherBlend: this.dimension === 'overworld' ? this.sky.weatherBlend : 0,
       underwater,
     });
+    const params = applyColorGradeToShaderParams(rawParams, this.colorGrade);
 
     this.shaderPackUniform.value = params.enabled ? 1.0 : 0.0;
     this.vibrantStrengthUniform.value = params.vibrantStrength;
@@ -6625,7 +6779,7 @@ export class MinecraftEngine {
     );
     this.opaqueMaterial.emissiveIntensity = params.emissiveBoost;
     this.cutoutMaterial.emissiveIntensity = params.enabled ? Math.min(2.0, params.emissiveBoost * 0.88) : 1.05;
-    this.sky.setShaderPackState(params.enabled, params.sunDiskHdrScale, params.vibrantStrength);
+    this.sky.setShaderPackState(params.enabled, params.sunDiskHdrScale, params.vibrantStrength, params.neoStrength);
 
     // Project Sun direction into screen UV space for radial Volumetric God Rays & Foliage SSS
     this.camera.updateMatrixWorld();
@@ -6697,7 +6851,7 @@ export class MinecraftEngine {
         ? this.statusEffects.map((e) => `${e.id}:${Math.ceil(e.remainingSec)}`).join(',')
         : '';
 
-    const sig = `${this.appState}|${this.mode}|${this.difficulty}|${this.dimension}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockSig}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}|${this.unlockedAdvancements.size}`;
+    const sig = `${this.appState}|${this.mode}|${this.difficulty}|${this.dimension}|${this.shaderMode}|${this.colorGrade}|${this.handheldLightLabel}|${this.neoCombat.streak}:${this.neoCombat.bestStreak}|${this.structuresBuilt}|${this.biomesVisited.size}|${this.biomeBannerRu ?? ''}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockSig}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}|${this.unlockedAdvancements.size}`;
 
     // Skip React re-render completely on periodic 10Hz ticks when zero visible HUD fields changed!
     if (!immediate && sig === this.lastHudSignature) {
@@ -6753,6 +6907,14 @@ export class MinecraftEngine {
       graphicsQuality: this.graphicsQuality,
       shaderPackEnabled: this.shaderPackEnabled,
       shaderMode: this.shaderMode,
+      colorGrade: this.colorGrade,
+      handheldLightLabel: this.handheldLightLabel,
+      comboStreak: this.neoCombat.streak,
+      comboBestStreak: this.neoCombat.bestStreak,
+      comboLastCrit: this.neoCombat.lastCrit,
+      structuresBuilt: this.structuresBuilt,
+      biomesVisitedCount: this.biomesVisited.size,
+      biomeBannerRu: this.biomeBannerRu,
       seed: this.world.seed,
       hp: hpR,
       maxHp: this.maxHp,

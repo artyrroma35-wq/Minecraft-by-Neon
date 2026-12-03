@@ -7,6 +7,8 @@ import { GAME_RULES_META, type GameRuleId } from '../../game/gamerules';
 import { tEffect, tItemName, tMob } from '../../game/i18n';
 import { STARTER_KITS, type StarterKitId } from '../../game/kits';
 import type { ChatMessage } from '../../game/multiplayerProtocol';
+import { type ColorGradeId, getColorGradeConfig } from '../../game/neoRemaster';
+import type { ShaderMode } from '../../game/shaderPack';
 import type { DimensionId } from '../../game/world';
 import type { WeatherType } from '../sky';
 import type { MobKind } from '../mobs';
@@ -57,6 +59,9 @@ export interface ChatCommandContext {
   buildStructure?(blueprint: BlueprintId): number;
   fillRegion?(blockId: BlockId, radius: number): number;
   buildSphere?(blockId: BlockId, radius: number, hollow: boolean): number;
+  buildPyramid?(blockId: BlockId, radius: number, hollow: boolean): number;
+  setShaderMode?(mode: ShaderMode): void;
+  setColorGrade?(grade: ColorGradeId): void;
   grantStarterKit?(kitId: StarterKitId): number;
   getWorldInfoSummary?(): string;
   undoLastBuild?(): { label: string; restored: number } | null;
@@ -97,7 +102,7 @@ export class ChatCommandSystem {
     switch (parsed.type) {
       case 'help':
         ctx.pushSystemChat(
-          'Команды v2.0: /build (8 чертежей) | /fill | /sphere | /undo | /kit | /worldinfo | /effect | /xp | /gamerule | /difficulty | /gamemode | /tp | /give | /time | /weather | /dim | /waypoint | /locate | /heal | /seed | /spawn | /clear',
+          'Команды v2.1 Neo: /build (10 чертежей) | /fill | /sphere | /pyramid | /shader | /grade | /undo | /kit | /worldinfo | /effect | /xp | /gamerule | /difficulty | /gamemode | /tp | /give | /time | /weather | /dim | /waypoint | /locate | /heal | /seed | /spawn | /clear',
         );
         return true;
 
@@ -205,6 +210,36 @@ export class ChatCommandSystem {
         ctx.pushSystemChat(
           `${kind} из «${tItemName(parsed.blockId)}» R=${parsed.radius}: изменено ${changed} блоков. Отмена: /undo или Ctrl+Z.`,
         );
+        return true;
+      }
+
+      case 'pyramid': {
+        const changed = ctx.buildPyramid?.(parsed.blockId, parsed.radius, parsed.hollow) ?? 0;
+        const kind = parsed.hollow ? 'Полая пирамида' : 'Пирамида';
+        ctx.pushSystemChat(
+          `${kind} из «${tItemName(parsed.blockId)}» R=${parsed.radius}: изменено ${changed} блоков. Отмена: /undo или Ctrl+Z.`,
+        );
+        return true;
+      }
+
+      case 'shader': {
+        ctx.setShaderMode?.(parsed.mode);
+        const label =
+          parsed.mode === 'neo'
+            ? 'Шейдеры Neo 2.0'
+            : parsed.mode === 'vibrant'
+              ? 'Шейдеры+ (Vibrant)'
+              : parsed.mode === 'standard'
+                ? 'BSL (Стандарт)'
+                : 'Выключены';
+        ctx.pushSystemChat(`Шейдерный движок: ${label}`);
+        return true;
+      }
+
+      case 'grade': {
+        ctx.setColorGrade?.(parsed.grade);
+        const cfg = getColorGradeConfig(parsed.grade);
+        ctx.pushSystemChat(`Кинематографический LUT-фильтр: ${cfg.labelRu}`);
         return true;
       }
 
