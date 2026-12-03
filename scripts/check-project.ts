@@ -1,84 +1,159 @@
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { SLASH_COMMANDS } from '../src/core/commands';
+import { gzipSync } from 'node:zlib';
 
-const ROOT = process.cwd();
+const MAX_WORKER_BYTES = 133_120; // 130 KB
+const MAX_INDEX_BYTES = 696_320; // 680 KB
 
-function runStage(label: string, cmd: string): void {
-  console.log(`\n[CI] ${label}...`);
-  execSync(cmd, { stdio: 'inherit', cwd: ROOT });
+function runStep(title: string, command: string): void {
+  console.log(`\n▶ ${title}`);
+  execSync(command, { stdio: 'inherit' });
 }
 
-function assertIncludes(fileRel: string, needle: string, label: string): void {
-  const full = path.join(ROOT, fileRel);
-  const content = fs.readFileSync(full, 'utf8');
-  if (!content.includes(needle)) {
-    throw new Error(`[CI FAIL] Missing ${label} ("${needle}") in ${fileRel}`);
+function verifyPwaAndSeoAssets(expectedVersion: string): void {
+  const manifestPath = path.resolve('public/manifest.webmanifest');
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error('public/manifest.webmanifest is missing');
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+  for (const key of ['id', 'name', 'short_name', 'start_url', 'scope', 'display']) {
+    if (typeof manifest[key] !== 'string' || String(manifest[key]).trim().length === 0) {
+      throw new Error(`public/manifest.webmanifest is missing required string field "${key}"`);
+    }
+  }
+
+  const swPath = path.resolve('public/sw.js');
+  if (!fs.existsSync(swPath)) {
+    throw new Error('public/sw.js is missing');
+  }
+  const swContent = fs.readFileSync(swPath, 'utf8');
+  if (!swContent.includes(`v${expectedVersion}`)) {
+    throw new Error(`public/sw.js CACHE_NAME is out of sync with package.json (v${expectedVersion})`);
+  }
+
+  const robotsPath = path.resolve('public/robots.txt');
+  if (!fs.existsSync(robotsPath)) {
+    throw new Error('public/robots.txt is missing');
+  }
+  const robotsContent = fs.readFileSync(robotsPath, 'utf8');
+  if (!/User-agent:\s*\*/i.test(robotsContent)) {
+    throw new Error('public/robots.txt is missing User-agent directive');
   }
 }
 
-function checkNoBackdropBlurInSrc(): void {
-  const walk = (dir: string) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(full);
-      } else if (/\.(ts|tsx|css)$/.test(entry.name)) {
-        const text = fs.readFileSync(full, 'utf8');
-        if (/backdrop-blur|backdrop-filter/i.test(text)) {
-          throw new Error(`[CI FAIL] Forbidden backdrop-filter/backdrop-blur found in ${path.relative(ROOT, full)}`);
-        }
+function verifyMarkdownLocalLinks(files: string[]): number {
+  let checked = 0;
+  const linkPattern = /!?\[[^\]]*\]\(([^)]+)\)/g;
+  for (const file of files) {
+    const absFile = path.resolve(file);
+    if (!fs.existsSync(absFile)) continue;
+    const content = fs.readFileSync(absFile, 'utf8');
+    let match: RegExpExecArray | null;
+    while ((match = linkPattern.exec(content)) !== null) {
+      const target = match[1].split('#')[0].split('?')[0].trim();
+      if (!target || /^(https?:|mailto:|data:)/i.test(target)) continue;
+      const resolved = path.resolve(path.dirname(absFile), target);
+      if (!fs.existsSync(resolved)) {
+        throw new Error(`Broken local link in ${file}: "${target}" does not exist on disk`);
+      }
+      checked++;
+    }
+  }
+  return checked;
+}
+
+function verifyBuildBudgetsAndHygiene(): void {
+  console.log('\n▶ Checking production bundle budgets, PWA manifest, docs links & public/ hygiene');
+  const distAssetsDir = path.resolve('dist/assets');
+  const assets = fs.readdirSync(distAssetsDir);
+  const workerFile = assets.find((f) => f.startsWith('chunkWorker-') && f.endsWith('.js'));
+  const indexFile = assets.find((f) => f.startsWith('index-') && f.endsWith('.js'));
+
+  if (!workerFile) throw new Error('chunkWorker-*.js bundle is missing from dist/assets');
+  if (!indexFile) throw new Error('index-*.js bundle is missing from dist/assets');
+
+  const workerRaw = fs.readFileSync(path.join(distAssetsDir, workerFile));
+  const indexRaw = fs.readFileSync(path.join(distAssetsDir, indexFile));
+  const workerBytes = workerRaw.length;
+  const indexBytes = indexRaw.length;
+  const workerGzipKb = (gzipSync(workerRaw).length / 1024).toFixed(1);
+  const indexGzipKb = (gzipSync(indexRaw).length / 1024).toFixed(1);
+
+  console.log(
+    `  • ${workerFile}: ${(workerBytes / 1024).toFixed(1)} KB (${workerGzipKb} KB gzip, budget <= ${(MAX_WORKER_BYTES / 1024).toFixed(0)} KB)`,
+  );
+  console.log(
+    `  • ${indexFile}: ${(indexBytes / 1024).toFixed(1)} KB (${indexGzipKb} KB gzip, budget <= ${(MAX_INDEX_BYTES / 1024).toFixed(0)} KB)`,
+  );
+
+  if (workerBytes > MAX_WORKER_BYTES) {
+    throw new Error(`chunkWorker exceeded budget (${workerBytes} > ${MAX_WORKER_BYTES} bytes)`);
+  }
+  if (indexBytes > MAX_INDEX_BYTES) {
+    throw new Error(`index bundle exceeded budget (${indexBytes} > ${MAX_INDEX_BYTES} bytes)`);
+  }
+
+  const indexHtml = fs.readFileSync(path.resolve('dist/index.html'), 'utf8');
+  if (/vendor-firebase|vendor-maps/.test(indexHtml)) {
+    throw new Error('Firebase or Google Maps vendor chunks are eagerly preloaded in dist/index.html');
+  }
+
+  const publicDir = path.resolve('public');
+  if (fs.existsSync(publicDir)) {
+    const publicFiles = fs.readdirSync(publicDir, { recursive: true });
+    for (const file of publicFiles) {
+      const name = String(file);
+      if (/Screenshot_|\.(jpg|jpeg|png|html|htm)$/i.test(name)) {
+        throw new Error(`Unexpected screenshot, HTML, or stray image in public/: ${name}`);
       }
     }
-  };
-  walk(path.join(ROOT, 'src'));
-}
+  }
 
-function checkBundleBudgets(): void {
-  const assetsDir = path.join(ROOT, 'dist', 'assets');
-  const files = fs.readdirSync(assetsDir);
-  for (const file of files) {
-    if (!file.endsWith('.js')) continue;
-    const kb = fs.statSync(path.join(assetsDir, file)).size / 1024;
-    if (file.startsWith('chunkWorker') && kb > 130) {
-      throw new Error(`[CI FAIL] chunkWorker exceeds 130 KB budget (${kb.toFixed(1)} KB)`);
+  const checkedLinks = verifyMarkdownLocalLinks(['README.md', 'README.en.md']);
+
+  // Enforce version parity across package.json, CHANGELOG.md, sw.js, README.md, README.en.md, and DebugOverlay.tsx
+  const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as { version: string };
+  verifyPwaAndSeoAssets(pkg.version);
+  const changelog = fs.readFileSync(path.resolve('CHANGELOG.md'), 'utf8');
+  const debugOverlay = fs.readFileSync(path.resolve('src/components/DebugOverlay.tsx'), 'utf8');
+  const readmeRu = fs.readFileSync(path.resolve('README.md'), 'utf8');
+  const readmeEn = fs.readFileSync(path.resolve('README.en.md'), 'utf8');
+  if (!changelog.includes(`## [${pkg.version}]`)) {
+    throw new Error(`CHANGELOG.md is missing top release entry for v${pkg.version}`);
+  }
+  if (!debugOverlay.includes(`v${pkg.version}`)) {
+    throw new Error(`DebugOverlay.tsx version banner is out of sync with package.json (v${pkg.version})`);
+  }
+  if (!readmeRu.includes(`v${pkg.version}`) || !readmeEn.includes(`v${pkg.version}`)) {
+    throw new Error(`README.md or README.en.md is out of sync with package.json (v${pkg.version})`);
+  }
+
+  // Enforce slash-command catalog parity against README.md and README.en.md
+  const debugHudSrc = fs.readFileSync(path.resolve('src/game/debugHud.ts'), 'utf8');
+  const catalogMatches = [...debugHudSrc.matchAll(/command:\s*'(\/[a-z]+)'/g)].map((m) => m[1]);
+  for (const cmd of catalogMatches) {
+    if (!readmeRu.includes(cmd)) {
+      throw new Error(`README.md is missing documented slash command "${cmd}" from SLASH_COMMAND_CATALOG`);
     }
-    if (file.startsWith('index-') && kb > 680) {
-      throw new Error(`[CI FAIL] Main index chunk exceeds 680 KB budget (${kb.toFixed(1)} KB)`);
+    if (!readmeEn.includes(cmd)) {
+      throw new Error(`README.en.md is missing documented slash command "${cmd}" from SLASH_COMMAND_CATALOG`);
     }
   }
+
+  console.log(
+    `  ✓ Bundle budgets, PWA manifest + sw.js + robots.txt, ${checkedLinks} README links, ${catalogMatches.length} slash commands, lazy loading, public/ hygiene, and v${pkg.version} parity passed!`,
+  );
 }
 
-try {
-  runStage('1/6 TypeScript strict check', 'npm run lint');
-  runStage('2/6 Unit & Server integration tests', 'npm test');
-  runStage('3/6 Firestore security rules lint', 'npm run lint:rules');
-  runStage('4/6 Voxel engine performance benchmark', 'npm run bench');
-  runStage('5/6 Production Vite build', 'npm run build');
-
-  console.log('\n[CI] 6/6 Bundle budgets, v5.0.0 parity & 20 slash-command checks...');
-  checkBundleBudgets();
-  checkNoBackdropBlurInSrc();
-
-  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version: string };
-  if (pkg.version !== '5.0.0') {
-    throw new Error(`[CI FAIL] package.json version must be 5.0.0, got ${pkg.version}`);
-  }
-
-  assertIncludes('public/sw.js', 'v5.0.0', 'SW cache version');
-  assertIncludes('src/ui/OverlayModals.tsx', "APP_VERSION = '5.0.0'", 'OverlayModals version');
-  assertIncludes('CHANGELOG.md', '## [5.0.0]', 'CHANGELOG v5.0.0 entry');
-  assertIncludes('README.md', '5.0.0', 'README.md version');
-  assertIncludes('README.en.md', '5.0.0', 'README.en.md version');
-
-  for (const entry of SLASH_COMMANDS) {
-    assertIncludes('README.md', entry.command, `README.md slash command ${entry.command}`);
-    assertIncludes('README.en.md', entry.command, `README.en.md slash command ${entry.command}`);
-  }
-
-  console.log('\n✅ ALL 6/6 vNEON 5.0 QUALITY GATES PASSED!');
-} catch (err) {
-  console.error('\n❌ Quality gate failed:', err instanceof Error ? err.message : err);
-  process.exit(1);
+function main(): void {
+  runStep('1/6 TypeScript Typecheck', 'npm run lint');
+  runStep('2/6 Unit & Live HTTP/WS Integration Tests', 'npm test');
+  runStep('3/6 Firestore Security Rules Lint', 'npm run lint:rules');
+  runStep('4/6 Voxel Engine Benchmark', 'npm run bench');
+  runStep('5/6 Production Vite Build', 'npm run build');
+  verifyBuildBudgetsAndHygiene();
+  console.log('\n✅ All 6/6 Minecraft by Neon project checks passed!\n');
 }
+
+main();

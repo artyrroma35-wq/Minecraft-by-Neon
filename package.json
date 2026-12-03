@@ -1,8 +1,8 @@
 {
   "name": "minecraft",
-  "description": "Ground-up 3D Voxel Sandbox & Action-RPG Remake (vNeon 5.0) built with Three.js, React, TypeScript, Web Workers, Smooth-AO + 3D Light Mesher, 4 Hero Classes, 4-Skill Combat, Living World Events, and WebSocket Co-op.",
+  "description": "3D voxel sandbox in the browser built with Three.js, React, TypeScript, Web Workers, Neo 2.0 shaders, LUT color grading, Distant Horizons LODs, and WebSocket multiplayer.",
   "private": true,
-  "version": "5.0.0",
+  "version": "2.1.0",
   "license": "MIT",
   "homepage": "https://minecraft-by-neon.ai.studio",
   "repository": {
@@ -22,7 +22,7 @@
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "lint:rules": "eslint firestore.rules",
-    "test": "tsx --test firestore.rules.test.ts server.test.ts src/core/*.test.ts",
+    "test": "tsx --test firestore.rules.test.ts server.test.ts src/game/*.test.ts src/engine/*.test.ts src/engine/systems/*.test.ts src/middleware/*.test.ts src/services/*.test.ts",
     "bench": "tsx scripts/bench.ts",
     "check": "npm run lint && npm run lint:rules && npm test && npm run build",
     "check:all": "tsx scripts/check-project.ts"

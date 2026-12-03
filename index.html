@@ -2,28 +2,37 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>Minecraft — vNeon 5.0 3D Воксельная Песочница</title>
-    <meta
-      name="description"
-      content="Minecraft by Neon vNeon 5.0 — полный ремейк 3D-воксельной песочницы и Action-RPG на WebGL2, Three.js, Web Workers, GLSL-шейдерах и TypeScript."
-    />
-    <meta property="og:type" content="website" />
-    <meta property="og:title" content="Minecraft — vNeon 5.0 3D Воксельная Песочница" />
-    <meta
-      property="og:description"
-      content="Полный ремейк 3D-воксельной песочницы: PBR-воксели с гладким AO, 4 RPG-класса, 4 способности Action-RPG, 5 миров, живые события и WebSocket-мультиплеер."
-    />
-    <meta name="theme-color" content="#080d16" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>Minecraft — 3D Воксельная Песочница</title>
+    <link rel="icon" href="/favicon.ico" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#3d8b37" />
+    <meta name="description" content="Полноценная 3D-песочница Minecraft с биомами, глубокими пещерами, подводным миром, Незером, Краем, шейдерами и облачным кооперативным мультиплеером." />
+    <meta property="og:title" content="Minecraft — 3D Воксельная Песочница" />
+    <meta property="og:description" content="Полноценная 3D-песочница Minecraft с биомами, глубокими пещерами, подводным миром, Незером, Краем, шейдерами и облачным кооперативным мультиплеером." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "Minecraft by Neon",
+        "description": "Полноценная 3D-песочница Minecraft в браузере на Three.js, React и TypeScript с детализированными 32×32 Faithful текстурами, шейдерами Vibrant Visuals, Distant Horizons (32 чанка), правилами мира /gamerule, компасной навигацией по меткам, локальным менеджером миров и кооперативным мультиплеером.",
+        "genre": ["Sandbox", "Survival", "Adventure"],
+        "gamePlatform": "Web Browser",
+        "operatingSystem": "Any",
+        "applicationCategory": "Game",
+        "playMode": ["SinglePlayer", "CoOp", "MultiPlayer"],
+        "inLanguage": ["ru", "en"],
+        "url": "https://minecraft-by-neon.ai.studio",
+        "codeRepository": "https://github.com/artyrroma35-wq/Minecraft-by-Neon"
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Oxanium:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@500;600;700&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet" />
   </head>
-  <body class="bg-[#080d16] text-slate-100 overflow-hidden select-none" data-state="title">
+  <body class="bg-[#1b1f23] text-white overflow-hidden select-none">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

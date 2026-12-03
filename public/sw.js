@@ -1,5 +1,5 @@
-// Minecraft by Neon — Offline-ready PWA Service Worker (v5.0.0)
-const CACHE_NAME = 'minecraft-neon-v5.0.0';
+// Minecraft by Neon — Offline-ready PWA Service Worker (v2.1.0)
+const CACHE_NAME = 'minecraft-neon-v2.1.0';
 const CORE_SHELL = ['/', '/manifest.webmanifest', '/robots.txt'];
 
 self.addEventListener('install', (event) => {

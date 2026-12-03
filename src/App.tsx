@@ -1,191 +1,1563 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { VNeonEngine, type HudSnapshot } from './engine/VNeonEngine';
-import { ChatConsole } from './ui/ChatConsole';
-import { HeroHubModal } from './ui/HeroHubModal';
-import { Hud } from './ui/Hud';
-import { InventoryModal } from './ui/InventoryModal';
-import { DebugOverlay, ErrorBoundary, GameOverModal, PauseModal } from './ui/OverlayModals';
-import { TitleScreen } from './ui/TitleScreen';
-import { WorldMapModal } from './ui/WorldMapModal';
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
-type ActiveModal = 'none' | 'inventory' | 'hero' | 'map' | 'chat';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { GameHud } from './components/GameHud';
+import { TitleScreen } from './components/TitleScreen';
 
-const VNeonAppShell: React.FC = () => {
-  const mountRef = useRef<HTMLDivElement | null>(null);
-  const engineRef = useRef<VNeonEngine | null>(null);
+const AdvancementsModal = lazy(() =>
+  import('./components/AdvancementsModal').then((m) => ({ default: m.AdvancementsModal })),
+);
+const AnvilModal = lazy(() => import('./components/AnvilModal').then((m) => ({ default: m.AnvilModal })));
+const BeaconModal = lazy(() => import('./components/BeaconModal').then((m) => ({ default: m.BeaconModal })));
+const ChatConsole = lazy(() => import('./components/ChatConsole').then((m) => ({ default: m.ChatConsole })));
+const ChestModal = lazy(() => import('./components/ChestModal').then((m) => ({ default: m.ChestModal })));
+const CommandPaletteModal = lazy(() =>
+  import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal })),
+);
+const ControlsModal = lazy(() =>
+  import('./components/ControlsModal').then((m) => ({ default: m.ControlsModal })),
+);
+const DebugOverlay = lazy(() =>
+  import('./components/DebugOverlay').then((m) => ({ default: m.DebugOverlay })),
+);
+const EnchantModal = lazy(() => import('./components/EnchantModal').then((m) => ({ default: m.EnchantModal })));
+const FurnaceModal = lazy(() => import('./components/FurnaceModal').then((m) => ({ default: m.FurnaceModal })));
+const GameOverModal = lazy(() => import('./components/GameOverModal').then((m) => ({ default: m.GameOverModal })));
+const GmailModal = lazy(() => import('./components/GmailModal').then((m) => ({ default: m.GmailModal })));
+const GoogleDriveModal = lazy(() =>
+  import('./components/GoogleDriveModal').then((m) => ({ default: m.GoogleDriveModal })),
+);
+const GoogleMapsModal = lazy(() =>
+  import('./components/GoogleMapsModal').then((m) => ({ default: m.GoogleMapsModal })),
+);
+const GoogleSheetsModal = lazy(() =>
+  import('./components/GoogleSheetsModal').then((m) => ({ default: m.GoogleSheetsModal })),
+);
+const GoogleWorkspaceModal = lazy(() =>
+  import('./components/GoogleWorkspaceModal').then((m) => ({ default: m.GoogleWorkspaceModal })),
+);
+const InventoryModal = lazy(() =>
+  import('./components/InventoryModal').then((m) => ({ default: m.InventoryModal })),
+);
+const MobileControls = lazy(() =>
+  import('./components/MobileControls').then((m) => ({ default: m.MobileControls })),
+);
+const MultiplayerModal = lazy(() =>
+  import('./components/MultiplayerModal').then((m) => ({ default: m.MultiplayerModal })),
+);
+const NeoJournalModal = lazy(() =>
+  import('./components/NeoJournalModal').then((m) => ({ default: m.NeoJournalModal })),
+);
+const PauseModal = lazy(() => import('./components/PauseModal').then((m) => ({ default: m.PauseModal })));
+const PhotoModeOverlay = lazy(() =>
+  import('./components/PhotoModeOverlay').then((m) => ({ default: m.PhotoModeOverlay })),
+);
+const SmithingModal = lazy(() =>
+  import('./components/SmithingModal').then((m) => ({ default: m.SmithingModal })),
+);
+const TradeModal = lazy(() => import('./components/TradeModal').then((m) => ({ default: m.TradeModal })));
+const WorldMapModal = lazy(() =>
+  import('./components/WorldMapModal').then((m) => ({ default: m.WorldMapModal })),
+);
+const WorldsModal = lazy(() =>
+  import('./components/WorldsModal').then((m) => ({ default: m.WorldsModal })),
+);
+import { DEFAULT_PLAYER_SETTINGS, type PlayerSettings } from './game/playerSettings';
+import {
+  GameMode,
+  hasSavedWorld,
+  HudSnapshot,
+  MinecraftEngine,
+  type SavedWorldData,
+} from './engine/MinecraftEngine';
+import { WeatherType } from './engine/sky';
+import { TOTAL_ADVANCEMENTS } from './game/advancements';
+import type { GeoWorldProfile } from './game/geoWorld';
+import {
+  ArmorLoadout,
+  createEmptyArmorLoadout,
+  MAX_ARMOR_DEFENSE,
+  MAX_ARMOR_TOUGHNESS,
+} from './game/armor';
+import { AudioChannel, DEFAULT_AUDIO_SETTINGS } from './game/audioMixer';
+import { BeaconEffectId } from './game/beacon';
+import { BlockId } from './game/blocks';
+import { createStarterInventory, InventorySlot, SmeltRecipe } from './game/crafting';
+import { GraphicsQuality } from './game/dimensions';
+import { type ColorGradeId, parseColorGradeToken } from './game/neoRemaster';
+import type { ShaderMode } from './game/shaderPack';
+import { EnchantOption } from './game/enchanting';
+import { createRaidState } from './game/expansions';
+import { formatScreenshotFilename } from './game/debugHud';
+import {
+  BLOCK_INSPECTOR_PREF_STORAGE_KEY,
+  parseBlockInspectorPref,
+  serializeBlockInspectorPref,
+} from './game/blockInspector';
+import type { DifficultyId } from './game/difficulty';
+import {
+  COORDS_PREF_STORAGE_KEY,
+  parseCoordsVisiblePref,
+  serializeCoordsVisiblePref,
+} from './game/hudPrefs';
+import type { User } from 'firebase/auth';
+import { sanitizeCloudRoomCode } from './services/cloudSanitizers';
+import type { GoogleServiceId } from './services/googleServiceScopes';
+import { DimensionId } from './game/world';
+import type { CommandPaletteAction } from './game/commandPalette';
+import { parseWorldPresetToken, type WorldPresetId } from './game/worldPresets';
+import { createDefaultGameRules, type GameRuleId } from './game/gamerules';
+import { TradeOffer } from './game/trading';
+import type { TrackedWaypointTarget } from './game/waypointNav';
+import { createDefaultPersistedStats } from './game/worldStats';
+import {
+  persistCloudWaypoint,
+  persistCloudWorldSnapshot,
+  syncCloudProfile,
+} from './services/cloudSavesApi';
 
-  const [snap, setSnap] = useState<HudSnapshot | null>(null);
-  const [modal, setModal] = useState<ActiveModal>('none');
-  const [chatInit, setChatInit] = useState('');
-  const [showDebug, setShowDebug] = useState(false);
+function detectMobileDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const narrow = window.innerWidth <= 900;
+  return coarse || narrow;
+}
 
-  const modalRef = useRef<ActiveModal>('none');
-  modalRef.current = modal;
+const INITIAL_HUD: HudSnapshot = {
+  appState: 'title',
+  mode: 'survival',
+  difficulty: 'normal',
+  worldPreset: 'default',
+  dimension: 'overworld',
+  graphicsQuality: 'high',
+  shaderPackEnabled: true,
+  shaderMode: 'neo',
+  colorGrade: 'neo',
+  handheldLightLabel: '',
+  comboStreak: 0,
+  comboBestStreak: 0,
+  comboLastCrit: false,
+  structuresBuilt: 0,
+  biomesVisitedCount: 1,
+  biomeBannerRu: null,
+  seed: 'MINECRAFT-42',
+  hp: 20,
+  maxHp: 20,
+  hunger: 20,
+  maxHunger: 20,
+  oxygen: 10,
+  maxOxygen: 10,
+  armor: createEmptyArmorLoadout(),
+  armorDefense: 0,
+  maxArmorDefense: MAX_ARMOR_DEFENSE,
+  armorToughness: 0,
+  maxArmorToughness: MAX_ARMOR_TOUGHNESS,
+  xpLevel: 0,
+  xpProgress: 0,
+  selectedSlot: 0,
+  inventory: createStarterInventory(false),
+  offhandSlot: null,
+  x: 0,
+  y: 26,
+  z: 0,
+  facing: 'N',
+  headingDeg: 0,
+  biome: 'Plains',
+  timeLabel: 'Day',
+  timeOfDay: 0.22,
+  weather: 'clear',
+  cameraView: 'first',
+  dayCount: 1,
+  flying: false,
+  gliding: false,
+  underwater: false,
+  inLava: false,
+  blockingWithShield: false,
+  ridingBoat: false,
+  ridingHorse: false,
+  ridingMinecart: false,
+  horseJumpCharge: 0,
+  spyglassZooming: false,
+  quickZooming: false,
+  nowPlayingDisc: null,
+  activeBeacon: null,
+  beaconEffect: null,
+  bowCharge: 0,
+  attackCharge: 1,
+  portalOverlay: 0,
+  activeBoss: null,
+  targetMob: null,
+  hitMarker: 0,
+  hitMarkerCrit: false,
+  statusEffects: [],
+  activeChestSlots: null,
+  activeEnchantBookshelves: 0,
+  damageFlash: 0,
+  pointerLocked: false,
+  targetBlockId: null,
+  targetBlockName: null,
+  targetBlockPos: null,
+  targetInteractionHint: null,
+  arrowCount: 0,
+  miningProgress: 0,
+  blocksMined: 0,
+  blocksPlaced: 0,
+  mobsDefeated: 0,
+  gameRules: createDefaultGameRules(),
+  stats: createDefaultPersistedStats(),
+  lastDeathPos: null,
+  undoDepth: 0,
+  usingCraftingTable: false,
+  hasCustomSpawn: false,
+  muted: false,
+  audioSettings: { ...DEFAULT_AUDIO_SETTINGS },
+  playerSettings: { ...DEFAULT_PLAYER_SETTINGS },
+  renderDistance: 3,
+  toastMessage: null,
+  advancementBanner: null,
+  advancementsUnlocked: 0,
+  advancementsTotal: TOTAL_ADVANCEMENTS,
+  unlockedAdvancementIds: [],
+  pickupFeed: [],
+  hotbarPulseTokens: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+  backpackPulseToken: 0,
+  raid: createRaidState(),
+  totemFlash: 0,
+  darknessPulse: 0,
+  conduitActive: false,
+  heroOfVillage: false,
+  chatOpen: false,
+  chatMessages: [],
+  waypoints: [],
+  geoLocation: null,
+  multiplayer: {
+    connected: false,
+    roomId: 'SURVIVAL-1',
+    roomSeed: 'MINECRAFT-42',
+    playerName: 'Стив',
+    errorMessage: null,
+    players: [],
+  },
+};
 
-  // Mount VNeonEngine ONCE — decoupled from React HUD re-renders!
+export default function App() {
+  const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<MinecraftEngine | null>(null);
+  const manualTouchPrefRef = useRef<boolean>(false);
+  const manualMinimapPrefRef = useRef<boolean>(false);
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const hudRef = useRef<HudSnapshot>(INITIAL_HUD);
+  hudRef.current = hud;
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const authUserRef = useRef<User | null>(null);
+  authUserRef.current = authUser;
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [serviceTokens, setServiceTokens] = useState<Partial<Record<GoogleServiceId, string>>>({});
+  const [gmailInitialRecipient, setGmailInitialRecipient] = useState<string | undefined>(undefined);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState<boolean>(false);
+  const pendingInviteRoomRef = useRef<string | null>(null);
+  const [saveExists, setSaveExists] = useState<boolean>(() => hasSavedWorld());
+  const [touchControlsEnabled, setTouchControlsEnabled] = useState<boolean>(() =>
+    detectMobileDevice(),
+  );
+  const [minimapVisible, setMinimapVisible] = useState<boolean>(() => !detectMobileDevice());
+  const [debugOverlayVisible, setDebugOverlayVisible] = useState<boolean>(false);
+  const [cinematicHudHidden, setCinematicHudHidden] = useState<boolean>(false);
+  const [screenshotFlash, setScreenshotFlash] = useState<boolean>(false);
+  const [worldsOpen, setWorldsOpen] = useState<boolean>(false);
+  const [controlsOpen, setControlsOpen] = useState<boolean>(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [neoJournalOpen, setNeoJournalOpen] = useState<boolean>(false);
+  const [photoModeOpen, setPhotoModeOpen] = useState<boolean>(false);
+  const [photoFov, setPhotoFov] = useState<number>(72);
+  const [trackedWaypoint, setTrackedWaypoint] = useState<TrackedWaypointTarget | null>(null);
+  const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
+  const [activeWorldName, setActiveWorldName] = useState<string | null>(null);
+  const [coordsVisible, setCoordsVisible] = useState<boolean>(() => {
+    try {
+      return parseCoordsVisiblePref(window.localStorage.getItem(COORDS_PREF_STORAGE_KEY), true);
+    } catch {
+      return true;
+    }
+  });
+  const [blockInspectorVisible, setBlockInspectorVisible] = useState<boolean>(() => {
+    try {
+      return parseBlockInspectorPref(
+        window.localStorage.getItem(BLOCK_INSPECTOR_PREF_STORAGE_KEY),
+        true,
+      );
+    } catch {
+      return true;
+    }
+  });
+
+  const firebaseStartedRef = useRef<boolean>(false);
+  const firebaseCleanupRef = useRef<(() => void) | null>(null);
+
+  const ensureFirebaseAuth = useCallback(() => {
+    if (firebaseStartedRef.current) return;
+    firebaseStartedRef.current = true;
+    let cancelled = false;
+    void Promise.all([import('firebase/auth'), import('./firebase')])
+      .then(([{ onAuthStateChanged }, { auth, subscribeServiceTokens }]) => {
+        if (cancelled) return;
+        const unsubAuth = onAuthStateChanged(auth, (user) => {
+          setAuthUser(user);
+          setAuthReady(true);
+          if (user) {
+            void syncCloudProfile(user);
+          }
+        });
+        const unsubTokens = subscribeServiceTokens((tokens) => {
+          setServiceTokens(tokens);
+        });
+        firebaseCleanupRef.current = () => {
+          unsubAuth();
+          unsubTokens();
+        };
+      })
+      .catch(() => {
+        if (!cancelled) setAuthReady(true);
+      });
+    firebaseCleanupRef.current = () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
-    const el = mountRef.current;
-    if (!el) return;
-    const engine = new VNeonEngine(el, (nextSnap) => {
-      setSnap(nextSnap);
+    const onMapsQuotaExceeded = () => {
+      setMapsQuotaExceeded(true);
+    };
+    window.addEventListener('gmp-quota-exceeded', onMapsQuotaExceeded);
+    return () => {
+      firebaseCleanupRef.current?.();
+      window.removeEventListener('gmp-quota-exceeded', onMapsQuotaExceeded);
+    };
+  }, []);
+
+  // Load Firebase Auth lazily ONLY when entering a cloud/multiplayer/Google integration view or ?room= invite
+  useEffect(() => {
+    if (
+      hud.appState === 'multiplayer' ||
+      hud.appState === 'gdrive' ||
+      hud.appState === 'gsheets' ||
+      hud.appState === 'gmail' ||
+      hud.appState === 'workspace' ||
+      pendingInviteRoomRef.current !== null
+    ) {
+      ensureFirebaseAuth();
+    }
+  }, [hud.appState, ensureFirebaseAuth]);
+
+  const handleToggleCoords = useCallback(() => {
+    setCoordsVisible((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(COORDS_PREF_STORAGE_KEY, serializeCoordsVisiblePref(next));
+      } catch {
+        // Ignore storage quota / privacy restrictions
+      }
+      return next;
     });
+  }, []);
+
+  const handleToggleBlockInspector = useCallback(() => {
+    setBlockInspectorVisible((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(
+          BLOCK_INSPECTOR_PREF_STORAGE_KEY,
+          serializeBlockInspectorPref(next),
+        );
+      } catch {
+        // Ignore storage quota / privacy restrictions
+      }
+      return next;
+    });
+  }, []);
+
+  const handleOpenControls = useCallback(() => {
+    setControlsOpen(true);
+  }, []);
+
+  const handleCloseControls = useCallback(() => {
+    setControlsOpen(false);
+  }, []);
+
+  const handleQuickScreenshot = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setScreenshotFlash(true);
+    window.setTimeout(() => setScreenshotFlash(false), 160);
+    const blob = await engine.captureScreenshotBlob();
+    if (!blob) return;
+    const filename = formatScreenshotFilename();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    engine.notifyScreenshotSaved(filename);
+  }, []);
+
+  const handleOpenAdvancements = useCallback(() => {
+    engineRef.current?.openAdvancements();
+  }, []);
+
+  const handleClosePhotoMode = useCallback(() => {
+    setPhotoModeOpen(false);
+    engineRef.current?.setPhotoFovOverride(null);
+  }, []);
+
+  const handleTogglePhotoMode = useCallback(() => {
+    setPhotoModeOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setCommandPaletteOpen(false);
+        const startFov = hudRef.current.playerSettings.fov;
+        setPhotoFov(startFov);
+        engineRef.current?.setPhotoFovOverride(startFov);
+        if (document.pointerLockElement) {
+          document.exitPointerLock?.();
+        }
+      } else {
+        engineRef.current?.setPhotoFovOverride(null);
+      }
+      return next;
+    });
+  }, []);
+
+  const handlePhotoTimeChange = useCallback((t: number) => {
+    engineRef.current?.setNormalizedTimeOfDay(t);
+  }, []);
+
+  const handlePhotoFovChange = useCallback((fov: number) => {
+    setPhotoFov(fov);
+    engineRef.current?.setPhotoFovOverride(fov);
+  }, []);
+
+  const handlePhotoWeatherChange = useCallback((weather: WeatherType) => {
+    engineRef.current?.setWeather(weather, true);
+  }, []);
+
+  const handleExecutePaletteAction = useCallback(
+    (action: CommandPaletteAction) => {
+      setCommandPaletteOpen(false);
+      if (action.command) {
+        engineRef.current?.sendChatOrCommand(action.command);
+        return;
+      }
+      if (action.uiAction === 'photo_mode') {
+        if (!photoModeOpen) handleTogglePhotoMode();
+      } else if (action.uiAction === 'neo_journal') {
+        setNeoJournalOpen(true);
+        if (document.pointerLockElement) document.exitPointerLock?.();
+      } else if (action.uiAction === 'screenshot') {
+        void handleQuickScreenshot();
+      } else if (action.uiAction === 'world_map') {
+        engineRef.current?.openWorldMap();
+      } else if (action.uiAction === 'advancements') {
+        engineRef.current?.openAdvancements();
+      } else if (action.uiAction === 'controls') {
+        setControlsOpen(true);
+      } else if (action.uiAction === 'worlds') {
+        setWorldsOpen(true);
+      }
+    },
+    [handleQuickScreenshot, handleTogglePhotoMode, photoModeOpen],
+  );
+
+  const handleOpenWorlds = useCallback(() => {
+    setWorldsOpen(true);
+  }, []);
+
+  const handleCloseWorlds = useCallback(() => {
+    setWorldsOpen(false);
+  }, []);
+
+  const handleStartNewWorldFromSlots = useCallback(
+    (mode: GameMode, seed: string, worldName: string) => {
+      setWorldsOpen(false);
+      setActiveWorldId(null);
+      setActiveWorldName(worldName);
+      engineRef.current?.startGame(mode, seed);
+    },
+    [],
+  );
+
+  const handleLoadWorldSlot = useCallback((id: string, name: string, data: SavedWorldData) => {
+    setWorldsOpen(false);
+    setActiveWorldId(id);
+    setActiveWorldName(name);
+    const ok = engineRef.current?.importWorldSnapshot(data);
+    if (ok) {
+      setSaveExists(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!worldsOpen) return;
+    const onEscapeWorlds = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setWorldsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEscapeWorlds, true);
+    return () => window.removeEventListener('keydown', onEscapeWorlds, true);
+  }, [worldsOpen]);
+
+  useEffect(() => {
+    if (!controlsOpen) return;
+    const onEscapeControls = (e: KeyboardEvent) => {
+      if (e.code === 'Escape' || e.code === 'KeyH') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setControlsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEscapeControls, true);
+    return () => window.removeEventListener('keydown', onEscapeControls, true);
+  }, [controlsOpen]);
+
+  useEffect(() => {
+    const onResize = () => {
+      const mobile = detectMobileDevice();
+      if (!manualTouchPrefRef.current) {
+        setTouchControlsEnabled(mobile);
+      }
+      if (!manualMinimapPrefRef.current) {
+        setMinimapVisible(!mobile);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      const isCtrlK = (e.ctrlKey || e.metaKey) && e.code === 'KeyK';
+      if (isCtrlK && hudRef.current.appState === 'playing' && !hudRef.current.chatOpen) {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => {
+          const next = !v;
+          if (next && document.pointerLockElement) document.exitPointerLock?.();
+          return next;
+        });
+        return;
+      }
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.code === 'KeyK' && hudRef.current.appState === 'playing' && !hudRef.current.chatOpen) {
+        e.preventDefault();
+        setNeoJournalOpen(false);
+        setCommandPaletteOpen((v) => {
+          const next = !v;
+          if (next && document.pointerLockElement) document.exitPointerLock?.();
+          return next;
+        });
+      } else if (e.code === 'KeyJ' && hudRef.current.appState === 'playing' && !hudRef.current.chatOpen) {
+        e.preventDefault();
+        setCommandPaletteOpen(false);
+        setNeoJournalOpen((v) => {
+          const next = !v;
+          if (next && document.pointerLockElement) document.exitPointerLock?.();
+          return next;
+        });
+      } else if (e.code === 'F4' && hudRef.current.appState === 'playing' && !hudRef.current.chatOpen) {
+        e.preventDefault();
+        setNeoJournalOpen(false);
+        handleTogglePhotoMode();
+      } else if (e.code === 'KeyB') {
+        manualMinimapPrefRef.current = true;
+        setMinimapVisible((v) => !v);
+      } else if (e.code === 'KeyH') {
+        if (!hudRef.current.chatOpen && (hudRef.current.appState === 'playing' || hudRef.current.appState === 'paused')) {
+          e.preventDefault();
+          setControlsOpen((v) => !v);
+        }
+      } else if (e.code === 'F1') {
+        e.preventDefault();
+        setCinematicHudHidden((v) => !v);
+      } else if (e.code === 'F2') {
+        e.preventDefault();
+        if (hudRef.current.appState === 'playing') {
+          void handleQuickScreenshot();
+        }
+      } else if (e.code === 'F3') {
+        e.preventDefault();
+        setDebugOverlayVisible((v) => !v);
+      } else if (e.code === 'Escape' && neoJournalOpen) {
+        e.preventDefault();
+        setNeoJournalOpen(false);
+      } else if (e.code === 'Escape' && photoModeOpen) {
+        e.preventDefault();
+        handleClosePhotoMode();
+      } else if (e.code === 'Escape' && cinematicHudHidden) {
+        setCinematicHudHidden(false);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [handleQuickScreenshot, handleTogglePhotoMode, handleClosePhotoMode, cinematicHudHidden, photoModeOpen, neoJournalOpen]);
+
+  useEffect(() => {
+    const mount = canvasMountRef.current;
+    if (!mount) return;
+
+    const engine = new MinecraftEngine(mount, (snapshot) => {
+      setHud(snapshot);
+    });
+    engine.setTouchMode(detectMobileDevice());
     engineRef.current = engine;
+
+    const params = new URLSearchParams(window.location.search);
+    const qualityParam = params.get('quality');
+    if (
+      qualityParam === 'ultra_lite' ||
+      qualityParam === 'low' ||
+      qualityParam === 'medium' ||
+      qualityParam === 'high' ||
+      qualityParam === 'ultra'
+    ) {
+      engine.setGraphicsQuality(qualityParam);
+    }
+    const rdParam = params.get('renderDistance');
+    if (rdParam !== null) {
+      const parsedRd = Number(rdParam);
+      if (Number.isFinite(parsedRd)) {
+        engine.setRenderDistance(parsedRd);
+      }
+    }
+    const shadersParam = params.get('shaders');
+    if (shadersParam === '0' || shadersParam === 'false' || shadersParam === 'off') {
+      engine.setShaderMode('off', false);
+    } else if (shadersParam === 'bsl' || shadersParam === 'standard') {
+      engine.setShaderMode('standard', false);
+    } else if (shadersParam === 'vibrant' || shadersParam === 'plus') {
+      engine.setShaderMode('vibrant', false);
+    } else if (shadersParam === '1' || shadersParam === 'true' || shadersParam === 'neo') {
+      engine.setShaderMode('neo', false);
+    }
+    const gradeParam = parseColorGradeToken(params.get('grade') ?? undefined);
+    if (gradeParam) {
+      engine.setColorGrade(gradeParam, false);
+    }
+    const weatherParam = params.get('weather');
+    if (weatherParam === 'rain' || weatherParam === 'snow') {
+      engine.setWeather(weatherParam, true);
+    }
+    const timeParam = params.get('time');
+    if (timeParam === 'dawn' || timeParam === 'day' || timeParam === 'sunset' || timeParam === 'night') {
+      engine.setTimeOfDay(timeParam);
+    }
+    const inviteRoomParam = params.get('room');
+    if (inviteRoomParam && inviteRoomParam.trim().length > 0) {
+      const cleanCode = sanitizeCloudRoomCode(inviteRoomParam);
+      pendingInviteRoomRef.current = cleanCode;
+      engine.startGame('survival');
+      engine.openMultiplayer(cleanCode);
+    } else if (params.get('autostart') === '1') {
+      const modeParam = params.get('mode') === 'creative' ? 'creative' : 'survival';
+      const presetParam = parseWorldPresetToken(params.get('preset') ?? undefined) ?? undefined;
+      engine.startGame(modeParam, undefined, undefined, presetParam);
+      const dimParam = params.get('dimension');
+      if (dimParam === 'nether' || dimParam === 'end') {
+        engine.travelToDimension(dimParam);
+      }
+      if (params.get('look') === 'sun') {
+        engine.faceSun();
+      }
+    }
+
     return () => {
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
 
-  // Keep engine informed whenever a modal opens/closes
+  // Auto-join invited ?room=CODE room as soon as Firebase auth is ready & user is signed in
   useEffect(() => {
-    engineRef.current?.setModalOpen(modal !== 'none');
-  }, [modal]);
+    const inviteCode = pendingInviteRoomRef.current;
+    if (!inviteCode || !authReady || !authUser || !engineRef.current) return;
+    pendingInviteRoomRef.current = null;
+    const displayName = authUser.displayName?.split(' ')[0]?.slice(0, 18) || 'Стив';
+    void engineRef.current.connectMultiplayer(inviteCode, displayName, true);
+  }, [authReady, authUser]);
 
-  // Global UI hotkeys (E, J, M, T, /, F3, Escape)
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const eng = engineRef.current;
-      if (!eng) return;
+    engineRef.current?.setTouchMode(touchControlsEnabled);
+  }, [touchControlsEnabled]);
 
-      const target = e.target as HTMLElement | null;
-      const inInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
+  const handleToggleTouchControls = useCallback(() => {
+    manualTouchPrefRef.current = true;
+    setTouchControlsEnabled((v) => !v);
+  }, []);
 
-      if (e.code === 'F3') {
-        e.preventDefault();
-        setShowDebug((v) => !v);
-        return;
-      }
+  const handleToggleMinimap = useCallback(() => {
+    manualMinimapPrefRef.current = true;
+    setMinimapVisible((v) => !v);
+  }, []);
 
-      if (e.code === 'Escape') {
-        if (modalRef.current !== 'none') {
-          e.preventDefault();
-          setModal('none');
-          return;
-        }
-        if (snap?.state === 'playing') {
-          e.preventDefault();
-          eng.pauseGame();
-        } else if (snap?.state === 'paused') {
-          e.preventDefault();
-          eng.resumeGame();
-        }
-        return;
-      }
+  const getMinimapData = useCallback(() => {
+    return engineRef.current?.getMinimapData() ?? null;
+  }, []);
 
-      if (inInput || snap?.state !== 'playing') return;
-
-      if (e.code === 'KeyE') {
-        e.preventDefault();
-        setModal((m) => (m === 'inventory' ? 'none' : 'inventory'));
-      } else if (e.code === 'KeyJ') {
-        e.preventDefault();
-        setModal((m) => (m === 'hero' ? 'none' : 'hero'));
-      } else if (e.code === 'KeyM') {
-        e.preventDefault();
-        setModal((m) => (m === 'map' ? 'none' : 'map'));
-      } else if (e.code === 'KeyT' && modalRef.current === 'none') {
-        e.preventDefault();
-        setChatInit('');
-        setModal('chat');
-      } else if (e.key === '/' && modalRef.current === 'none') {
-        e.preventDefault();
-        setChatInit('/');
-        setModal('chat');
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [snap?.state]);
-
-  return (
-    <main className="relative h-full w-full overflow-hidden bg-[#080d16]">
-      {/* Isolated WebGL2 3D Viewport */}
-      <div ref={mountRef} className="absolute inset-0 h-full w-full" />
-
-      {/* Title Screen */}
-      {snap?.state === 'title' && (
-        <TitleScreen
-          onStartWorld={(opts) => {
-            setModal('none');
-            engineRef.current?.startNewWorld(opts);
-          }}
-          onContinueWorld={() => {
-            setModal('none');
-            engineRef.current?.continueSavedWorld();
-          }}
-        />
-      )}
-
-      {/* Active Gameplay HUD */}
-      {snap && (snap.state === 'playing' || snap.state === 'paused') && (
-        <Hud
-          snap={snap}
-          engineRef={engineRef}
-          onOpenInventory={() => setModal('inventory')}
-          onOpenHeroHub={() => setModal('hero')}
-          onOpenMap={() => setModal('map')}
-          onOpenChat={() => {
-            setChatInit('');
-            setModal('chat');
-          }}
-          onPause={() => engineRef.current?.pauseGame()}
-        />
-      )}
-
-      {/* F3 Telemetry Overlay */}
-      {snap && showDebug && snap.state !== 'title' && <DebugOverlay snap={snap} />}
-
-      {/* Modals */}
-      {snap && snap.state === 'playing' && modal === 'inventory' && (
-        <InventoryModal snap={snap} engineRef={engineRef} onClose={() => setModal('none')} />
-      )}
-      {snap && snap.state === 'playing' && modal === 'hero' && (
-        <HeroHubModal snap={snap} engineRef={engineRef} onClose={() => setModal('none')} />
-      )}
-      {snap && snap.state === 'playing' && modal === 'map' && (
-        <WorldMapModal snap={snap} engineRef={engineRef} onClose={() => setModal('none')} />
-      )}
-      {snap && snap.state === 'playing' && modal === 'chat' && (
-        <ChatConsole
-          snap={snap}
-          engineRef={engineRef}
-          initialValue={chatInit}
-          onClose={() => setModal('none')}
-        />
-      )}
-
-      {/* Pause & Game Over */}
-      {snap && snap.state === 'paused' && (
-        <PauseModal
-          snap={snap}
-          engineRef={engineRef}
-          onResume={() => engineRef.current?.resumeGame()}
-          onReturnTitle={() => {
-            setModal('none');
-            engineRef.current?.returnToTitle();
-          }}
-        />
-      )}
-
-      {snap && snap.state === 'gameover' && (
-        <GameOverModal
-          snap={snap}
-          onRespawn={() => engineRef.current?.respawnPlayer()}
-          onReturnTitle={() => {
-            setModal('none');
-            engineRef.current?.returnToTitle();
-          }}
-        />
-      )}
-    </main>
+  const handleStart = useCallback(
+    (mode: GameMode, seed: string, difficulty: DifficultyId, worldPreset: WorldPresetId) => {
+      engineRef.current?.startGame(mode, seed, difficulty, worldPreset);
+    },
+    [],
   );
-};
 
-export default function App() {
+  const handleContinue = useCallback(() => {
+    engineRef.current?.loadSavedWorld();
+  }, []);
+
+  const handleSelectSlot = useCallback((idx: number) => {
+    engineRef.current?.selectHotbarSlot(idx);
+  }, []);
+
+  const handleOpenInventory = useCallback(() => {
+    engineRef.current?.openInventory(false);
+  }, []);
+
+  const handleOpenWorldMap = useCallback(() => {
+    engineRef.current?.openWorldMap();
+  }, []);
+
+  const handleOpenMultiplayer = useCallback(() => {
+    engineRef.current?.openMultiplayer();
+  }, []);
+
+  const handleOpenMultiplayerFromTitle = useCallback(() => {
+    engineRef.current?.startGame(hudRef.current.mode, hudRef.current.seed);
+    engineRef.current?.openMultiplayer();
+  }, []);
+
+  const handleOpenGoogleDrive = useCallback(() => {
+    engineRef.current?.openGoogleDrive();
+  }, []);
+
+  const handleOpenGoogleSheets = useCallback(() => {
+    engineRef.current?.openGoogleSheets();
+  }, []);
+
+  const handleOpenGmail = useCallback(() => {
+    setGmailInitialRecipient(undefined);
+    engineRef.current?.openGmail();
+  }, []);
+
+  const handleOpenGoogleMaps = useCallback(() => {
+    engineRef.current?.openGoogleMaps();
+  }, []);
+
+  const handleBuildGeoWorld = useCallback((profile: GeoWorldProfile, modeOverride?: GameMode) => {
+    const mode = modeOverride ?? hudRef.current.mode;
+    engineRef.current?.resetWorldFromGeoProfile(profile, mode);
+  }, []);
+
+  const handleOpenWorkspace = useCallback(() => {
+    engineRef.current?.openGoogleWorkspace();
+  }, []);
+
+  const handleOpenGmailWithRecipient = useCallback((email: string) => {
+    setGmailInitialRecipient(email);
+    engineRef.current?.openGmail();
+  }, []);
+
+  const handleImportWaypoints = useCallback((waypoints: Parameters<MinecraftEngine['importWaypoints']>[0]): number => {
+    return engineRef.current?.importWaypoints(waypoints) ?? 0;
+  }, []);
+
+  const handleExportWorld = useCallback((): SavedWorldData | null => {
+    return engineRef.current?.exportWorldSnapshot() ?? null;
+  }, []);
+
+  const handleImportWorld = useCallback((data: SavedWorldData, label: string): boolean => {
+    return engineRef.current?.importWorldSnapshot(data, label) ?? false;
+  }, []);
+
+  const handleCaptureScreenshot = useCallback(async (): Promise<Blob | null> => {
+    return (await engineRef.current?.captureScreenshotBlob()) ?? null;
+  }, []);
+
+  const handleOpenChat = useCallback(() => {
+    engineRef.current?.setChatOpen(true);
+  }, []);
+
+  const handleCloseChat = useCallback(() => {
+    engineRef.current?.setChatOpen(false);
+  }, []);
+
+  const handleSendChat = useCallback((text: string) => {
+    engineRef.current?.sendChatOrCommand(text);
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    engineRef.current?.toggleMute();
+  }, []);
+
+  const handleChangeAudioVolume = useCallback((channel: AudioChannel, value: number) => {
+    engineRef.current?.setAudioVolume(channel, value);
+  }, []);
+
+  const handlePause = useCallback(() => {
+    engineRef.current?.pauseGame();
+  }, []);
+
+  const handleResume = useCallback(() => {
+    engineRef.current?.resumeGame();
+  }, []);
+
+  const backupCurrentWorldToCloud = useCallback(() => {
+    const user = authUserRef.current;
+    const snapshot = engineRef.current?.exportWorldSnapshot();
+    if (!user || !snapshot) return;
+    const current = hudRef.current;
+    void persistCloudWorldSnapshot(user, {
+      name: `Мир ${current.seed}`,
+      seed: current.seed,
+      mode: current.mode,
+      dimension: current.dimension,
+      dayCount: current.dayCount,
+      blocksMined: current.blocksMined,
+      blocksPlaced: current.blocksPlaced,
+      mobsDefeated: current.mobsDefeated,
+      xpLevel: current.xpLevel,
+      advancementsUnlocked: current.advancementsUnlocked,
+      snapshot,
+    });
+  }, []);
+
+  const handleSave = useCallback(() => {
+    const ok = engineRef.current?.saveWorld();
+    if (ok) {
+      setSaveExists(true);
+      backupCurrentWorldToCloud();
+    }
+  }, [backupCurrentWorldToCloud]);
+
+  const handleChangeMode = useCallback((mode: GameMode) => {
+    engineRef.current?.setGameMode(mode);
+  }, []);
+
+  const handleChangeDifficulty = useCallback((difficulty: DifficultyId) => {
+    engineRef.current?.setDifficulty(difficulty);
+  }, []);
+
+  const handleSetGameRule = useCallback((rule: GameRuleId, value: boolean) => {
+    engineRef.current?.setGameRule(rule, value);
+  }, []);
+
+  const handleSetTime = useCallback((preset: 'dawn' | 'day' | 'sunset' | 'night') => {
+    engineRef.current?.setTimeOfDay(preset);
+  }, []);
+
+  const handleSetWeather = useCallback((weather: WeatherType) => {
+    engineRef.current?.setWeather(weather);
+  }, []);
+
+  const handleToggleCameraView = useCallback(() => {
+    engineRef.current?.toggleCameraView();
+  }, []);
+
+  const handleSmelt = useCallback((recipe: SmeltRecipe) => {
+    engineRef.current?.smeltRecipe(recipe);
+  }, []);
+
+  const handleChangeRenderDistance = useCallback((chunks: number) => {
+    engineRef.current?.setRenderDistance(chunks);
+  }, []);
+
+  const handleChangeGraphicsQuality = useCallback((quality: GraphicsQuality) => {
+    engineRef.current?.setGraphicsQuality(quality);
+  }, []);
+
+  const handleChangeShaderMode = useCallback((mode: ShaderMode) => {
+    engineRef.current?.setShaderMode(mode);
+  }, []);
+
+  const handleChangeColorGrade = useCallback((grade: ColorGradeId) => {
+    engineRef.current?.setColorGrade(grade);
+  }, []);
+
+  const handleUpdatePlayerSettings = useCallback((patch: Partial<PlayerSettings>) => {
+    engineRef.current?.setPlayerSettings(patch);
+  }, []);
+
+  const handleVillagerTrade = useCallback((offer: TradeOffer) => {
+    engineRef.current?.executeVillagerTrade(offer);
+  }, []);
+
+  const handleReturnToTitle = useCallback(() => {
+    const ok = engineRef.current?.saveWorld();
+    if (ok) {
+      setSaveExists(true);
+      backupCurrentWorldToCloud();
+    }
+    engineRef.current?.returnToTitle();
+  }, [backupCurrentWorldToCloud]);
+
+  const handleUpdateInventory = useCallback((next: InventorySlot[]) => {
+    engineRef.current?.setInventory(next);
+  }, []);
+
+  const handleUpdateOffhand = useCallback((next: InventorySlot) => {
+    engineRef.current?.setOffhandSlot(next);
+  }, []);
+
+  const handleSwapOffhand = useCallback(() => {
+    engineRef.current?.swapOffhand();
+  }, []);
+
+  const handleVirtualMove = useCallback((fwd: number, strafe: number) => {
+    engineRef.current?.setVirtualMove(fwd, strafe);
+  }, []);
+
+  const handleVirtualJump = useCallback((held: boolean) => {
+    engineRef.current?.setVirtualJump(held);
+  }, []);
+
+  const handleVirtualSprint = useCallback((active: boolean) => {
+    engineRef.current?.setVirtualSprint(active);
+  }, []);
+
+  const handleVirtualSneak = useCallback((active: boolean) => {
+    engineRef.current?.setVirtualSneak(active);
+  }, []);
+
+  const handleVirtualMine = useCallback((held: boolean) => {
+    engineRef.current?.setVirtualMining(held);
+  }, []);
+
+  const handleVirtualUse = useCallback(() => {
+    engineRef.current?.triggerVirtualUse();
+  }, []);
+
+  const handleUpdateArmor = useCallback((next: ArmorLoadout) => {
+    engineRef.current?.setArmor(next);
+  }, []);
+
+  const handleUpdateChest = useCallback((nextChest: InventorySlot[], nextInventory: InventorySlot[]) => {
+    engineRef.current?.updateActiveChest(nextChest, nextInventory);
+  }, []);
+
+  const handleEnchantSlot = useCallback((slotIndex: number, option: EnchantOption) => {
+    engineRef.current?.enchantInventorySlot(slotIndex, option);
+  }, []);
+
+  const handleAnvilForge = useCallback(
+    (primaryIdx: number, secondaryIdx: number | null, customName: string) => {
+      engineRef.current?.applyAnvilForge(primaryIdx, secondaryIdx, customName);
+    },
+    [],
+  );
+
+  const handleBeaconEffect = useCallback((effect: BeaconEffectId | null) => {
+    engineRef.current?.setBeaconEffect(effect);
+  }, []);
+
+  const handleSmithingUpgrade = useCallback((slotIdx: number) => {
+    engineRef.current?.applySmithingUpgrade(slotIdx);
+  }, []);
+
+  const handleSampleWorldMap = useCallback((radius: number) => {
+    return (
+      engineRef.current?.getWorldMapSample(radius) ?? {
+        size: 1,
+        centerX: 0,
+        centerZ: 0,
+        colors: ['#1e293b'],
+      }
+    );
+  }, []);
+
+  const handleAddWaypoint = useCallback((name: string, color?: string) => {
+    engineRef.current?.addWaypoint(name, color);
+    const user = authUserRef.current;
+    if (user) {
+      const current = hudRef.current;
+      void persistCloudWaypoint(user, {
+        seed: current.seed,
+        dimension: current.dimension,
+        name,
+        x: current.x,
+        y: current.y,
+        z: current.z,
+        color,
+      });
+    }
+  }, []);
+
+  const handleAddWaypointAt = useCallback(
+    (name: string, x: number, z: number, color?: string) => {
+      engineRef.current?.addWaypointAt(name, x, z, color);
+      const user = authUserRef.current;
+      if (user) {
+        const current = hudRef.current;
+        void persistCloudWaypoint(user, {
+          seed: current.seed,
+          dimension: current.dimension,
+          name,
+          x,
+          y: current.y,
+          z,
+          color,
+        });
+      }
+    },
+    [],
+  );
+
+  const handleRemoveWaypoint = useCallback((id: string) => {
+    engineRef.current?.removeWaypoint(id);
+    setTrackedWaypoint((prev) => (prev?.id === id ? null : prev));
+  }, []);
+
+  const handleClearTrackedWaypoint = useCallback(() => {
+    setTrackedWaypoint(null);
+  }, []);
+
+  const handleTeleport = useCallback((x: number, y: number, z: number) => {
+    engineRef.current?.teleportTo(x, y, z);
+  }, []);
+
+  const handleConnectMultiplayer = useCallback(async (roomId: string, playerName: string, isPublic = true) => {
+    await engineRef.current?.connectMultiplayer(roomId, playerName, isPublic);
+  }, []);
+
+  const handleDisconnectMultiplayer = useCallback(() => {
+    engineRef.current?.disconnectMultiplayer();
+  }, []);
+
+  const handleTeleportToPlayer = useCallback((x: number, y: number, z: number, dimension: DimensionId) => {
+    engineRef.current?.teleportToPlayer(x, y, z, dimension);
+  }, []);
+
+  const handleGiveCreativeItem = useCallback((id: BlockId) => {
+    engineRef.current?.giveCreativeItem(id);
+  }, []);
+
+  const handleRespawn = useCallback(() => {
+    engineRef.current?.respawnPlayer();
+  }, []);
+
+  const handleRespawnWithDeathPin = useCallback(() => {
+    const death = hudRef.current.lastDeathPos;
+    if (death) {
+      const pinName = `Смерть (${death.x}, ${death.z})`;
+      engineRef.current?.addWaypointAt(pinName, death.x, death.z, '#ef4444');
+      setTrackedWaypoint({
+        id: `death-${death.x}-${death.z}`,
+        name: pinName,
+        x: death.x,
+        y: death.y,
+        z: death.z,
+        dimension: death.dimension,
+        color: '#ef4444',
+      });
+    }
+    engineRef.current?.respawnPlayer();
+  }, []);
+
   return (
-    <ErrorBoundary>
-      <VNeonAppShell />
-    </ErrorBoundary>
+    <main className="relative w-full h-full overflow-hidden bg-[#7db5ff] touch-game-surface">
+      {mapsQuotaExceeded && (
+        <div
+          className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm"
+          role="alert"
+          data-testid="gmp-quota-banner"
+        >
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+
+      {/* Isolated WebGL canvas container (never re-mounted on HUD updates) */}
+      <div
+        ref={canvasMountRef}
+        data-testid="voxel-canvas"
+        className="fixed inset-0 w-full h-full touch-game-surface"
+      />
+
+      {hud.appState === 'title' && (
+        <TitleScreen
+          initialMode={hud.mode}
+          initialSeed={hud.seed}
+          initialDifficulty={hud.difficulty}
+          initialWorldPreset={hud.worldPreset}
+          hasSave={saveExists}
+          onStart={handleStart}
+          onContinue={handleContinue}
+          onOpenWorlds={handleOpenWorlds}
+          onOpenMultiplayer={handleOpenMultiplayerFromTitle}
+          onOpenGoogleDrive={handleOpenGoogleDrive}
+          onOpenIntegrations={handleOpenWorkspace}
+        />
+      )}
+
+      {/* F2 Instant Screenshot Shutter Flash */}
+      {screenshotFlash && (
+        <div
+          className="fixed inset-0 z-50 pointer-events-none bg-white/70 transition-opacity duration-150"
+          aria-hidden="true"
+        />
+      )}
+
+      {!cinematicHudHidden &&
+        !photoModeOpen &&
+        (hud.appState === 'playing' ||
+          hud.appState === 'inventory' ||
+          hud.appState === 'furnace' ||
+          hud.appState === 'chest' ||
+          hud.appState === 'enchant' ||
+          hud.appState === 'trade' ||
+          hud.appState === 'anvil' ||
+          hud.appState === 'beacon' ||
+          hud.appState === 'smithing' ||
+          hud.appState === 'advancements' ||
+          hud.appState === 'multiplayer' ||
+          hud.appState === 'gdrive' ||
+          hud.appState === 'gsheets' ||
+          hud.appState === 'gmail' ||
+          hud.appState === 'gmaps' ||
+          hud.appState === 'workspace') && (
+          <GameHud
+            hud={hud}
+            touchControlsEnabled={touchControlsEnabled}
+            minimapVisible={minimapVisible}
+            coordsVisible={coordsVisible}
+            blockInspectorVisible={blockInspectorVisible}
+            trackedWaypoint={trackedWaypoint}
+            onClearTrackedWaypoint={handleClearTrackedWaypoint}
+            getMinimapData={getMinimapData}
+            onToggleTouchControls={handleToggleTouchControls}
+            onToggleCameraView={handleToggleCameraView}
+            onSelectSlot={handleSelectSlot}
+            onSwapOffhand={handleSwapOffhand}
+            onOpenInventory={handleOpenInventory}
+            onOpenWorldMap={handleOpenWorldMap}
+            onOpenMultiplayer={handleOpenMultiplayer}
+            onOpenGoogleDrive={handleOpenGoogleDrive}
+            onOpenIntegrations={handleOpenWorkspace}
+            onOpenChat={handleOpenChat}
+            onToggleMute={handleToggleMute}
+            onPause={handlePause}
+          />
+        )}
+
+      <Suspense fallback={null}>
+        {debugOverlayVisible && !photoModeOpen && hud.appState === 'playing' && (
+          <DebugOverlay
+            hud={hud}
+            hasTrackedWaypoint={Boolean(trackedWaypoint)}
+            hasStatusEffects={
+              hud.statusEffects.length > 0 ||
+              hud.activeBeacon !== null ||
+              hud.conduitActive ||
+              hud.heroOfVillage
+            }
+          />
+        )}
+
+        {photoModeOpen && hud.appState === 'playing' && (
+          <PhotoModeOverlay
+            timeOfDay={hud.timeOfDay}
+            weather={hud.weather}
+            fov={photoFov}
+            cameraView={hud.cameraView}
+            shaderMode={hud.shaderMode}
+            colorGrade={hud.colorGrade}
+            onChangeTime={handlePhotoTimeChange}
+            onChangeWeather={handlePhotoWeatherChange}
+            onChangeFov={handlePhotoFovChange}
+            onChangeShaderMode={handleChangeShaderMode}
+            onChangeColorGrade={handleChangeColorGrade}
+            onToggleCameraView={handleToggleCameraView}
+            onCapturePhoto={handleQuickScreenshot}
+            onClose={handleClosePhotoMode}
+          />
+        )}
+
+        {commandPaletteOpen && hud.appState === 'playing' && (
+          <CommandPaletteModal
+            undoDepth={hud.undoDepth}
+            onExecute={handleExecutePaletteAction}
+            onClose={() => setCommandPaletteOpen(false)}
+          />
+        )}
+
+        {neoJournalOpen && hud.appState === 'playing' && (
+          <NeoJournalModal
+            hud={hud}
+            onClose={() => setNeoJournalOpen(false)}
+            onOpenPalette={() => setCommandPaletteOpen(true)}
+          />
+        )}
+
+        {!cinematicHudHidden && !photoModeOpen && hud.appState === 'playing' && (
+          <ChatConsole
+            open={hud.chatOpen}
+            messages={hud.chatMessages}
+            onSubmit={handleSendChat}
+            onClose={handleCloseChat}
+          />
+        )}
+
+      {hud.appState === 'playing' && touchControlsEnabled && (
+        <MobileControls
+          flying={hud.flying}
+          creative={hud.mode === 'creative'}
+          onMoveChange={handleVirtualMove}
+          onJumpChange={handleVirtualJump}
+          onSprintToggle={handleVirtualSprint}
+          onSneakChange={handleVirtualSneak}
+          onMineChange={handleVirtualMine}
+          onPlaceUse={handleVirtualUse}
+        />
+      )}
+
+      {hud.appState === 'inventory' && (
+        <InventoryModal
+          mode={hud.mode}
+          inventory={hud.inventory}
+          offhandSlot={hud.offhandSlot}
+          armor={hud.armor}
+          usingCraftingTable={hud.usingCraftingTable}
+          onUpdateInventory={handleUpdateInventory}
+          onUpdateOffhand={handleUpdateOffhand}
+          onUpdateArmor={handleUpdateArmor}
+          onGiveCreativeItem={handleGiveCreativeItem}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'furnace' && (
+        <FurnaceModal
+          inventory={hud.inventory}
+          onSmelt={handleSmelt}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'chest' && hud.activeChestSlots && (
+        <ChestModal
+          chestSlots={hud.activeChestSlots}
+          inventory={hud.inventory}
+          onUpdate={handleUpdateChest}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'enchant' && (
+        <EnchantModal
+          inventory={hud.inventory}
+          xpLevel={hud.xpLevel}
+          creative={hud.mode === 'creative'}
+          nearbyBookshelves={hud.activeEnchantBookshelves}
+          onEnchantSlot={handleEnchantSlot}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'trade' && (
+        <TradeModal
+          inventory={hud.inventory}
+          creative={hud.mode === 'creative'}
+          heroOfVillage={hud.heroOfVillage}
+          onTrade={handleVillagerTrade}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'anvil' && (
+        <AnvilModal
+          inventory={hud.inventory}
+          xpLevel={hud.xpLevel}
+          creative={hud.mode === 'creative'}
+          onForge={handleAnvilForge}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'beacon' && hud.activeBeacon && (
+        <BeaconModal
+          x={hud.activeBeacon.x}
+          y={hud.activeBeacon.y}
+          z={hud.activeBeacon.z}
+          tier={hud.activeBeacon.tier}
+          skyClear={hud.activeBeacon.skyClear}
+          currentEffect={hud.activeBeacon.effect}
+          onSelectEffect={handleBeaconEffect}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'smithing' && (
+        <SmithingModal
+          inventory={hud.inventory}
+          mode={hud.mode}
+          onUpgrade={handleSmithingUpgrade}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'worldmap' && (
+        <WorldMapModal
+          dimension={hud.dimension}
+          playerX={Math.round(hud.x)}
+          playerY={Math.round(hud.y)}
+          playerZ={Math.round(hud.z)}
+          headingDeg={hud.headingDeg}
+          waypoints={hud.waypoints}
+          trackedWaypointId={trackedWaypoint?.id ?? null}
+          remotePlayers={hud.multiplayer.players}
+          sampleMap={handleSampleWorldMap}
+          onAddWaypoint={handleAddWaypoint}
+          onAddWaypointAt={handleAddWaypointAt}
+          onRemoveWaypoint={handleRemoveWaypoint}
+          onTrackWaypoint={setTrackedWaypoint}
+          onTeleport={handleTeleport}
+          geoPlaceName={hud.geoLocation?.placeName ?? null}
+          onOpenGoogleMaps={handleOpenGoogleMaps}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'advancements' && (
+        <AdvancementsModal
+          unlockedIds={hud.unlockedAdvancementIds}
+          blocksMined={hud.blocksMined}
+          blocksPlaced={hud.blocksPlaced}
+          mobsDefeated={hud.mobsDefeated}
+          dayCount={hud.dayCount}
+          seed={hud.seed}
+          stats={hud.stats}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'multiplayer' && (
+        <MultiplayerModal
+          authUser={authUser}
+          authReady={authReady}
+          connected={hud.multiplayer.connected}
+          roomId={hud.multiplayer.roomId}
+          roomSeed={hud.multiplayer.roomSeed}
+          playerName={hud.multiplayer.playerName}
+          errorMessage={hud.multiplayer.errorMessage}
+          players={hud.multiplayer.players}
+          onConnect={handleConnectMultiplayer}
+          onDisconnect={handleDisconnectMultiplayer}
+          onTeleportToPlayer={handleTeleportToPlayer}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'gdrive' && (
+        <GoogleDriveModal
+          authUser={authUser}
+          accessToken={serviceTokens.drive ?? null}
+          currentSeed={hud.seed}
+          currentDay={hud.dayCount}
+          isPlayingWorld={true}
+          onExportWorld={handleExportWorld}
+          onImportWorld={handleImportWorld}
+          onCaptureScreenshot={handleCaptureScreenshot}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'gsheets' && (
+        <GoogleSheetsModal
+          authUser={authUser}
+          accessToken={serviceTokens.sheets ?? null}
+          worldStats={{
+            seed: hud.seed,
+            mode: hud.mode,
+            dimension: hud.dimension,
+            dayCount: hud.dayCount,
+            biome: hud.biome,
+            x: hud.x,
+            y: hud.y,
+            z: hud.z,
+            blocksMined: hud.blocksMined,
+            blocksPlaced: hud.blocksPlaced,
+            mobsDefeated: hud.mobsDefeated,
+            xpLevel: hud.xpLevel,
+            advancementsUnlocked: hud.advancementsUnlocked,
+            advancementsTotal: hud.advancementsTotal,
+          }}
+          inventory={hud.inventory}
+          offhandSlot={hud.offhandSlot}
+          waypoints={hud.waypoints}
+          onImportWaypoints={handleImportWaypoints}
+          onBackToIntegrations={handleOpenWorkspace}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'gmail' && (
+        <GmailModal
+          authUser={authUser}
+          accessToken={serviceTokens.gmail ?? null}
+          initialRecipient={gmailInitialRecipient}
+          worldContext={{
+            seed: hud.seed,
+            mode: hud.mode,
+            dimension: hud.dimension,
+            dayCount: hud.dayCount,
+            biome: hud.biome,
+            x: hud.x,
+            y: hud.y,
+            z: hud.z,
+            blocksMined: hud.blocksMined,
+            blocksPlaced: hud.blocksPlaced,
+            mobsDefeated: hud.mobsDefeated,
+            xpLevel: hud.xpLevel,
+            advancementsUnlocked: hud.advancementsUnlocked,
+            advancementsTotal: hud.advancementsTotal,
+            roomId: hud.multiplayer.roomId,
+            connectedMultiplayer: hud.multiplayer.connected,
+            inviteUrl:
+              typeof window !== 'undefined'
+                ? `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(hud.multiplayer.roomId || 'SURVIVAL-1')}`
+                : '',
+            waypoints: hud.waypoints,
+          }}
+          onBackToIntegrations={handleOpenWorkspace}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'gmaps' && (
+        <GoogleMapsModal
+          currentSeed={hud.seed}
+          currentMode={hud.mode}
+          isPlayingWorld={true}
+          onBuildGeoWorld={handleBuildGeoWorld}
+          onAddWaypointFromMap={handleAddWaypoint}
+          onBackToIntegrations={handleOpenWorkspace}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'workspace' && (
+        <GoogleWorkspaceModal
+          authUser={authUser}
+          serviceTokens={serviceTokens}
+          worldContext={{
+            seed: hud.seed,
+            mode: hud.mode,
+            dimension: hud.dimension,
+            dayCount: hud.dayCount,
+            biome: hud.biome,
+            x: hud.x,
+            y: hud.y,
+            z: hud.z,
+            blocksMined: hud.blocksMined,
+            blocksPlaced: hud.blocksPlaced,
+            mobsDefeated: hud.mobsDefeated,
+            xpLevel: hud.xpLevel,
+            advancementsUnlocked: hud.advancementsUnlocked,
+            advancementsTotal: hud.advancementsTotal,
+            roomId: hud.multiplayer.roomId,
+            inviteUrl:
+              typeof window !== 'undefined'
+                ? `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(hud.multiplayer.roomId || 'SURVIVAL-1')}`
+                : '',
+            waypoints: hud.waypoints,
+          }}
+          onOpenSheets={handleOpenGoogleSheets}
+          onOpenGmail={handleOpenGmail}
+          onOpenMaps={handleOpenGoogleMaps}
+          onOpenGmailWithRecipient={handleOpenGmailWithRecipient}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'paused' && (
+        <PauseModal
+          hud={hud}
+          touchControlsEnabled={touchControlsEnabled}
+          minimapVisible={minimapVisible}
+          coordsVisible={coordsVisible}
+          blockInspectorVisible={blockInspectorVisible}
+          onToggleTouchControls={handleToggleTouchControls}
+          onToggleCameraView={handleToggleCameraView}
+          onToggleMinimap={handleToggleMinimap}
+          onToggleCoords={handleToggleCoords}
+          onToggleBlockInspector={handleToggleBlockInspector}
+          onOpenControls={handleOpenControls}
+          onOpenWorldMap={handleOpenWorldMap}
+          onOpenAdvancements={handleOpenAdvancements}
+          onOpenWorlds={handleOpenWorlds}
+          onOpenMultiplayer={handleOpenMultiplayer}
+          onOpenGoogleDrive={handleOpenGoogleDrive}
+          onOpenIntegrations={handleOpenWorkspace}
+          onSetWeather={handleSetWeather}
+          onToggleMute={handleToggleMute}
+          onChangeAudioVolume={handleChangeAudioVolume}
+          onResume={handleResume}
+          onSave={handleSave}
+          onChangeMode={handleChangeMode}
+          onChangeDifficulty={handleChangeDifficulty}
+          onSetGameRule={handleSetGameRule}
+          onSetTime={handleSetTime}
+          onChangeGraphicsQuality={handleChangeGraphicsQuality}
+          onChangeShaderMode={handleChangeShaderMode}
+          onChangeRenderDistance={handleChangeRenderDistance}
+          onUpdatePlayerSettings={handleUpdatePlayerSettings}
+          onReturnToTitle={handleReturnToTitle}
+        />
+      )}
+
+        {hud.appState === 'gameover' && (
+          <GameOverModal
+            hud={hud}
+            onRespawn={handleRespawn}
+            onRespawnWithDeathPin={handleRespawnWithDeathPin}
+            onReturnToTitle={handleReturnToTitle}
+          />
+        )}
+
+        {worldsOpen && (
+          <WorldsModal
+            isPlayingWorld={hud.appState !== 'title'}
+            currentSeed={hud.seed}
+            currentMode={hud.mode}
+            activeWorldId={activeWorldId}
+            activeWorldName={activeWorldName}
+            onExportCurrentWorld={handleExportWorld}
+            onStartNewWorld={handleStartNewWorldFromSlots}
+            onLoadWorldSlot={handleLoadWorldSlot}
+            onWorldSaved={(meta) => {
+              setActiveWorldId(meta.id);
+              setActiveWorldName(meta.name);
+              setSaveExists(true);
+            }}
+            onClose={handleCloseWorlds}
+          />
+        )}
+
+        {controlsOpen && <ControlsModal onClose={handleCloseControls} />}
+      </Suspense>
+    </main>
   );
 }
