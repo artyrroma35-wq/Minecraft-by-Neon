@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { BlockId } from '../../game/blocks';
 import { getBlockEmission } from '../../game/lighting';
 import { computeHandheldLightSpec } from '../../game/neoRemaster';

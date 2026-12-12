@@ -12,6 +12,31 @@ export type GeoPlaceArchetype =
   | 'arena'
   | 'waterfront';
 
+export type GeoArchStyle = 'european' | 'asian' | 'modern' | 'desert' | 'nordic' | 'coastal';
+
+export type GeoUrbanDensity = 'metropolis' | 'town' | 'nature';
+
+export interface GeoTrackingVector {
+  placeId: string;
+  name: string;
+  archetype: GeoPlaceArchetype;
+  color: string;
+  distanceMeters: number;
+  distanceBlocks: number;
+  bearingDeg: number;
+  x: number;
+  z: number;
+}
+
+export interface GeoAerialTourStop {
+  x: number;
+  yOffset: number;
+  z: number;
+  lookX: number;
+  lookZ: number;
+  caption: string;
+}
+
 export interface GeoLatLng {
   lat: number;
   lng: number;
@@ -80,6 +105,8 @@ export interface GeoWorldProfile {
   maxElevationM: number;
   centerElevationM: number;
   baseBiome: BiomeType;
+  archStyle: GeoArchStyle;
+  urbanDensity: GeoUrbanDensity;
   isCoastal: boolean;
   isUrban: boolean;
   places: GeoWorldPlace[];
@@ -719,6 +746,17 @@ export function buildGeoWorldProfile(input: BuildGeoWorldProfileInput): GeoWorld
     placeTypes: allTypes,
   });
 
+  const isUrban = places.length >= 3;
+  const urbanDensity: GeoUrbanDensity =
+    places.length >= 7 ? 'metropolis' : places.length >= 3 ? 'town' : 'nature';
+  const archStyle = inferGeoArchStyle({
+    lat: input.centerLat,
+    lng: input.centerLng,
+    baseBiome,
+    isCoastal,
+    places,
+  });
+
   return {
     seed: input.seed,
     placeName: input.placeName.trim().slice(0, 48) || 'Точка на карте',
@@ -737,12 +775,211 @@ export function buildGeoWorldProfile(input: BuildGeoWorldProfileInput): GeoWorld
     maxElevationM,
     centerElevationM,
     baseBiome,
+    archStyle,
+    urbanDensity,
     isCoastal,
-    isUrban: places.length >= 3,
+    isUrban,
     places,
     routePoints,
     routeSummary: input.routeSummary,
     environment: input.environment ?? null,
     syncEnvironment: input.syncEnvironment ?? true,
   };
+}
+
+export function inferGeoArchStyle(params: {
+  lat: number;
+  lng: number;
+  baseBiome: BiomeType;
+  isCoastal: boolean;
+  places: GeoWorldPlace[];
+}): GeoArchStyle {
+  if (params.baseBiome === 'Desert') return 'desert';
+  if (params.baseBiome === 'Snowy Peaks' || params.lat >= 57) return 'nordic';
+  if (params.lng >= 95 && params.lng <= 152 && params.lat >= 10 && params.lat <= 50) {
+    return 'asian';
+  }
+  const highRiseCount = params.places.filter((p) => p.archetype === 'skyscraper').length;
+  if (highRiseCount >= 2 || (params.lng <= -60 && params.lat >= 24 && params.lat <= 50)) {
+    return 'modern';
+  }
+  if (params.isCoastal && Math.abs(params.lat) < 46) return 'coastal';
+  return 'european';
+}
+
+export function getGeoArchStyleLabelRu(style: GeoArchStyle): string {
+  switch (style) {
+    case 'european':
+      return 'Европейский квартал';
+    case 'asian':
+      return 'Восточный квартал';
+    case 'modern':
+      return 'Мегаполис / Модерн';
+    case 'desert':
+      return 'Южный / Песчаник';
+    case 'nordic':
+      return 'Северный / Скандинавский';
+    case 'coastal':
+      return 'Прибрежный курорт';
+  }
+}
+
+export function computeGeoPlaceApproachPoint(place: GeoWorldPlace): { x: number; z: number; yaw: number } {
+  const dist = Math.max(1, place.footprintRadius + 3);
+  const angleToOrigin = Math.atan2(-place.z, -place.x);
+  const ax = Math.round(place.x + Math.cos(angleToOrigin) * dist);
+  const az = Math.round(place.z + Math.sin(angleToOrigin) * dist);
+  const yaw = Math.atan2(-(place.x - ax), -(place.z - az));
+  return { x: ax, z: az, yaw };
+}
+
+export function computeGeoTrackingVector(
+  playerX: number,
+  playerZ: number,
+  place: GeoWorldPlace,
+  metersPerBlock: number,
+): GeoTrackingVector {
+  const dx = place.x + 0.5 - playerX;
+  const dz = place.z + 0.5 - playerZ;
+  const distanceBlocks = Math.hypot(dx, dz);
+  const distanceMeters = Math.round(distanceBlocks * Math.max(0.5, metersPerBlock));
+  // 0 deg = North (-Z), 90 deg = East (+X)
+  const bearingDeg = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
+  return {
+    placeId: place.id,
+    name: place.name,
+    archetype: place.archetype,
+    color: place.color,
+    distanceMeters,
+    distanceBlocks: Math.round(distanceBlocks),
+    bearingDeg: Math.round(bearingDeg),
+    x: place.x,
+    z: place.z,
+  };
+}
+
+export function findDiscoverableGeoPlace(
+  places: GeoWorldPlace[],
+  discoveredIds: Set<string>,
+  playerX: number,
+  playerZ: number,
+  extraMargin = 4.5,
+): GeoWorldPlace | null {
+  for (const place of places) {
+    if (discoveredIds.has(place.id)) continue;
+    const dist = Math.hypot(place.x + 0.5 - playerX, place.z + 0.5 - playerZ);
+    if (dist <= place.footprintRadius + extraMargin) {
+      return place;
+    }
+  }
+  return null;
+}
+
+export function buildGeoAerialTourStops(profile: GeoWorldProfile): GeoAerialTourStop[] {
+  const stops: GeoAerialTourStop[] = [
+    {
+      x: 0,
+      yOffset: 24,
+      z: 22,
+      lookX: 0,
+      lookZ: -10,
+      caption: `Панорама: ${profile.placeName}`,
+    },
+  ];
+  const highlights = profile.places.slice(0, 5);
+  for (let i = 0; i < highlights.length; i++) {
+    const p = highlights[i];
+    const angle = (i * 1.45 + 0.6) % (Math.PI * 2);
+    const orbitR = Math.max(14, p.footprintRadius + 10);
+    stops.push({
+      x: Math.round(p.x + Math.cos(angle) * orbitR),
+      yOffset: 17 + (i % 2) * 4,
+      z: Math.round(p.z + Math.sin(angle) * orbitR),
+      lookX: p.x,
+      lookZ: p.z,
+      caption: `${p.name} (${getGeoArchetypeLabelRu(p.archetype)})`,
+    });
+  }
+  return stops;
+}
+
+export function resolveGeoInitialTimeAndWeather(profile: GeoWorldProfile): {
+  timeOfDay: number;
+  weather: WeatherType;
+} {
+  if (profile.syncEnvironment && profile.environment) {
+    return {
+      timeOfDay: profile.environment.minecraftTimeOfDay,
+      weather: profile.environment.minecraftWeather,
+    };
+  }
+  return { timeOfDay: 0.2, weather: 'clear' };
+}
+
+/**
+ * Deterministic rich Paris / Eiffel Tower / Seine River demo profile so players can
+ * explore an ultra-detailed 3D real-world neighborhood even without configuring a Maps API key.
+ */
+export function buildSyntheticGeoDemoProfile(): GeoWorldProfile {
+  const gridSize = 13;
+  const elevationSamples: number[] = [];
+  for (let gz = 0; gz < gridSize; gz++) {
+    for (let gx = 0; gx < gridSize; gx++) {
+      // River Seine curving along the NW diagonal (gz + gx * 0.45 near 3.2)
+      const riverBand = Math.abs(gz + gx * 0.42 - 3.6);
+      if (riverBand < 1.05) {
+        elevationSamples.push(25.2 + riverBand * 0.8);
+      } else {
+        // Gentle Trocadéro rise on NW bank & Champ de Mars promenade on SE bank
+        const hillNW = gz < 3 && gx < 6 ? (3 - gz) * 4.5 + (6 - gx) * 1.2 : 0;
+        const gentleSE = gz > 6 ? (gz - 6) * 1.1 : 0;
+        elevationSamples.push(Math.round((33.5 + hillNW + gentleSE) * 10) / 10);
+      }
+    }
+  }
+
+  return buildGeoWorldProfile({
+    seed: 'GEO-PARIS-DEMO',
+    placeName: 'Эйфелева башня, Париж',
+    address: 'Champ de Mars, 5 Av. Anatole France, Paris',
+    centerLat: 48.8584,
+    centerLng: 2.2945,
+    metersPerBlock: 5,
+    radiusBlocks: 56,
+    gridSize,
+    reliefScale: 1.25,
+    carveRiverValley: true,
+    elevationSamples,
+    nearbyPlaces: [
+      { id: 'paris-eiffel', name: 'Эйфелева башня', lat: 48.8584, lng: 2.2955, primaryType: 'tourist_attraction', rating: 4.8 },
+      { id: 'paris-vedettes', name: 'Причал Сены', lat: 48.8594, lng: 2.2931, primaryType: 'ferry_terminal', rating: 4.5 },
+      { id: 'paris-branly', name: 'Музей на Бранли', lat: 48.8595, lng: 2.2956, primaryType: 'museum', rating: 4.6 },
+      { id: 'paris-champs', name: 'Марсово поле', lat: 48.8574, lng: 2.2959, primaryType: 'park', rating: 4.7 },
+      { id: 'paris-hotel', name: 'Отель Пульман', lat: 48.8575, lng: 2.2933, primaryType: 'hotel', rating: 4.5 },
+      { id: 'paris-metro', name: 'Метро Бир-Хакейм', lat: 48.8582, lng: 2.2922, primaryType: 'subway_station', rating: 4.4 },
+      { id: 'paris-chapel', name: 'Собор Сен-Пьер', lat: 48.8587, lng: 2.2970, primaryType: 'church', rating: 4.6 },
+      { id: 'paris-cafe', name: 'Кафе Густав', lat: 48.8569, lng: 2.2946, primaryType: 'cafe', rating: 4.4 },
+    ],
+    routeLatLngs: [
+      { lat: 48.8582, lng: 2.2925 },
+      { lat: 48.8579, lng: 2.2936 },
+      { lat: 48.8584, lng: 2.2945 },
+      { lat: 48.8587, lng: 2.2954 },
+      { lat: 48.8593, lng: 2.2958 },
+    ],
+    routeSummary: 'Пеший бульвар · 950 м · 12 мин',
+    environment: {
+      source: 'solar-fallback',
+      temperatureC: 19,
+      conditionType: 'CLEAR',
+      conditionText: 'Ясно · Золотой час',
+      isDaytime: true,
+      localHour: 10.5,
+      localTimeLabel: '10:30',
+      timeZoneId: 'Europe/Paris',
+      minecraftWeather: 'clear',
+      minecraftTimeOfDay: 0.19,
+    },
+    syncEnvironment: true,
+  });
 }

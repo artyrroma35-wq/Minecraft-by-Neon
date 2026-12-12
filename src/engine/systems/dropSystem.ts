@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { BlockId, getItemDef, isBlockSolid } from '../../game/blocks';
 import {
   addItemToInventoryDetailed,

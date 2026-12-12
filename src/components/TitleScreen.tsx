@@ -12,6 +12,7 @@ interface TitleScreenProps {
   hasSave: boolean;
   onStart: (mode: GameMode, seed: string, difficulty: DifficultyId, worldPreset: WorldPresetId) => void;
   onContinue: () => void;
+  onStartGeoDemo?: () => void;
   onOpenWorlds?: () => void;
   onOpenMultiplayer?: () => void;
   onOpenGoogleDrive?: () => void;
@@ -28,6 +29,7 @@ export const TitleScreen = memo(function TitleScreen({
   hasSave,
   onStart,
   onContinue,
+  onStartGeoDemo,
   onOpenWorlds,
   onOpenMultiplayer,
   onOpenGoogleDrive,
@@ -38,6 +40,7 @@ export const TitleScreen = memo(function TitleScreen({
   const [difficulty, setDifficulty] = useState<DifficultyId>(initialDifficulty);
   const [worldPreset, setWorldPreset] = useState<WorldPresetId>(initialWorldPreset);
   const [seedIdx, setSeedIdx] = useState(0);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
   const diffCfg = getDifficultyConfig(difficulty);
   const presetCfg = getWorldPresetConfig(worldPreset);
@@ -51,7 +54,7 @@ export const TitleScreen = memo(function TitleScreen({
   const normalizedSeed = seed.trim().slice(0, 28) || 'MINECRAFT-42';
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col items-center justify-between px-6 py-8 pointer-events-none">
+    <div className="fixed inset-0 z-20 flex flex-col items-center justify-between px-4 sm:px-6 py-4 sm:py-8 pointer-events-none overflow-y-auto">
       {/* Subtle dark top/bottom scrims for crisp readability without blurring the live 3D voxel world */}
       <div
         className="fixed inset-0 pointer-events-none"
@@ -62,12 +65,12 @@ export const TitleScreen = memo(function TitleScreen({
       />
 
       {/* Upper negative-space title lockup */}
-      <div className="relative z-10 flex flex-col items-center mt-4 md:mt-8">
+      <div className="relative z-10 flex flex-col items-center mt-2 sm:mt-4 md:mt-8 shrink-0">
         <div className="relative">
           {/* Custom inline SVG 3D-extruded blocky stone & grass title emblem */}
           <svg
             viewBox="0 0 640 128"
-            className="w-[310px] max-w-[90vw] sm:w-[480px] md:w-[600px] h-auto drop-shadow-[0_10px_0_rgba(0,0,0,0.48)]"
+            className="w-[290px] max-w-[90vw] sm:w-[480px] md:w-[600px] h-auto drop-shadow-[0_10px_0_rgba(0,0,0,0.48)]"
             role="img"
             aria-label="Minecraft"
           >
@@ -86,7 +89,6 @@ export const TitleScreen = memo(function TitleScreen({
               </pattern>
             </defs>
 
-            {/* Deep 3D block extrusion shadow */}
             <text
               x="320"
               y="98"
@@ -117,7 +119,6 @@ export const TitleScreen = memo(function TitleScreen({
             >
               MINECRAFT
             </text>
-            {/* Stone face fill */}
             <text
               x="320"
               y="84"
@@ -133,7 +134,6 @@ export const TitleScreen = memo(function TitleScreen({
             >
               MINECRAFT
             </text>
-            {/* Grass cap highlight clipped to upper band of letters */}
             <clipPath id="topGrassClip">
               <rect x="0" y="18" width="640" height="25" />
             </clipPath>
@@ -152,31 +152,29 @@ export const TitleScreen = memo(function TitleScreen({
             </text>
           </svg>
 
-          {/* Iconic tilted yellow splash text */}
           <span
-            className="mc-splash font-pixel text-[11px] sm:text-sm md:text-base text-[#ffff44] mc-text-shadow absolute right-1 sm:-right-8 -bottom-5 whitespace-nowrap"
+            className="mc-splash font-pixel text-[10px] sm:text-sm md:text-base text-[#ffff44] mc-text-shadow absolute right-1 sm:-right-8 -bottom-5 whitespace-nowrap"
             aria-hidden="true"
           >
             {pickTitleSplash(seedIdx)}
           </span>
-          {/* Iconic v2.1 Neo edition badge */}
           <span
             data-testid="title-v2-badge"
             className="font-pixel text-[10px] sm:text-xs text-[#bae6fd] px-2 py-0.5 border border-[#38bdf8] mc-text-shadow absolute left-1 sm:left-0 -bottom-5 whitespace-nowrap"
             style={{ backgroundColor: 'rgba(12, 20, 32, 0.88)' }}
           >
-            BY NEON · v2.1 NEO
+            BY NEON · WEBGPU
           </span>
         </div>
       </div>
 
       {/* Center-lower classic Minecraft stone button stack */}
-      <div className="relative z-10 flex flex-col items-center gap-2.5 w-full max-w-[440px] pointer-events-auto my-auto pt-6">
+      <div className="relative z-10 flex flex-col items-center gap-2 sm:gap-2.5 w-full max-w-[440px] pointer-events-auto my-auto pt-6">
         <button
           type="button"
           data-start="true"
           onClick={() => onStart(mode, normalizedSeed, difficulty, worldPreset)}
-          className="mc-btn-primary w-full py-3.5 px-6 font-pixel text-base sm:text-lg tracking-wide cursor-pointer whitespace-nowrap"
+          className="mc-btn-primary w-full py-3 sm:py-3.5 px-6 font-pixel text-base sm:text-lg tracking-wide cursor-pointer whitespace-nowrap"
         >
           Играть в мир
         </button>
@@ -191,54 +189,15 @@ export const TitleScreen = memo(function TitleScreen({
           </button>
         )}
 
-        {(onOpenWorlds || onOpenMultiplayer) && (
-          <div className="grid grid-cols-2 gap-2.5 w-full">
-            {onOpenWorlds && (
-              <button
-                type="button"
-                data-testid="title-worlds-btn"
-                onClick={onOpenWorlds}
-                className="mc-btn py-2.5 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
-              >
-                Мои миры
-              </button>
-            )}
-            {onOpenMultiplayer && (
-              <button
-                type="button"
-                data-testid="title-multiplayer-btn"
-                onClick={onOpenMultiplayer}
-                className="mc-btn py-2.5 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
-              >
-                Сетевая игра
-              </button>
-            )}
-          </div>
-        )}
-
-        {(onOpenGoogleDrive || onOpenIntegrations) && (
-          <div className="grid grid-cols-2 gap-2.5 w-full">
-            {onOpenGoogleDrive && (
-              <button
-                type="button"
-                data-testid="title-gdrive-btn"
-                onClick={onOpenGoogleDrive}
-                className="mc-btn py-2.5 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
-              >
-                Google Диск
-              </button>
-            )}
-            {onOpenIntegrations && (
-              <button
-                type="button"
-                data-testid="title-integrations-btn"
-                onClick={onOpenIntegrations}
-                className="mc-btn py-2.5 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
-              >
-                Интеграции
-              </button>
-            )}
-          </div>
+        {onStartGeoDemo && (
+          <button
+            type="button"
+            data-testid="title-geodemo-btn"
+            onClick={onStartGeoDemo}
+            className="mc-btn w-full py-2.5 px-4 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
+          >
+            3D-мир по реальному месту (Париж)
+          </button>
         )}
 
         <div className="grid grid-cols-3 gap-2 w-full">
@@ -284,50 +243,116 @@ export const TitleScreen = memo(function TitleScreen({
           </button>
         </div>
 
-        {/* Clean unboxed 1-line preset description */}
-        <p
-          data-testid="title-preset-desc"
-          className="text-[11px] text-white/90 text-center mc-text-shadow leading-tight px-2"
+        {/* Mobile compact toggle to keep phone title screen uncluttered */}
+        <button
+          type="button"
+          onClick={() => setMobileMoreOpen((v) => !v)}
+          className="sm:hidden mc-btn w-full py-2 px-3 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
+          aria-expanded={mobileMoreOpen}
+          data-testid="title-mobile-more-btn"
         >
-          {presetCfg.labelRu}: {presetCfg.descriptionRu}
-        </p>
+          {mobileMoreOpen ? 'Скрыть миры, сеть и сид ▴' : 'Миры, сеть, облако и сид ▾'}
+        </button>
 
-        {/* Custom Seed Input + Curated Preset Switcher */}
-        <div className="flex items-stretch gap-2 w-full">
-          <label htmlFor="title-seed-input" className="sr-only">
-            Сид мира
-          </label>
-          <input
-            id="title-seed-input"
-            data-testid="title-seed-input"
-            type="text"
-            maxLength={28}
-            value={seed}
-            onChange={(e) => setSeed(e.target.value)}
-            placeholder="Сид мира (напр. MINECRAFT-42)"
-            className="flex-1 min-w-0 px-3 py-2 font-mono text-xs text-white border-2 border-[#1c1c1c] outline-none focus:border-[#70b84c]"
-            style={{ backgroundColor: 'rgba(18, 22, 28, 0.86)' }}
-          />
-          <button
-            type="button"
-            data-testid="title-seed-cycle-btn"
-            onClick={cycleSeed}
-            className="mc-btn px-3 py-2 font-pixel text-xs cursor-pointer whitespace-nowrap shrink-0"
-            aria-label="Выбрать готовый сид"
-            title="Переключить готовый сид мира"
+        {/* Secondary Actions & Seed (always visible on desktop sm+, collapsible on narrow mobile) */}
+        <div
+          className={`${
+            mobileMoreOpen ? 'flex' : 'hidden sm:flex'
+          } flex-col items-center gap-2 w-full`}
+        >
+          {(onOpenWorlds || onOpenMultiplayer) && (
+            <div className="grid grid-cols-2 gap-2 w-full">
+              {onOpenWorlds && (
+                <button
+                  type="button"
+                  data-testid="title-worlds-btn"
+                  onClick={onOpenWorlds}
+                  className="mc-btn py-2 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
+                >
+                  Мои миры
+                </button>
+              )}
+              {onOpenMultiplayer && (
+                <button
+                  type="button"
+                  data-testid="title-multiplayer-btn"
+                  onClick={onOpenMultiplayer}
+                  className="mc-btn py-2 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
+                >
+                  Сетевая игра
+                </button>
+              )}
+            </div>
+          )}
+
+          {(onOpenGoogleDrive || onOpenIntegrations) && (
+            <div className="grid grid-cols-2 gap-2 w-full">
+              {onOpenGoogleDrive && (
+                <button
+                  type="button"
+                  data-testid="title-gdrive-btn"
+                  onClick={onOpenGoogleDrive}
+                  className="mc-btn py-2 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
+                >
+                  Google Диск
+                </button>
+              )}
+              {onOpenIntegrations && (
+                <button
+                  type="button"
+                  data-testid="title-integrations-btn"
+                  onClick={onOpenIntegrations}
+                  className="mc-btn py-2 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
+                >
+                  Интеграции
+                </button>
+              )}
+            </div>
+          )}
+
+          <p
+            data-testid="title-preset-desc"
+            className="text-[11px] text-white/90 text-center mc-text-shadow leading-tight px-2"
           >
-            Сид ↻
-          </button>
+            {presetCfg.labelRu}: {presetCfg.descriptionRu}
+          </p>
+
+          <div className="flex items-stretch gap-2 w-full">
+            <label htmlFor="title-seed-input" className="sr-only">
+              Сид мира
+            </label>
+            <input
+              id="title-seed-input"
+              data-testid="title-seed-input"
+              type="text"
+              maxLength={28}
+              value={seed}
+              onChange={(e) => setSeed(e.target.value)}
+              placeholder="Сид мира (напр. MINECRAFT-42)"
+              className="flex-1 min-w-0 px-3 py-2 font-mono text-xs text-white border-2 border-[#1c1c1c] outline-none focus:border-[#70b84c]"
+              style={{ backgroundColor: 'rgba(18, 22, 28, 0.86)' }}
+            />
+            <button
+              type="button"
+              data-testid="title-seed-cycle-btn"
+              onClick={cycleSeed}
+              className="mc-btn px-3 py-2 font-pixel text-xs cursor-pointer whitespace-nowrap shrink-0"
+              aria-label="Выбрать готовый сид"
+              title="Переключить готовый сид мира"
+            >
+              Сид ↻
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Flat, borderless control hint in bottom safe margin */}
-      <p className="relative z-10 text-xs sm:text-sm text-white font-semibold tracking-wide text-center mc-text-shadow">
+      <p className="relative z-10 text-[11px] sm:text-sm text-white font-semibold tracking-wide text-center mc-text-shadow shrink-0 pt-2">
         <span className="sm:hidden">
-          Крестовина — ходьба · Свайп — обзор · Копать / Ставить / Прыжок
+          Крестовина — ходьба · Свайп — обзор · Копать / Ставить
         </span>
         <span className="hidden sm:inline">
-          WASD Ходьба · Пробел Прыжок · J Журнал Neo · K Палитра · F4 Фоторежим · E Инвентарь · M Карта · H Справка
+          WASD Ходьба · Пробел Прыжок · E Инвентарь · M Карта · F3 Отладка · Esc Пауза
         </span>
       </p>
     </div>

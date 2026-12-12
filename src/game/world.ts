@@ -867,15 +867,171 @@ export class VoxelWorld {
       ) {
         continue;
       }
-      this.buildGeoPlaceStructure(place, setWorld, clearAbove);
+      this.buildGeoPlaceStructure(place, profile, setWorld, clearAbove);
+    }
+
+    // 4. Regional Urban Neighborhood Infill (charming regional townhouses, courtyards & boulevard trees)
+    if (profile.isUrban) {
+      this.stampGeoUrbanInfill(profile, startX, startZ, endX, endZ, setWorld, clearAbove);
+    }
+  }
+
+  private getGeoPalette(style: GeoWorldProfile['archStyle']) {
+    switch (style) {
+      case 'asian':
+        return {
+          wall: BlockId.BirchLog,
+          trim: BlockId.SpruceLog,
+          roof: BlockId.Cobblestone,
+          accent: BlockId.WoolRed,
+          paving: BlockId.Stone,
+        };
+      case 'modern':
+        return {
+          wall: BlockId.Stone,
+          trim: BlockId.IronBlock,
+          roof: BlockId.Stone,
+          accent: BlockId.SeaLantern,
+          paving: BlockId.Stone,
+        };
+      case 'desert':
+        return {
+          wall: BlockId.Sandstone,
+          trim: BlockId.ChiseledSandstone,
+          roof: BlockId.Sandstone,
+          accent: BlockId.GoldBlock,
+          paving: BlockId.Sandstone,
+        };
+      case 'nordic':
+        return {
+          wall: BlockId.OakPlanks,
+          trim: BlockId.SpruceLog,
+          roof: BlockId.Cobblestone,
+          accent: BlockId.Lantern,
+          paving: BlockId.Cobblestone,
+        };
+      case 'coastal':
+        return {
+          wall: BlockId.ChiseledSandstone,
+          trim: BlockId.BirchLog,
+          roof: BlockId.Bricks,
+          accent: BlockId.WoolBlue,
+          paving: BlockId.Sandstone,
+        };
+      case 'european':
+      default:
+        return {
+          wall: BlockId.ChiseledSandstone,
+          trim: BlockId.Stone,
+          roof: BlockId.Bricks,
+          accent: BlockId.Lantern,
+          paving: BlockId.Cobblestone,
+        };
+    }
+  }
+
+  private stampGeoUrbanInfill(
+    profile: GeoWorldProfile,
+    startX: number,
+    startZ: number,
+    endX: number,
+    endZ: number,
+    setWorld: (wx: number, y: number, wz: number, id: BlockId) => void,
+    clearAbove: (wx: number, fromY: number, wz: number, toY?: number) => void,
+  ): void {
+    const pal = this.getGeoPalette(profile.archStyle);
+    const cellStep = 14;
+    const minCellX = Math.floor((startX - 5) / cellStep);
+    const maxCellX = Math.floor((endX + 5) / cellStep);
+    const minCellZ = Math.floor((startZ - 5) / cellStep);
+    const maxCellZ = Math.floor((endZ + 5) / cellStep);
+
+    for (let czIdx = minCellZ; czIdx <= maxCellZ; czIdx++) {
+      for (let cxIdx = minCellX; cxIdx <= maxCellX; cxIdx++) {
+        const bx = cxIdx * cellStep + 6;
+        const bz = czIdx * cellStep + 6;
+        const distFromOrigin = Math.hypot(bx, bz);
+        if (distFromOrigin < 11 || distFromOrigin > profile.radiusBlocks - 9) continue;
+
+        // Deterministic hash to leave 35% of plots as open plazas/boulevard trees
+        const h = Math.abs(Math.imul(cxIdx, 73856093) ^ Math.imul(czIdx, 19349663)) % 100;
+        if (h < 30) continue;
+
+        // Skip if colliding with any real-world POI or road cell
+        const nearPoi = profile.places.some(
+          (p) => Math.hypot(p.x - bx, p.z - bz) < p.footprintRadius + 6.5,
+        );
+        if (nearPoi) continue;
+
+        let hitsRoad = false;
+        for (let oz = -3; oz <= 3 && !hitsRoad; oz++) {
+          for (let ox = -3; ox <= 3; ox++) {
+            if (this.geoRoadSet.has(fastChunkKey(bx + ox, bz + oz))) {
+              hitsRoad = true;
+              break;
+            }
+          }
+        }
+        if (hitsRoad) continue;
+
+        const baseY = this.getSurfaceHeightAt(bx, bz);
+        if (baseY <= SEA_LEVEL + 1 || baseY > CHUNK_HEIGHT - 12) continue;
+        // Skip steep cliffs so townhouses sit cleanly on flat city terrain
+        const hE = this.getSurfaceHeightAt(bx + 2, bz);
+        const hS = this.getSurfaceHeightAt(bx, bz + 2);
+        if (Math.abs(hE - baseY) > 2 || Math.abs(hS - baseY) > 2) continue;
+
+        // Compact 5x5 regional townhouse (4 to 7 blocks tall) with pitched/cornice roof & warm windows
+        const stories = profile.urbanDensity === 'metropolis' ? 5 + (h % 3) : 4 + (h % 2);
+        for (let dz = -2; dz <= 2; dz++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            for (let y = Math.max(2, baseY - 2); y < baseY; y++) {
+              setWorld(bx + dx, y, bz + dz, BlockId.Cobblestone);
+            }
+            setWorld(bx + dx, baseY, bz + dz, pal.paving);
+            clearAbove(bx + dx, baseY + 1, bz + dz, baseY + stories + 3);
+          }
+        }
+        for (let dy = 1; dy <= stories; dy++) {
+          for (let dz = -2; dz <= 2; dz++) {
+            for (let dx = -2; dx <= 2; dx++) {
+              const onEdge = Math.abs(dx) === 2 || Math.abs(dz) === 2;
+              if (!onEdge) continue;
+              const isCorner = Math.abs(dx) === 2 && Math.abs(dz) === 2;
+              const isWindow = !isCorner && dy >= 2 && dy <= stories - 1 && (dx === 0 || dz === 0);
+              const isDoor = dz === 2 && dx === 0 && dy <= 2;
+              if (isDoor) {
+                if (dy === 1) setWorld(bx, baseY + 1, bz + 2, BlockId.DoorClosed);
+                continue;
+              }
+              setWorld(
+                bx + dx,
+                baseY + dy,
+                bz + dz,
+                isCorner ? pal.trim : isWindow ? BlockId.Glass : pal.wall,
+              );
+            }
+          }
+        }
+        for (let dz = -2; dz <= 2; dz++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const onEdge = Math.abs(dx) === 2 || Math.abs(dz) === 2;
+            setWorld(bx + dx, baseY + stories + 1, bz + dz, onEdge ? pal.trim : pal.roof);
+          }
+        }
+        // Subtle glowing window interior core on top floor for warm evening cityscape silhouette
+        setWorld(bx, baseY + Math.max(2, stories - 1), bz, BlockId.Lantern);
+      }
     }
   }
 
   private buildGeoPlaceStructure(
     place: GeoWorldPlace,
+    profile: GeoWorldProfile,
     setWorld: (wx: number, y: number, wz: number, id: BlockId) => void,
     clearAbove: (wx: number, fromY: number, wz: number, toY?: number) => void,
   ): void {
+    const pal = this.getGeoPalette(profile.archStyle);
     const cx = place.x;
     const cz = place.z;
     const rawY = this.getSurfaceHeightAt(cx, cz);
@@ -1159,22 +1315,29 @@ export class VoxelWorld {
       }
 
       case 'waterfront': {
-        // Oak Boardwalk Pier with lanterns & treasure chest
-        layFoundation(4, 2, BlockId.OakPlanks, 7);
+        // Oak Boardwalk Pier with Coastal Lighthouse Beacon, Pilings & Treasure Chest
+        layFoundation(4, 2, BlockId.OakPlanks, 13);
         for (let dx = -4; dx <= 4; dx++) {
           setWorld(cx + dx, baseY + 1, cz - 2, BlockId.OakFence);
           setWorld(cx + dx, baseY + 1, cz + 2, BlockId.OakFence);
         }
-        setWorld(cx - 4, baseY + 2, cz - 2, BlockId.Lantern);
+        // Mini striped lighthouse beacon at pier end
+        for (let dy = 1; dy <= 7; dy++) {
+          const mat = dy === 6 ? BlockId.Glass : dy % 2 === 0 ? BlockId.WoolRed : BlockId.WoolWhite;
+          setWorld(cx - 3, baseY + dy, cz, mat);
+        }
+        setWorld(cx - 3, baseY + 6, cz, BlockId.Glowstone);
+        setWorld(cx - 3, baseY + 8, cz, BlockId.IronBlock);
+        setWorld(cx + 4, baseY + 2, cz - 2, BlockId.Lantern);
         setWorld(cx + 4, baseY + 2, cz + 2, BlockId.Lantern);
-        setWorld(cx, baseY + 1, cz, BlockId.Chest);
+        setWorld(cx + 1, baseY + 1, cz, BlockId.Chest);
         break;
       }
 
       case 'shop':
       default: {
-        // Cozy Brick & Timber Cafe / Shop with Striped Wool Awning
-        layFoundation(3, 2, BlockId.OakPlanks, 8);
+        // Regional Boutique Cafe / Shop with Striped Awning & Lantern Porch
+        layFoundation(3, 2, pal.paving, 8);
         for (let dy = 1; dy <= 3; dy++) {
           for (let dz = -2; dz <= 2; dz++) {
             for (let dx = -3; dx <= 3; dx++) {
@@ -1190,15 +1353,15 @@ export class VoxelWorld {
                 cx + dx,
                 baseY + dy,
                 cz + dz,
-                isCorner ? BlockId.OakLog : isWindow ? BlockId.Glass : BlockId.Bricks,
+                isCorner ? pal.trim : isWindow ? BlockId.Glass : pal.wall,
               );
             }
           }
         }
-        // Roof & colorful striped awning
+        // Regional roof & colorful striped cafe awning
         for (let dz = -2; dz <= 2; dz++) {
           for (let dx = -3; dx <= 3; dx++) {
-            setWorld(cx + dx, baseY + 4, cz + dz, BlockId.OakPlanks);
+            setWorld(cx + dx, baseY + 4, cz + dz, pal.roof);
           }
         }
         for (let dx = -3; dx <= 3; dx++) {

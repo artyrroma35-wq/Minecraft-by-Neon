@@ -193,3 +193,35 @@ test('rasterizeRouteBlocks and computeLiveGeoElevationM produce road cells and l
   assert.equal(computeLiveGeoElevationM(profile, 0, groundY + 1, 0), 1500);
   assert.equal(computeLiveGeoElevationM(profile, 0, groundY + 11, 0), 1515);
 });
+
+test('synthetic demo city, regional arch styles, discovery, tracking, and aerial tour work deterministically', async () => {
+  const mod = await import('./geoWorld');
+  const paris = mod.buildSyntheticGeoDemoProfile();
+  assert.equal(paris.archStyle, 'european');
+  assert.equal(paris.urbanDensity, 'metropolis');
+  assert.equal(paris.carveRiverValley, true);
+  assert.ok(paris.places.length >= 6);
+
+  const first = paris.places[0];
+  const vec = mod.computeGeoTrackingVector(0, 0, first, paris.metersPerBlock);
+  assert.equal(vec.placeId, first.id);
+  assert.ok(vec.bearingDeg >= 0 && vec.bearingDeg < 360);
+
+  const discovered = new Set<string>();
+  const near = mod.findDiscoverableGeoPlace(paris.places, discovered, first.x, first.z);
+  assert.equal(near?.id, first.id);
+  discovered.add(first.id);
+  assert.equal(mod.findDiscoverableGeoPlace(paris.places, discovered, first.x, first.z), null);
+
+  const stops = mod.buildGeoAerialTourStops(paris);
+  assert.ok(stops.length >= 4);
+
+  assert.equal(
+    mod.inferGeoArchStyle({ lat: 35.68, lng: 139.76, baseBiome: 'Plains', isCoastal: true, places: [] }),
+    'asian',
+  );
+  assert.equal(
+    mod.inferGeoArchStyle({ lat: 59.91, lng: 10.75, baseBiome: 'Taiga', isCoastal: true, places: [] }),
+    'nordic',
+  );
+});

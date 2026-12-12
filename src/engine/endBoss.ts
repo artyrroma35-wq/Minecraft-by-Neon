@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { EndCrystalState, EnderDragonState } from '../game/endDimension';
 import { createPixelSkinNormalTexture, createPixelSkinTexture } from './textures';
 

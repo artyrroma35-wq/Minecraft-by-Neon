@@ -1,4 +1,17 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
+import {
+  attribute,
+  cameraPosition,
+  exp,
+  float,
+  length,
+  max,
+  smoothstep,
+  sub,
+  uniform,
+  uv,
+  vec2,
+} from 'three/tsl';
 import type { DimensionId } from '../game/dimensions';
 import {
   AtmosphereParticle,
@@ -11,67 +24,25 @@ import type { BiomeType } from '../game/world';
 
 const PARTICLE_COUNT = 135;
 
-const ATMOSPHERE_VERT = /* glsl */ `
-  attribute vec3 aColor;
-  attribute float aSize;
-  attribute float aAlpha;
-  uniform float uPixelRatio;
-  uniform float uScaleMult;
-  varying vec3 vColor;
-  varying float vAlpha;
-
-  void main() {
-    vColor = aColor;
-    vAlpha = aAlpha;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    float dist = max(1.2, -mvPos.z);
-    // Soft distance fade so particles neither pop harshly far away nor block the lens
-    float nearFade = smoothstep(0.7, 2.2, dist);
-    float farFade = 1.0 - smoothstep(13.0, 22.0, dist);
-    vAlpha *= nearFade * farFade;
-    gl_PointSize = clamp((aSize * uScaleMult * uPixelRatio * 96.0) / dist, 2.0, 36.0);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const ATMOSPHERE_FRAG = /* glsl */ `
-  varying vec3 vColor;
-  varying float vAlpha;
-
-  void main() {
-    if (vAlpha <= 0.01) discard;
-    vec2 centered = gl_PointCoord - 0.5;
-    float d = length(centered);
-    if (d > 0.5) discard;
-    // Bright luminous core + soft outer bokeh halo (HDR color triggers subtle Bloom!)
-    float core = exp(-d * d * 24.0);
-    float halo = smoothstep(0.5, 0.0, d) * 0.48;
-    float mask = core + halo;
-    gl_FragColor = vec4(vColor * (0.75 + core * 0.85), mask * vAlpha);
-  }
-`;
-
 /**
- * Single draw-call living biome atmosphere system:
- * - Glowing pulsing Fireflies at night in Forests / Swamps / Plains / Taiga
- * - Rising glowing Hot Ash & Embers in The Nether
- * - Golden floating Sunbeam Dust Motes in sunlit Overworld air
- * - Ethereal Violet-Cyan Void Spores in The End
- * - Shimmering aquatic motes when swimming underwater
+ * Single draw-call WebGPU/WebGL2 living biome atmosphere system using billboarded SpriteNodeMaterial quads
+ * (renders smooth luminous bokeh fireflies, Nether embers, sunbeam motes & End spores natively in WebGPU,
+ * avoiding WebGPU's 1px hardware gl_PointSize limit):
  */
 export class BiomeAtmosphereSystem {
-  private readonly points: THREE.Points;
-  private readonly geometry: THREE.BufferGeometry;
-  private readonly material: THREE.ShaderMaterial;
+  private readonly mesh: THREE.InstancedMesh;
+  private readonly geometry: THREE.PlaneGeometry;
+  private readonly material: THREE.SpriteNodeMaterial;
   private readonly pool: AtmosphereParticle[];
   private readonly positions: Float32Array;
   private readonly colors: Float32Array;
   private readonly sizes: Float32Array;
   private readonly alphas: Float32Array;
-  private readonly posAttr: THREE.BufferAttribute;
-  private readonly colAttr: THREE.BufferAttribute;
-  private readonly sizeAttr: THREE.BufferAttribute;
-  private readonly alphaAttr: THREE.BufferAttribute;
+  private readonly posAttr: THREE.InstancedBufferAttribute;
+  private readonly colAttr: THREE.InstancedBufferAttribute;
+  private readonly sizeAttr: THREE.InstancedBufferAttribute;
+  private readonly alphaAttr: THREE.InstancedBufferAttribute;
+  private readonly uScaleMult = uniform(1.0);
   private currentKind: BiomeAtmosphereKind = 'none';
   private activeCount = PARTICLE_COUNT;
   private fadedOut = false;
@@ -83,45 +54,58 @@ export class BiomeAtmosphereSystem {
     this.sizes = new Float32Array(PARTICLE_COUNT);
     this.alphas = new Float32Array(PARTICLE_COUNT);
 
-    this.posAttr = new THREE.BufferAttribute(this.positions, 3);
+    this.posAttr = new THREE.InstancedBufferAttribute(this.positions, 3);
     this.posAttr.setUsage(THREE.DynamicDrawUsage);
-    this.colAttr = new THREE.BufferAttribute(this.colors, 3);
+    this.colAttr = new THREE.InstancedBufferAttribute(this.colors, 3);
     this.colAttr.setUsage(THREE.DynamicDrawUsage);
-    this.sizeAttr = new THREE.BufferAttribute(this.sizes, 1);
+    this.sizeAttr = new THREE.InstancedBufferAttribute(this.sizes, 1);
     this.sizeAttr.setUsage(THREE.DynamicDrawUsage);
-    this.alphaAttr = new THREE.BufferAttribute(this.alphas, 1);
+    this.alphaAttr = new THREE.InstancedBufferAttribute(this.alphas, 1);
     this.alphaAttr.setUsage(THREE.DynamicDrawUsage);
 
-    this.geometry = new THREE.BufferGeometry();
-    this.geometry.setAttribute('position', this.posAttr);
+    this.geometry = new THREE.PlaneGeometry(1, 1);
+    this.geometry.setAttribute('aCenter', this.posAttr);
     this.geometry.setAttribute('aColor', this.colAttr);
     this.geometry.setAttribute('aSize', this.sizeAttr);
     this.geometry.setAttribute('aAlpha', this.alphaAttr);
-    this.geometry.setDrawRange(0, PARTICLE_COUNT);
 
-    this.material = new THREE.ShaderMaterial({
-      uniforms: {
-        uPixelRatio: { value: 1 },
-        uScaleMult: { value: 1 },
-      },
-      vertexShader: ATMOSPHERE_VERT,
-      fragmentShader: ATMOSPHERE_FRAG,
+    const aCenter = attribute('aCenter', 'vec3');
+    const aColor = attribute('aColor', 'vec3');
+    const aSize = attribute('aSize', 'float');
+    const aAlpha = attribute('aAlpha', 'float');
+
+    const dist = max(float(1.2), length(sub(aCenter, cameraPosition)));
+    const nearFade = smoothstep(0.7, 2.2, dist);
+    const farFade = float(1.0).sub(smoothstep(13.0, 22.0, dist));
+
+    const centered = uv().sub(vec2(0.5, 0.5));
+    const d = length(centered);
+    const core = exp(d.mul(d).mul(-24.0));
+    const halo = smoothstep(0.5, 0.0, d).mul(0.48);
+    const mask = core.add(halo);
+
+    this.material = new THREE.SpriteNodeMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
+    this.material.positionNode = aCenter;
+    this.material.scaleNode = aSize.mul(this.uScaleMult).mul(0.32);
+    this.material.colorNode = aColor.mul(core.mul(0.85).add(0.75));
+    this.material.opacityNode = mask.mul(aAlpha).mul(nearFade).mul(farFade);
 
-    this.points = new THREE.Points(this.geometry, this.material);
-    this.points.frustumCulled = false;
-    this.points.renderOrder = 3;
-    scene.add(this.points);
+    this.mesh = new THREE.InstancedMesh(this.geometry, this.material, PARTICLE_COUNT);
+    this.mesh.count = PARTICLE_COUNT;
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 3;
+    scene.add(this.mesh);
   }
 
   setDensityScale(scale: number): void {
     const next = Math.max(36, Math.min(PARTICLE_COUNT, Math.round(PARTICLE_COUNT * scale)));
     if (next !== this.activeCount) {
       this.activeCount = next;
-      this.geometry.setDrawRange(0, next);
+      this.mesh.count = next;
     }
   }
 
@@ -141,7 +125,7 @@ export class BiomeAtmosphereSystem {
     anchorX: number,
     anchorY: number,
     anchorZ: number,
-    pixelRatio: number,
+    _pixelRatio: number,
   ): void {
     const kind = enabled
       ? selectBiomeAtmosphere(dimension, biome, daylight, weatherBlend, underwater)
@@ -149,21 +133,20 @@ export class BiomeAtmosphereSystem {
     this.currentKind = kind;
 
     if (!enabled) {
-      if (this.points.visible) this.points.visible = false;
+      if (this.mesh.visible) this.mesh.visible = false;
       return;
     }
     if (kind !== 'none') {
       this.fadedOut = false;
     } else if (this.fadedOut) {
-      if (this.points.visible) this.points.visible = false;
+      if (this.mesh.visible) this.mesh.visible = false;
       return;
     }
     if (dt <= 0) return;
 
     stepAtmosphereParticles(this.pool, dt, anchorX, anchorY, anchorZ, kind, twilight);
 
-    this.material.uniforms.uPixelRatio.value = Math.min(2, Math.max(1, pixelRatio));
-    this.material.uniforms.uScaleMult.value =
+    this.uScaleMult.value =
       kind === 'fireflies'
         ? 1.85
         : kind === 'nether_ash'
@@ -192,10 +175,10 @@ export class BiomeAtmosphereSystem {
 
     if (kind === 'none' && maxAlpha < 0.005) {
       this.fadedOut = true;
-      this.points.visible = false;
+      this.mesh.visible = false;
       return;
     }
-    this.points.visible = true;
+    this.mesh.visible = true;
 
     this.posAttr.clearUpdateRanges();
     this.posAttr.addUpdateRange(0, count * 3);
@@ -215,7 +198,7 @@ export class BiomeAtmosphereSystem {
   }
 
   dispose(): void {
-    this.points.parent?.remove(this.points);
+    this.mesh.parent?.remove(this.mesh);
     this.geometry.dispose();
     this.material.dispose();
   }

@@ -84,7 +84,7 @@ export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsolePr
   return (
     <div
       className={`fixed left-3 bottom-[122px] z-30 w-[min(480px,calc(100vw-24px))] ${
-        open ? 'pointer-events-auto' : 'pointer-events-none'
+        open ? 'block pointer-events-auto' : 'hidden sm:block pointer-events-none'
       }`}
     >
       {/* Message feed */}

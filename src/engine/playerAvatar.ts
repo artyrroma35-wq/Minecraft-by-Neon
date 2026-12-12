@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import type { ArmorLoadout } from '../game/armor';
 import { BlockId } from '../game/blocks';
 import { createPixelSkinNormalTexture, createPixelSkinTexture, PixelSkinStyle } from './textures';

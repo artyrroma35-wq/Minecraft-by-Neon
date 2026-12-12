@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { BlockId, isBlockSolid } from '../../game/blocks';
 import type { DimensionId } from '../../game/dimensions';
 import {

@@ -24,6 +24,8 @@ interface PerfStats {
   shaderMode: string;
   pixelRatio: number;
   isSoftwareGl: boolean;
+  renderBackend?: string;
+  renderBackendLabel?: string;
 }
 
 interface DebugOverlayProps {
@@ -49,7 +51,7 @@ const WEATHER_RU: Record<HudSnapshot['weather'], string> = {
 
 /**
  * Authentic Minecraft Java-style F3 Debug Overlay with live frame-time sparkline.
- * Uses crisp semi-transparent dark strips with zero CSS backdrop-blur to stay WebGL-friendly.
+ * Uses crisp semi-transparent dark strips with zero CSS backdrop-blur to stay GPU-friendly.
  */
 export const DebugOverlay = memo(function DebugOverlay({
   hud,
@@ -83,11 +85,14 @@ export const DebugOverlay = memo(function DebugOverlay({
   const diffCfg = getDifficultyConfig(hud.difficulty);
   const presetCfg = getWorldPresetConfig(hud.worldPreset);
   const customRules = listNonDefaultGameRules(hud.gameRules);
+  const liveFps = hud.fps > 0 ? hud.fps : perf ? Math.round(perf.fps) : 0;
+  const liveMs = hud.frameTimeMs > 0 ? hud.frameTimeMs : perf ? perf.avgFrameMs : 0;
+  const backendBadge = `${hud.renderBackend}${hud.isSoftwareRenderer ? ' · SW' : ''}`;
   const leftLines: string[] = [
     `Minecraft by Neon v2.1.0 Neo (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
-    perf
-      ? `${Math.round(perf.fps)} FPS (${perf.avgFrameMs.toFixed(1)} ms) · DPR ${perf.pixelRatio.toFixed(2)}${perf.isSoftwareGl ? ' · SwiftShader' : ''}`
-      : 'FPS: измерение...',
+    liveFps > 0
+      ? `${liveFps} FPS (${liveMs.toFixed(1)} ms) · ${backendBadge}${perf ? ` · DPR ${perf.pixelRatio.toFixed(2)}` : ''}`
+      : `FPS: измерение... · ${backendBadge}`,
     `XYZ: ${hud.x.toFixed(1)} / ${hud.y.toFixed(1)} / ${hud.z.toFixed(1)}`,
     `Блок: ${bx} ${by} ${bz} · Чанк: ${chunk.cx}, ${chunk.cz} [${chunk.localX} ${chunk.localZ}]`,
     `Направление: ${hud.facing} (${Math.round(hud.headingDeg)}°) · Камера: ${hud.cameraView === 'third' ? '3-е лицо' : '1-е лицо'} · FOV ${hud.playerSettings.fov}°`,
@@ -97,7 +102,7 @@ export const DebugOverlay = memo(function DebugOverlay({
   ];
 
   const rightLines: string[] = [
-    `WebGL2 · Качество: ${hud.graphicsQuality.toUpperCase()} · Шейдеры: ${hud.shaderMode} · LUT: ${hud.colorGrade}`,
+    `${hud.renderBackendLabel} · Качество: ${hud.graphicsQuality.toUpperCase()} · Шейдеры: ${hud.shaderMode} · LUT: ${hud.colorGrade}`,
     perf
       ? `Draw Calls: ${perf.drawCalls} · Треугольники: ${perf.triangles.toLocaleString('ru-RU')}`
       : 'Draw Calls: —',

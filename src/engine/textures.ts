@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { BlockId, getItemDef, TILE } from '../game/blocks';
 import {
   ATLAS_GRID,
@@ -2690,7 +2690,14 @@ export function buildAtlasCanvas(): HTMLCanvasElement {
   return buildAtlasCanvases().colorCanvas;
 }
 
-export function createBlockAtlasTextures(renderer: THREE.WebGLRenderer): AtlasBundle {
+export function createBlockAtlasTextures(
+  rendererOrAniso:
+    | number
+    | {
+        getMaxAnisotropy?: () => number;
+        capabilities?: { getMaxAnisotropy?: () => number };
+      },
+): AtlasBundle {
   const {
     colorCanvas,
     bumpCanvas,
@@ -2705,7 +2712,15 @@ export function createBlockAtlasTextures(renderer: THREE.WebGLRenderer): AtlasBu
     emissiveBuf,
   } = buildAtlasCanvases();
 
-  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const rawAniso =
+    typeof rendererOrAniso === 'number'
+      ? rendererOrAniso
+      : typeof rendererOrAniso.getMaxAnisotropy === 'function'
+        ? rendererOrAniso.getMaxAnisotropy()
+        : typeof rendererOrAniso.capabilities?.getMaxAnisotropy === 'function'
+          ? rendererOrAniso.capabilities.getMaxAnisotropy()
+          : 4;
+  const maxAniso = Math.max(1, Math.min(8, rawAniso || 4));
 
   // Albedo atlas with ZERO-BLEED per-tile mipmap pyramid: authentic Minecraft crisp pixel art
   // (NearestFilter mag + NearestMipmapLinearFilter min + 8x Aniso — sharp up close, zero shimmer far away)

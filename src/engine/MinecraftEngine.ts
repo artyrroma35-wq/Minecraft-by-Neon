@@ -1,4 +1,5 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
+import { uniform } from 'three/tsl';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   BlockId,
@@ -32,9 +33,23 @@ import {
 import { raycastVoxel, raycastVoxelInto, VoxelHit } from '../game/raycast';
 import {
   blockOffsetToLatLng,
+  buildGeoAerialTourStops,
+  buildSyntheticGeoDemoProfile,
+  computeGeoPlaceApproachPoint,
+  computeGeoTrackingVector,
   computeLiveGeoElevationM,
+  findDiscoverableGeoPlace,
+  type GeoAerialTourStop,
   type GeoWorldProfile,
+  resolveGeoInitialTimeAndWeather,
 } from '../game/geoWorld';
+import {
+  type RenderBackendInfo,
+  type RenderBackendKind,
+  resolveRenderBackendInfo,
+  TruthfulFpsTracker,
+} from '../game/renderPerf';
+import type { GeoExplorerLocationInfo } from '../components/GeoExplorerModal';
 import { AdaptivePerformanceController } from '../game/perfOptimizer';
 import { AudioChannel, AudioSettings, getMovementSfxKind } from '../game/audioMixer';
 import {
@@ -418,19 +433,18 @@ export interface HudSnapshot {
   chatOpen: boolean;
   chatMessages: ChatMessage[];
   waypoints: WorldWaypoint[];
-  geoLocation: {
-    placeName: string;
-    lat: number;
-    lng: number;
+  fps: number;
+  frameTimeMs: number;
+  renderBackend: RenderBackendKind;
+  renderBackendLabel: string;
+  isSoftwareRenderer: boolean;
+  geoLocation: (GeoExplorerLocationInfo & {
     realElevationM: number;
     minElevationM: number;
     maxElevationM: number;
-    placesCount: number;
     hasRoute: boolean;
-    temperatureC: number | null;
-    localTimeLabel: string | null;
     conditionText: string | null;
-  } | null;
+  }) | null;
   multiplayer: {
     connected: boolean;
     roomId: string;
@@ -476,39 +490,44 @@ export class MinecraftEngine {
   private readonly container: HTMLElement;
   private readonly onHudUpdate: (snapshot: HudSnapshot) => void;
   private readonly isSoftwareGl: boolean;
-  private readonly renderer: THREE.WebGLRenderer;
+  private readonly renderer: THREE.WebGPURenderer;
+  private rendererReady = false;
+  private backendInfo: RenderBackendInfo;
+  private readonly fpsTracker = new TruthfulFpsTracker();
+  private lastReportedFps = 0;
+  private lastReportedFrameMs = 0;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly sky: SkySystem;
   private readonly sound = new AudioManager();
   private readonly mobs: MobManager;
 
-  // Materials & animated water/foliage uniforms
+  // Materials & animated water/foliage uniforms (TSL uniform nodes for WebGPU + WebGL2)
   private readonly atlasColorTexture: THREE.CanvasTexture;
   private readonly atlasBumpTexture: THREE.CanvasTexture;
   private readonly atlasNormalTexture: THREE.CanvasTexture;
   private readonly atlasRoughnessTexture: THREE.CanvasTexture;
   private readonly atlasMetalnessTexture: THREE.CanvasTexture;
   private readonly atlasEmissiveTexture: THREE.CanvasTexture;
-  private readonly opaqueMaterial: THREE.MeshStandardMaterial;
-  private readonly cutoutMaterial: THREE.MeshStandardMaterial;
-  private readonly waterMaterial: THREE.MeshStandardMaterial;
-  private readonly waterTimeUniform = { value: 0 };
-  private readonly swayEnabledUniform = { value: 1.0 };
-  private readonly causticsIntensityUniform = { value: 0.55 };
-  private readonly waterLevelUniform = { value: SEA_LEVEL + 0.08 };
-  private readonly underwaterUniform = { value: 0.0 };
-  private readonly shaderPackUniform = { value: 1.0 };
-  private readonly vibrantStrengthUniform = { value: 1.0 };
-  private readonly skyBounceUniform = { value: 0.48 };
-  private readonly aerialScatterUniform = { value: 0.62 };
-  private readonly pixelSpecularUniform = { value: 0.88 };
-  private readonly waterReflectionUniform = { value: 0.94 };
-  private readonly skyZenithColorUniform = { value: new THREE.Color('#3b82f6') };
-  private readonly skyHorizonColorUniform = { value: new THREE.Color('#a8d8ff') };
-  private readonly sunGlowColorUniform = { value: new THREE.Color('#fff2cc') };
-  private readonly wetnessUniform = { value: 0.0 };
-  private readonly sunDirUniform = { value: new THREE.Vector3(0.4, 0.85, 0.35) };
+  private readonly opaqueMaterial: THREE.MeshStandardNodeMaterial;
+  private readonly cutoutMaterial: THREE.MeshStandardNodeMaterial;
+  private readonly waterMaterial: THREE.MeshStandardNodeMaterial;
+  private readonly waterTimeUniform = uniform(0);
+  private readonly swayEnabledUniform = uniform(1.0);
+  private readonly causticsIntensityUniform = uniform(0.55);
+  private readonly waterLevelUniform = uniform(SEA_LEVEL + 0.08);
+  private readonly underwaterUniform = uniform(0.0);
+  private readonly shaderPackUniform = uniform(1.0);
+  private readonly vibrantStrengthUniform = uniform(1.0);
+  private readonly skyBounceUniform = uniform(0.48);
+  private readonly aerialScatterUniform = uniform(0.62);
+  private readonly pixelSpecularUniform = uniform(0.88);
+  private readonly waterReflectionUniform = uniform(0.94);
+  private readonly skyZenithColorUniform = uniform(new THREE.Color('#3b82f6'));
+  private readonly skyHorizonColorUniform = uniform(new THREE.Color('#a8d8ff'));
+  private readonly sunGlowColorUniform = uniform(new THREE.Color('#fff2cc'));
+  private readonly wetnessUniform = uniform(0.0);
+  private readonly sunDirUniform = uniform(new THREE.Vector3(0.4, 0.85, 0.35));
   private readonly postPipeline: ShaderPostPipeline;
   private readonly atmosphereParticles: BiomeAtmosphereSystem;
   private readonly distantHorizons: DistantHorizonsSystem;
@@ -619,6 +638,12 @@ export class MinecraftEngine {
   ];
   private waypoints: WorldWaypoint[] = [];
   private geoProfile: GeoWorldProfile | null = null;
+  private readonly geoDiscoveredIds = new Set<string>();
+  private geoTrackedPlaceId: string | null = null;
+  private geoAerialTourActive = false;
+  private geoAerialTourStops: GeoAerialTourStop[] = [];
+  private geoAerialTourTime = 0;
+  private geoAerialTourCaption: string | null = null;
   private mpConnected = false;
   private mpRoomId = 'SURVIVAL-1';
   private mpRoomSeed = 'MINECRAFT-42';
@@ -806,8 +831,13 @@ export class MinecraftEngine {
     this.container = container;
     this.onHudUpdate = onHudUpdate;
     this.isSoftwareGl = detectSoftwareGl();
+    this.backendInfo = resolveRenderBackendInfo({
+      isWebGPUBackend: false,
+      isSoftware: this.isSoftwareGl,
+    });
 
-    this.renderer = new THREE.WebGLRenderer({
+    // Primary WebGPURenderer with automatic WebGL2 fallback when WebGPU is unavailable
+    this.renderer = new THREE.WebGPURenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
     });
@@ -816,10 +846,7 @@ export class MinecraftEngine {
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.35));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    // Smart motion/change-driven shadow cadence saves 60-85% shadow GPU time on Ultra!
-    this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -828,12 +855,6 @@ export class MinecraftEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-
-    // Studio PBR reflections on every device
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.3;
-    pmrem.dispose();
 
     const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
     // 760m far plane accommodates full 32-chunk (512m) Distant Horizons terrain + 620m sky dome!
@@ -866,7 +887,7 @@ export class MinecraftEngine {
     this.vehicleSystem = new VehicleSystem(this.scene);
 
     // Procedural Faithful-32+ 512x512 pixel-art texture atlas + LabPBR / Vibrant Visuals terrain materials
-    const atlas = createBlockAtlasTextures(this.renderer);
+    const atlas = createBlockAtlasTextures(this.isSoftwareGl ? 2 : 8);
     this.atlasColorTexture = atlas.colorTexture;
     this.atlasBumpTexture = atlas.bumpTexture;
     this.atlasNormalTexture = atlas.normalTexture;
@@ -1043,10 +1064,6 @@ export class MinecraftEngine {
     this.rebuildInitialChunks();
     this.mobs.spawnInitialPassiveMobs(this.world, spawn.x, spawn.z);
 
-    if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
-    }
-
     this.bindEvents();
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(this.container);
@@ -1054,7 +1071,66 @@ export class MinecraftEngine {
     this.syncDocumentState();
     this.registerPerfHook();
     this.emitHud(true);
+    void this.initRendererAsync();
     this.tick();
+  }
+
+  private async initRendererAsync(): Promise<void> {
+    try {
+      await this.renderer.init();
+      if (this.disposed) return;
+
+      const backend = this.renderer.backend as unknown as {
+        isWebGPUBackend?: boolean;
+        adapter?: { info?: { vendor?: string; architecture?: string; description?: string; device?: string } };
+        device?: { lost?: Promise<{ reason?: string; message?: string }> };
+      } | null;
+
+      const isWebGPU = Boolean(backend?.isWebGPUBackend);
+      const aInfo = backend?.adapter?.info;
+      const adapterDescription = aInfo
+        ? [aInfo.vendor, aInfo.device || aInfo.description || aInfo.architecture].filter(Boolean).join(' ').trim()
+        : undefined;
+      this.backendInfo = resolveRenderBackendInfo({
+        isWebGPUBackend: isWebGPU,
+        isSoftware: this.isSoftwareGl,
+        adapterDescription: adapterDescription || null,
+      });
+
+      if (isWebGPU && backend?.device?.lost) {
+        void backend.device.lost.then((info) => {
+          if (this.disposed) return;
+          if (info?.reason !== 'destroyed') {
+            this.showToast('WebGPU устройство перезагружено — перезапустите при необходимости.');
+          }
+        });
+      }
+
+      // Build PBR environment map once WebGPU/WebGL2 backend is initialized
+      try {
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        this.scene.environmentIntensity = getGraphicsPresetConfig(this.graphicsQuality).environmentIntensity;
+        pmrem.dispose();
+      } catch {
+        // Non-fatal on limited drivers
+      }
+
+      this.postPipeline.initPipeline();
+      this.rendererReady = true;
+      this.shadowDirty = true;
+      this.syncDocumentState();
+      this.emitHud(true);
+    } catch {
+      if (this.disposed) return;
+      this.backendInfo = resolveRenderBackendInfo({
+        isWebGPUBackend: false,
+        isSoftware: this.isSoftwareGl,
+      });
+      this.rendererReady = Boolean(this.renderer.initialized);
+      this.syncDocumentState();
+      this.emitHud(true);
+    }
   }
 
   private getNearDetailRadius(): number {
@@ -1067,13 +1143,16 @@ export class MinecraftEngine {
     if (typeof window === 'undefined') return;
     (window as unknown as Record<string, unknown>).__BLOCKCRAFT_PERF__ = {
       getStats: () => {
-        const budgets = this.perfController.getBudgets();
         const lod = this.distantHorizons.getStats();
         const renderStats = this.postPipeline.getLastRenderStats();
         const workerStats = this.chunkWorkers.getStats();
+        const truthful = this.fpsTracker.getSnapshot();
         return {
-          avgFrameMs: Math.round(budgets.avgFrameMs * 100) / 100,
-          fps: Math.round((1000 / Math.max(1, budgets.avgFrameMs)) * 10) / 10,
+          avgFrameMs: truthful.frameTimeMs,
+          fps: truthful.fps,
+          renderBackend: this.backendInfo.kind,
+          renderBackendLabel: this.backendInfo.adapterLabel,
+          isSoftwareRenderer: this.backendInfo.isSoftware,
           drawCalls: renderStats.calls,
           triangles: renderStats.triangles,
           nearChunks: this.chunkMeshes.size,
@@ -2755,6 +2834,7 @@ export class MinecraftEngine {
     this.weatherSystem.setDensityScale(cappedParticleScale);
     this.atmosphereParticles.setDensityScale(cfg.disableAtmosphereParticles ? 0 : cappedParticleScale);
     this.renderer.shadowMap.enabled = allowShadows;
+    this.sky.sunLight.shadow.needsUpdate = allowShadows;
     this.shadowDirty = true;
     this.scene.environmentIntensity = cfg.environmentIntensity;
     this.swayEnabledUniform.value = cfg.foliageSway ? 1.0 : 0.0;
@@ -2993,6 +3073,71 @@ export class MinecraftEngine {
     this.emitHud(true);
   }
 
+  startSyntheticGeoDemo(mode: GameMode = 'creative'): void {
+    const demo = buildSyntheticGeoDemoProfile();
+    this.resetWorldFromGeoProfile(demo, mode);
+    this.showToast(`3D-мир создан: ${demo.placeName} (${demo.places.length} объектов)`);
+  }
+
+  setTrackedGeoPlace(placeId: string | null): void {
+    if (!this.geoProfile) return;
+    this.geoTrackedPlaceId = placeId;
+    this.geoMarkers.setTrackedPlace(placeId);
+    if (placeId) {
+      const target = this.geoProfile.places.find((p) => p.id === placeId);
+      if (target) {
+        this.showToast(`GPS-луч наведён: ${target.name}`);
+      }
+    } else {
+      this.showToast('GPS-луч отключён');
+    }
+    this.emitHud(true);
+  }
+
+  teleportToGeoPlace(placeId: string): void {
+    if (!this.geoProfile) return;
+    const place = this.geoProfile.places.find((p) => p.id === placeId);
+    if (!place) return;
+    this.geoAerialTourActive = false;
+    this.geoAerialTourCaption = null;
+    if (this.dimension !== 'overworld') {
+      this.switchDimension('overworld');
+    }
+    const approach = computeGeoPlaceApproachPoint(place);
+    const groundY = this.overworldWorld.getSurfaceHeightAt(approach.x, approach.z);
+    this.player.x = approach.x + 0.5;
+    this.player.y = Math.max(groundY + 1.5, SEA_LEVEL + 2);
+    this.player.z = approach.z + 0.5;
+    this.player.yaw = approach.yaw;
+    this.player.pitch = 0.14;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.vz = 0;
+    this.geoDiscoveredIds.add(place.id);
+    this.geoMarkers.markPlaceDiscovered(place.id);
+    this.showToast(`Телепорт: ${place.name}`);
+    this.emitHud(true);
+  }
+
+  toggleGeoAerialTour(): void {
+    if (!this.geoProfile || this.dimension !== 'overworld') return;
+    if (this.geoAerialTourActive) {
+      this.geoAerialTourActive = false;
+      this.geoAerialTourCaption = null;
+      this.showToast('3D-облёт района остановлен');
+      this.emitHud(true);
+      return;
+    }
+    this.geoAerialTourStops = buildGeoAerialTourStops(this.geoProfile);
+    this.geoAerialTourTime = 0;
+    this.geoAerialTourActive = this.geoAerialTourStops.length > 0;
+    this.geoAerialTourCaption = this.geoAerialTourStops[0]?.caption ?? null;
+    if (this.geoAerialTourActive) {
+      this.showToast('Запущен 3D-облёт района (нажмите WASD для выхода)');
+    }
+    this.emitHud(true);
+  }
+
   resetWorldWithSeed(
     seed: string,
     mode: GameMode = this.mode,
@@ -3041,6 +3186,12 @@ export class MinecraftEngine {
 
     this.mode = mode;
     this.geoProfile = geoProfile ?? null;
+    this.geoDiscoveredIds.clear();
+    this.geoTrackedPlaceId = null;
+    this.geoAerialTourActive = false;
+    this.geoAerialTourStops = [];
+    this.geoAerialTourTime = 0;
+    this.geoAerialTourCaption = null;
     this.worldPreset = geoProfile
       ? 'default'
       : normalizeWorldPreset(worldPreset ?? this.worldPreset);
@@ -3079,9 +3230,10 @@ export class MinecraftEngine {
     this.completedNeoChallenges.clear();
     this.gameRules = createDefaultGameRules();
     this.worldStats = createDefaultPersistedStats();
-    if (geoProfile?.syncEnvironment && geoProfile.environment) {
-      this.sky.timeOfDay = geoProfile.environment.minecraftTimeOfDay;
-      this.sky.setWeather(geoProfile.environment.minecraftWeather, true);
+    if (geoProfile) {
+      const initialEnv = resolveGeoInitialTimeAndWeather(geoProfile);
+      this.sky.timeOfDay = initialEnv.timeOfDay;
+      this.sky.setWeather(initialEnv.weather, true);
     } else {
       this.sky.timeOfDay = 0.22;
       this.sky.setWeather('clear', true);
@@ -3362,6 +3514,7 @@ export class MinecraftEngine {
     document.body.dataset.dimension = this.dimension;
     document.body.dataset.weather = this.sky.weather;
     document.body.dataset.shaders = this.shaderMode;
+    document.body.dataset.backend = this.backendInfo.kind.toLowerCase();
   }
 
   // --- Input Events ---
@@ -5805,23 +5958,35 @@ export class MinecraftEngine {
   // --- Main Render & Simulation Loop (with Software-WebGL afterDraw pacing) ---
 
   private afterDraw(cb: () => void): void {
-    const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    if (!gl || !gl.fenceSync) {
+    if (!this.rendererReady || !this.renderer.initialized || this.backendInfo.kind === 'WebGPU') {
       this.frameId = window.setTimeout(cb, 80);
       return;
     }
-    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    let gl: Partial<WebGL2RenderingContext> | null = null;
+    try {
+      gl = this.renderer.getContext() as Partial<WebGL2RenderingContext> | null;
+    } catch {
+      gl = null;
+    }
+    if (!gl || typeof gl.fenceSync !== 'function' || typeof gl.flush !== 'function') {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE!, 0);
     gl.flush();
     const poll = () => {
       if (this.disposed) {
-        if (sync) gl.deleteSync(sync);
+        if (sync && typeof gl.deleteSync === 'function') gl.deleteSync(sync);
         return;
       }
-      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      const state =
+        sync && typeof gl.getSyncParameter === 'function'
+          ? gl.getSyncParameter(sync, gl.SYNC_STATUS!)
+          : gl.SIGNALED;
       if (state === gl.UNSIGNALED) {
         this.frameId = window.setTimeout(poll, 5);
       } else {
-        if (sync) gl.deleteSync(sync);
+        if (sync && typeof gl.deleteSync === 'function') gl.deleteSync(sync);
         this.frameId = window.setTimeout(cb, 80);
       }
     };
@@ -5843,6 +6008,13 @@ export class MinecraftEngine {
     this.lastFrameTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
 
+    // Truthful sliding-window FPS measurement once renderer is actively drawing frames
+    if (this.rendererReady && this.renderer.initialized) {
+      const fpsSnap = this.fpsTracker.recordFrame(now);
+      this.lastReportedFps = fpsSnap.fps;
+      this.lastReportedFrameMs = fpsSnap.frameTimeMs;
+    }
+
     // Feed AdaptivePerformanceController & smoothly scale DPR / particles / bloom under sustained load
     const perfBudgets = this.perfController.recordFrame(frameMs);
     const qualityCfg = getGraphicsPresetConfig(this.graphicsQuality);
@@ -5863,16 +6035,15 @@ export class MinecraftEngine {
 
     this.step(dt);
 
-    // Smart Shadow-Map Cadence: refresh shadow map immediately on chunk/block changes,
-    // at 30Hz while moving, and at 4Hz while standing still (saves 60-85% shadow GPU cost!)
-    if (this.renderer.shadowMap.enabled) {
+    // Smart Shadow-Map Cadence controlled via sunLight.shadow.needsUpdate (WebGPU-compatible)
+    if (this.renderer.shadowMap.enabled && this.sky.sunLight.castShadow) {
       const movedSq =
         (this.player.x - this.lastShadowX) * (this.player.x - this.lastShadowX) +
         (this.player.y - this.lastShadowY) * (this.player.y - this.lastShadowY) +
         (this.player.z - this.lastShadowZ) * (this.player.z - this.lastShadowZ);
       const elapsed = now - this.lastShadowUpdateMs;
       if (this.shadowDirty || (movedSq > 0.015 && elapsed >= 33) || elapsed >= 220) {
-        this.renderer.shadowMap.needsUpdate = true;
+        this.sky.sunLight.shadow.needsUpdate = true;
         this.lastShadowUpdateMs = now;
         this.lastShadowX = this.player.x;
         this.lastShadowY = this.player.y;
@@ -5881,7 +6052,9 @@ export class MinecraftEngine {
       }
     }
 
-    this.postPipeline.render();
+    if (this.rendererReady && this.renderer.initialized) {
+      this.postPipeline.render();
+    }
 
     if (this.isSoftwareGl) {
       this.afterDraw(this.tick);
@@ -6350,7 +6523,51 @@ export class MinecraftEngine {
     this.camera.rotation.x = this.player.pitch;
     this.camera.rotation.z = this.cameraView === 'first' ? camFeel.cameraRollRad : 0;
 
-    if (this.cameraView === 'third') {
+    if (this.geoProfile && this.dimension === 'overworld') {
+      this.geoMarkers.update(dt);
+      const discovered = findDiscoverableGeoPlace(
+        this.geoProfile.places,
+        this.geoDiscoveredIds,
+        this.player.x,
+        this.player.z,
+      );
+      if (discovered) {
+        this.geoDiscoveredIds.add(discovered.id);
+        this.geoMarkers.markPlaceDiscovered(discovered.id);
+        this.sound.playAdvancement();
+        this.showToast(
+          `Открыто место: ${discovered.name} (${this.geoDiscoveredIds.size}/${this.geoProfile.places.length})`,
+        );
+      }
+      if (this.geoAerialTourActive && (Math.abs(forward) > 0.05 || Math.abs(strafe) > 0.05)) {
+        this.geoAerialTourActive = false;
+        this.geoAerialTourCaption = null;
+      }
+    }
+
+    if (this.geoAerialTourActive && this.geoAerialTourStops.length > 0 && this.dimension === 'overworld') {
+      this.geoAerialTourTime += dt;
+      const stopDur = 5.5;
+      const total = this.geoAerialTourStops.length;
+      const seg = Math.floor(this.geoAerialTourTime / stopDur) % total;
+      const nextSeg = (seg + 1) % total;
+      const tRaw = (this.geoAerialTourTime % stopDur) / stopDur;
+      const tSmooth = tRaw * tRaw * (3 - 2 * tRaw);
+      const a = this.geoAerialTourStops[seg];
+      const b = this.geoAerialTourStops[nextSeg];
+      const camX = THREE.MathUtils.lerp(a.x, b.x, tSmooth);
+      const camZ = THREE.MathUtils.lerp(a.z, b.z, tSmooth);
+      const groundAtCam = this.overworldWorld.getSurfaceHeightAt(Math.round(camX), Math.round(camZ));
+      const camY = Math.max(groundAtCam + 12, SEA_LEVEL + 16) + THREE.MathUtils.lerp(a.yOffset, b.yOffset, tSmooth) * 0.45;
+      const lookX = THREE.MathUtils.lerp(a.lookX, b.lookX, tSmooth);
+      const lookZ = THREE.MathUtils.lerp(a.lookZ, b.lookZ, tSmooth);
+      const lookY = this.overworldWorld.getSurfaceHeightAt(Math.round(lookX), Math.round(lookZ)) + 4;
+      this.camera.position.set(camX, camY, camZ);
+      this.camera.lookAt(lookX, lookY, lookZ);
+      this.viewmodelGroup.visible = false;
+      this.avatar.group.visible = false;
+      this.geoAerialTourCaption = a.caption;
+    } else if (this.cameraView === 'third') {
       this.camera.getWorldDirection(_camDir);
       let pullDist = 3.8;
       // Step backward from player's eyes so 3rd-person camera never clips inside solid walls
@@ -6851,7 +7068,7 @@ export class MinecraftEngine {
         ? this.statusEffects.map((e) => `${e.id}:${Math.ceil(e.remainingSec)}`).join(',')
         : '';
 
-    const sig = `${this.appState}|${this.mode}|${this.difficulty}|${this.dimension}|${this.shaderMode}|${this.colorGrade}|${this.handheldLightLabel}|${this.neoCombat.streak}:${this.neoCombat.bestStreak}|${this.structuresBuilt}|${this.biomesVisited.size}|${this.biomeBannerRu ?? ''}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockSig}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}|${this.unlockedAdvancements.size}`;
+    const sig = `${this.appState}|${this.mode}|${this.difficulty}|${this.dimension}|${this.shaderMode}|${this.colorGrade}|${this.handheldLightLabel}|${this.neoCombat.streak}:${this.neoCombat.bestStreak}|${this.structuresBuilt}|${this.biomesVisited.size}|${this.biomeBannerRu ?? ''}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockSig}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}|${this.unlockedAdvancements.size}|${this.lastReportedFps}|${this.backendInfo.kind}|${this.geoDiscoveredIds.size}|${this.geoTrackedPlaceId ?? ''}|${this.geoAerialTourActive ? this.geoAerialTourCaption ?? '1' : '0'}`;
 
     // Skip React re-render completely on periodic 10Hz ticks when zero visible HUD fields changed!
     if (!immediate && sig === this.lastHudSignature) {
@@ -7017,6 +7234,11 @@ export class MinecraftEngine {
       chatOpen: this.chatOpen,
       chatMessages: [...this.chatMessages],
       waypoints: [...this.waypoints],
+      fps: this.lastReportedFps,
+      frameTimeMs: this.lastReportedFrameMs,
+      renderBackend: this.backendInfo.kind,
+      renderBackendLabel: this.backendInfo.adapterLabel,
+      isSoftwareRenderer: this.backendInfo.isSoftware,
       geoLocation:
         this.geoProfile && this.dimension === 'overworld'
           ? (() => {
@@ -7033,15 +7255,39 @@ export class MinecraftEngine {
                 this.player.y,
                 this.player.z,
               );
+              const tracked = this.geoTrackedPlaceId
+                ? this.geoProfile.places.find((p) => p.id === this.geoTrackedPlaceId) ?? null
+                : null;
+              const trackedVec = tracked
+                ? computeGeoTrackingVector(
+                    this.player.x,
+                    this.player.z,
+                    tracked,
+                    this.geoProfile.metersPerBlock,
+                  )
+                : null;
               return {
                 placeName: this.geoProfile.placeName,
+                address: this.geoProfile.address,
                 lat: liveLatLng.lat,
                 lng: liveLatLng.lng,
+                elevationM: liveElev,
                 realElevationM: liveElev,
                 minElevationM: Math.round(this.geoProfile.minElevationM),
                 maxElevationM: Math.round(this.geoProfile.maxElevationM),
+                metersPerBlock: this.geoProfile.metersPerBlock,
+                radiusBlocks: this.geoProfile.radiusBlocks,
+                archStyle: this.geoProfile.archStyle,
+                urbanDensity: this.geoProfile.urbanDensity,
                 placesCount: this.geoProfile.places.length,
+                places: this.geoProfile.places,
+                discoveredIds: Array.from(this.geoDiscoveredIds),
+                trackedPlace: trackedVec,
+                aerialTourActive: this.geoAerialTourActive,
+                aerialTourCaption: this.geoAerialTourCaption,
                 hasRoute: this.geoProfile.routePoints.length >= 2,
+                routeSummary: this.geoProfile.routeSummary,
+                weatherText: this.geoProfile.environment?.conditionText ?? null,
                 temperatureC: this.geoProfile.environment?.temperatureC ?? null,
                 localTimeLabel: this.geoProfile.environment?.localTimeLabel ?? null,
                 conditionText: this.geoProfile.environment?.conditionText ?? null,

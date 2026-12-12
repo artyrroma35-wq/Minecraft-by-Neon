@@ -1,4 +1,5 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
+import { attribute, texture, uniform, uv } from 'three/tsl';
 import {
   EffectivePrecipitation,
   resolveEffectivePrecipitation,
@@ -15,7 +16,6 @@ const _spinQuat = new THREE.Quaternion();
 const _zAxis = new THREE.Vector3(0, 0, 1);
 const _rainTiltQuat = new THREE.Quaternion().setFromAxisAngle(_zAxis, 0.09);
 const _camPos = new THREE.Vector3();
-const _color = new THREE.Color();
 
 const RAIN_DAY_COLOR = new THREE.Color('#b6dcff');
 const RAIN_NIGHT_COLOR = new THREE.Color('#6b8ec2');
@@ -24,9 +24,6 @@ const SNOW_NIGHT_COLOR = new THREE.Color('#b4cce8');
 const SPLASH_DAY_COLOR = new THREE.Color('#cce8ff');
 const SPLASH_NIGHT_COLOR = new THREE.Color('#7ca3d4');
 
-/**
- * Generates a crisp 16x32 pixel-art translucent rain streak texture (zero external files).
- */
 function createRainStreakTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 16;
@@ -35,7 +32,6 @@ function createRainStreakTexture(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, 16, 32);
 
   for (let y = 0; y < 32; y++) {
-    // Taper top & bottom smoothly while keeping a crisp vertical core
     const ny = y / 31;
     const verticalFade = Math.sin(ny * Math.PI);
     const tailBoost = ny > 0.55 ? 1.0 : 0.72 + ny * 0.5;
@@ -60,9 +56,6 @@ function createRainStreakTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/**
- * Generates a crisp 16x16 blocky Minecraft-style pixel-art snowflake texture.
- */
 function createSnowflakeTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 16;
@@ -70,7 +63,6 @@ function createSnowflakeTexture(): THREE.CanvasTexture {
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, 16, 16);
 
-  // Classic crisp voxel snowflake crystal pattern (1 = bright white core, 2 = icy rim)
   const pattern = [
     '.......2........',
     '......212.......',
@@ -113,9 +105,6 @@ function createSnowflakeTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/**
- * Generates a 16x16 pixel-art water splash droplet texture for rain ground impacts.
- */
 function createSplashTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 16;
@@ -145,37 +134,23 @@ function createSplashTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function attachPerInstanceAlpha(mat: THREE.MeshBasicMaterial, cacheKey: string): void {
-  mat.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-attribute float aAlpha;
-varying float vWeatherAlpha;`,
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-vWeatherAlpha = aAlpha;`,
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-varying float vWeatherAlpha;`,
-      )
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-diffuseColor.a *= vWeatherAlpha;`,
-      );
-  };
-  mat.customProgramCacheKey = () => cacheKey;
+function createWeatherNodeMaterial(
+  tex: THREE.CanvasTexture,
+  tintUniform: ReturnType<typeof uniform<'color'>>,
+): THREE.MeshBasicNodeMaterial {
+  const mat = new THREE.MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const texSample = texture(tex, uv());
+  mat.colorNode = texSample.rgb.mul(tintUniform);
+  mat.opacityNode = texSample.a.mul(attribute('aAlpha', 'float'));
+  return mat;
 }
 
 /**
- * Dynamic Three.js visual weather particle renderer (zero per-frame GC, max 2 active draw calls):
+ * Dynamic WebGPU/WebGL2 TSL visual weather particle renderer (zero per-frame GC, max 2 active draw calls):
  *  - Rain layer: camera-facing vertical wind-tilted translucent rain streaks + ground splash droplets
  *  - Snow layer: full camera-billboarded spinning pixel-art snowflake crystals
  *  - Automatically hides all meshes when clear / underwater / desert
@@ -185,19 +160,22 @@ export class WeatherSystem {
   private readonly scene: THREE.Scene;
 
   private readonly rainMesh: THREE.InstancedMesh;
-  private readonly rainMat: THREE.MeshBasicMaterial;
+  private readonly rainMat: THREE.MeshBasicNodeMaterial;
+  private readonly rainTintUniform = uniform(RAIN_DAY_COLOR.clone());
   private readonly rainAlphaArray: Float32Array;
   private readonly rainAlphaAttr: THREE.InstancedBufferAttribute;
   private readonly rainTexture: THREE.CanvasTexture;
 
   private readonly snowMesh: THREE.InstancedMesh;
-  private readonly snowMat: THREE.MeshBasicMaterial;
+  private readonly snowMat: THREE.MeshBasicNodeMaterial;
+  private readonly snowTintUniform = uniform(SNOW_DAY_COLOR.clone());
   private readonly snowAlphaArray: Float32Array;
   private readonly snowAlphaAttr: THREE.InstancedBufferAttribute;
   private readonly snowTexture: THREE.CanvasTexture;
 
   private readonly splashMesh: THREE.InstancedMesh;
-  private readonly splashMat: THREE.MeshBasicMaterial;
+  private readonly splashMat: THREE.MeshBasicNodeMaterial;
+  private readonly splashTintUniform = uniform(SPLASH_DAY_COLOR.clone());
   private readonly splashAlphaArray: Float32Array;
   private readonly splashAlphaAttr: THREE.InstancedBufferAttribute;
   private readonly splashTexture: THREE.CanvasTexture;
@@ -210,7 +188,7 @@ export class WeatherSystem {
     this.scene = scene;
     this.pool = new WeatherParticlePool(maxParticles, maxSplashes);
 
-    // 1. Rain Streak InstancedMesh (vertical cylindrical billboards with wind slant)
+    // 1. Rain Streak InstancedMesh
     const rainGeo = new THREE.PlaneGeometry(0.125, 1.24);
     this.rainAlphaArray = new Float32Array(maxParticles);
     this.rainAlphaAttr = new THREE.InstancedBufferAttribute(this.rainAlphaArray, 1);
@@ -218,14 +196,7 @@ export class WeatherSystem {
     rainGeo.setAttribute('aAlpha', this.rainAlphaAttr);
 
     this.rainTexture = createRainStreakTexture();
-    this.rainMat = new THREE.MeshBasicMaterial({
-      map: this.rainTexture,
-      color: 0xb6dcff,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    attachPerInstanceAlpha(this.rainMat, 'weather-rain-alpha-v1');
+    this.rainMat = createWeatherNodeMaterial(this.rainTexture, this.rainTintUniform);
 
     this.rainMesh = new THREE.InstancedMesh(rainGeo, this.rainMat, maxParticles);
     this.rainMesh.frustumCulled = false;
@@ -233,7 +204,7 @@ export class WeatherSystem {
     this.rainMesh.visible = false;
     this.scene.add(this.rainMesh);
 
-    // 2. Snowflake Crystal InstancedMesh (camera-billboarded spinning pixel crystals)
+    // 2. Snowflake Crystal InstancedMesh
     const snowGeo = new THREE.PlaneGeometry(0.24, 0.24);
     this.snowAlphaArray = new Float32Array(maxParticles);
     this.snowAlphaAttr = new THREE.InstancedBufferAttribute(this.snowAlphaArray, 1);
@@ -241,14 +212,7 @@ export class WeatherSystem {
     snowGeo.setAttribute('aAlpha', this.snowAlphaAttr);
 
     this.snowTexture = createSnowflakeTexture();
-    this.snowMat = new THREE.MeshBasicMaterial({
-      map: this.snowTexture,
-      color: 0xf7fbff,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    attachPerInstanceAlpha(this.snowMat, 'weather-snow-alpha-v1');
+    this.snowMat = createWeatherNodeMaterial(this.snowTexture, this.snowTintUniform);
 
     this.snowMesh = new THREE.InstancedMesh(snowGeo, this.snowMat, maxParticles);
     this.snowMesh.frustumCulled = false;
@@ -264,14 +228,7 @@ export class WeatherSystem {
     splashGeo.setAttribute('aAlpha', this.splashAlphaAttr);
 
     this.splashTexture = createSplashTexture();
-    this.splashMat = new THREE.MeshBasicMaterial({
-      map: this.splashTexture,
-      color: 0xcce8ff,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    attachPerInstanceAlpha(this.splashMat, 'weather-splash-alpha-v1');
+    this.splashMat = createWeatherNodeMaterial(this.splashTexture, this.splashTintUniform);
 
     this.splashMesh = new THREE.InstancedMesh(splashGeo, this.splashMat, maxSplashes);
     this.splashMesh.frustumCulled = false;
@@ -329,11 +286,9 @@ export class WeatherSystem {
       this.lastDaylight = daylight;
     }
 
-    // Compact visible rain streaks into [0..writeIdx-1] with adaptive density cap + partial GPU upload
     if (mode === 'rain' && counts.visibleParticles > 0) {
       if (daylightChanged) {
-        _color.copy(RAIN_NIGHT_COLOR).lerp(RAIN_DAY_COLOR, daylight);
-        this.rainMat.color.copy(_color);
+        this.rainTintUniform.value.copy(RAIN_NIGHT_COLOR).lerp(RAIN_DAY_COLOR, daylight);
       }
 
       camera.getWorldPosition(_camPos);
@@ -368,8 +323,7 @@ export class WeatherSystem {
       }
     } else if (mode === 'snow' && counts.visibleParticles > 0) {
       if (daylightChanged) {
-        _color.copy(SNOW_NIGHT_COLOR).lerp(SNOW_DAY_COLOR, daylight);
-        this.snowMat.color.copy(_color);
+        this.snowTintUniform.value.copy(SNOW_NIGHT_COLOR).lerp(SNOW_DAY_COLOR, daylight);
       }
 
       camera.getWorldQuaternion(_camQuat);
@@ -412,11 +366,9 @@ export class WeatherSystem {
       }
     }
 
-    // Compact active ground-impact rain splashes + partial GPU upload
     if (counts.activeSplashes > 0) {
       if (daylightChanged) {
-        _color.copy(SPLASH_NIGHT_COLOR).lerp(SPLASH_DAY_COLOR, daylight);
-        this.splashMat.color.copy(_color);
+        this.splashTintUniform.value.copy(SPLASH_NIGHT_COLOR).lerp(SPLASH_DAY_COLOR, daylight);
       }
       camera.getWorldQuaternion(_camQuat);
       const splashes = this.pool.splashes;

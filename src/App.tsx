@@ -26,6 +26,9 @@ const DebugOverlay = lazy(() =>
 const EnchantModal = lazy(() => import('./components/EnchantModal').then((m) => ({ default: m.EnchantModal })));
 const FurnaceModal = lazy(() => import('./components/FurnaceModal').then((m) => ({ default: m.FurnaceModal })));
 const GameOverModal = lazy(() => import('./components/GameOverModal').then((m) => ({ default: m.GameOverModal })));
+const GeoExplorerModal = lazy(() =>
+  import('./components/GeoExplorerModal').then((m) => ({ default: m.GeoExplorerModal })),
+);
 const GmailModal = lazy(() => import('./components/GmailModal').then((m) => ({ default: m.GmailModal })));
 const GoogleDriveModal = lazy(() =>
   import('./components/GoogleDriveModal').then((m) => ({ default: m.GoogleDriveModal })),
@@ -232,6 +235,11 @@ const INITIAL_HUD: HudSnapshot = {
   chatOpen: false,
   chatMessages: [],
   waypoints: [],
+  fps: 0,
+  frameTimeMs: 0,
+  renderBackend: 'WebGL2',
+  renderBackendLabel: 'WebGL2 (Fallback)',
+  isSoftwareRenderer: false,
   geoLocation: null,
   multiplayer: {
     connected: false,
@@ -271,6 +279,7 @@ export default function App() {
   const [controlsOpen, setControlsOpen] = useState<boolean>(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
   const [neoJournalOpen, setNeoJournalOpen] = useState<boolean>(false);
+  const [geoExplorerOpen, setGeoExplorerOpen] = useState<boolean>(false);
   const [photoModeOpen, setPhotoModeOpen] = useState<boolean>(false);
   const [photoFov, setPhotoFov] = useState<number>(72);
   const [trackedWaypoint, setTrackedWaypoint] = useState<TrackedWaypointTarget | null>(null);
@@ -588,6 +597,9 @@ export default function App() {
       } else if (e.code === 'F3') {
         e.preventDefault();
         setDebugOverlayVisible((v) => !v);
+      } else if (e.code === 'Escape' && geoExplorerOpen) {
+        e.preventDefault();
+        setGeoExplorerOpen(false);
       } else if (e.code === 'Escape' && neoJournalOpen) {
         e.preventDefault();
         setNeoJournalOpen(false);
@@ -604,7 +616,7 @@ export default function App() {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [handleQuickScreenshot, handleTogglePhotoMode, handleClosePhotoMode, cinematicHudHidden, photoModeOpen, neoJournalOpen]);
+  }, [handleQuickScreenshot, handleTogglePhotoMode, handleClosePhotoMode, cinematicHudHidden, photoModeOpen, neoJournalOpen, geoExplorerOpen]);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -662,6 +674,9 @@ export default function App() {
       pendingInviteRoomRef.current = cleanCode;
       engine.startGame('survival');
       engine.openMultiplayer(cleanCode);
+    } else if (params.get('geodemo') === '1') {
+      const modeParam = params.get('mode') === 'survival' ? 'survival' : 'creative';
+      engine.startSyntheticGeoDemo(modeParam);
     } else if (params.get('autostart') === '1') {
       const modeParam = params.get('mode') === 'creative' ? 'creative' : 'survival';
       const presetParam = parseWorldPresetToken(params.get('preset') ?? undefined) ?? undefined;
@@ -759,7 +774,45 @@ export default function App() {
 
   const handleBuildGeoWorld = useCallback((profile: GeoWorldProfile, modeOverride?: GameMode) => {
     const mode = modeOverride ?? hudRef.current.mode;
+    setGeoExplorerOpen(false);
     engineRef.current?.resetWorldFromGeoProfile(profile, mode);
+  }, []);
+
+  const handleStartGeoDemo = useCallback(() => {
+    setGeoExplorerOpen(false);
+    engineRef.current?.startSyntheticGeoDemo('creative');
+  }, []);
+
+  const handleOpenGeoExplorer = useCallback(() => {
+    if (hudRef.current.appState === 'paused') {
+      engineRef.current?.resumeGame();
+    }
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    setGeoExplorerOpen(true);
+  }, []);
+
+  const handleCloseGeoExplorer = useCallback(() => {
+    setGeoExplorerOpen(false);
+  }, []);
+
+  const handleTrackGeoPlace = useCallback((placeId: string | null) => {
+    engineRef.current?.setTrackedGeoPlace(placeId);
+  }, []);
+
+  const handleTeleportGeoPlace = useCallback((placeId: string) => {
+    engineRef.current?.teleportToGeoPlace(placeId);
+    setGeoExplorerOpen(false);
+  }, []);
+
+  const handleToggleGeoAerialTour = useCallback(() => {
+    engineRef.current?.toggleGeoAerialTour();
+  }, []);
+
+  const handleOpenChatFromPause = useCallback(() => {
+    engineRef.current?.resumeGame();
+    engineRef.current?.setChatOpen(true);
   }, []);
 
   const handleOpenWorkspace = useCallback(() => {
@@ -1105,6 +1158,7 @@ export default function App() {
           hasSave={saveExists}
           onStart={handleStart}
           onContinue={handleContinue}
+          onStartGeoDemo={handleStartGeoDemo}
           onOpenWorlds={handleOpenWorlds}
           onOpenMultiplayer={handleOpenMultiplayerFromTitle}
           onOpenGoogleDrive={handleOpenGoogleDrive}
@@ -1156,6 +1210,9 @@ export default function App() {
             onOpenMultiplayer={handleOpenMultiplayer}
             onOpenGoogleDrive={handleOpenGoogleDrive}
             onOpenIntegrations={handleOpenWorkspace}
+            onOpenGoogleMaps={handleOpenGoogleMaps}
+            onOpenGeoExplorer={handleOpenGeoExplorer}
+            onStartGeoDemo={handleStartGeoDemo}
             onOpenChat={handleOpenChat}
             onToggleMute={handleToggleMute}
             onPause={handlePause}
@@ -1452,6 +1509,7 @@ export default function App() {
           currentMode={hud.mode}
           isPlayingWorld={true}
           onBuildGeoWorld={handleBuildGeoWorld}
+          onStartGeoDemo={handleStartGeoDemo}
           onAddWaypointFromMap={handleAddWaypoint}
           onBackToIntegrations={handleOpenWorkspace}
           onClose={handleResume}
@@ -1511,6 +1569,10 @@ export default function App() {
           onOpenMultiplayer={handleOpenMultiplayer}
           onOpenGoogleDrive={handleOpenGoogleDrive}
           onOpenIntegrations={handleOpenWorkspace}
+          onOpenGoogleMaps={handleOpenGoogleMaps}
+          onOpenChat={handleOpenChatFromPause}
+          onOpenGeoExplorer={handleOpenGeoExplorer}
+          onStartGeoDemo={handleStartGeoDemo}
           onSetWeather={handleSetWeather}
           onToggleMute={handleToggleMute}
           onChangeAudioVolume={handleChangeAudioVolume}
@@ -1527,6 +1589,20 @@ export default function App() {
           onReturnToTitle={handleReturnToTitle}
         />
       )}
+
+        {geoExplorerOpen && hud.geoLocation && hud.appState === 'playing' && (
+          <GeoExplorerModal
+            geo={hud.geoLocation}
+            onTrackPlace={handleTrackGeoPlace}
+            onTeleportPlace={handleTeleportGeoPlace}
+            onToggleAerialTour={handleToggleGeoAerialTour}
+            onOpenMaps={() => {
+              setGeoExplorerOpen(false);
+              handleOpenGoogleMaps();
+            }}
+            onClose={handleCloseGeoExplorer}
+          />
+        )}
 
         {hud.appState === 'gameover' && (
           <GameOverModal

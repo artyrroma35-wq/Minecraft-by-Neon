@@ -18,6 +18,7 @@ import {
   buildElevationProfileCurve,
   buildElevationSampleCoords,
   buildGeoWorldProfile,
+  buildSyntheticGeoDemoProfile,
   estimateSolarLocalHour,
   getGeoArchetypeLabelRu,
   localHourToMinecraftTimeOfDay,
@@ -84,6 +85,7 @@ interface GoogleMapsModalProps {
   currentMode?: GameMode;
   isPlayingWorld: boolean;
   onBuildGeoWorld: (profile: GeoWorldProfile, mode?: GameMode) => void;
+  onStartGeoDemo?: () => void;
   onAddWaypointFromMap?: (name: string, color?: string) => void;
   onBackToIntegrations?: () => void;
   onClose: () => void;
@@ -1478,12 +1480,21 @@ export function GoogleMapsModal({
   currentMode = 'creative',
   isPlayingWorld,
   onBuildGeoWorld,
+  onStartGeoDemo,
   onAddWaypointFromMap,
   onBackToIntegrations,
   onClose,
 }: GoogleMapsModalProps) {
   const [apiKey, setApiKey] = useState<string>(BUILD_TIME_MAPS_KEY);
   const [resolvingKey, setResolvingKey] = useState<boolean>(!BUILD_TIME_MAPS_KEY);
+
+  const handleLaunchParisDemo = useCallback(() => {
+    if (onStartGeoDemo) {
+      onStartGeoDemo();
+    } else {
+      onBuildGeoWorld(buildSyntheticGeoDemoProfile(), currentMode);
+    }
+  }, [currentMode, onBuildGeoWorld, onStartGeoDemo]);
 
   useEffect(() => {
     if (BUILD_TIME_MAPS_KEY) return;
@@ -1520,16 +1531,24 @@ export function GoogleMapsModal({
         className="mc-panel-dark relative w-full max-w-[1100px] max-h-[92vh] overflow-y-auto p-4 sm:p-5 text-white"
         data-testid="gmaps-modal"
       >
-        <div className="flex items-center justify-between border-b-2 border-black/40 pb-3 mb-3 gap-2">
+        <div className="flex flex-wrap items-center justify-between border-b-2 border-black/40 pb-3 mb-3 gap-2">
           <div>
             <h2 className="font-pixel text-base sm:text-lg text-[#f8fafc] mc-text-shadow">
               Google Карты · Реальный мир в 3D
             </h2>
             <p className="text-[11px] text-[#cbd5e1]">
-              Выберите точку на Земле — игра перенесёт рельеф 13×13, здания с 3D-табличками, дороги и реальную погоду в Minecraft
+              Выберите точку на Земле — игра перенесёт рельеф 13×13, архитектуру, здания с 3D-лучами, дороги и погоду в Minecraft
             </p>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+            <button
+              type="button"
+              data-testid="gmaps-paris-demo-btn"
+              onClick={handleLaunchParisDemo}
+              className="mc-btn-primary px-2.5 py-1.5 font-pixel text-xs cursor-pointer"
+            >
+              Демо 3D-город (Париж)
+            </button>
             {onBackToIntegrations && (
               <button
                 type="button"
@@ -1556,8 +1575,17 @@ export function GoogleMapsModal({
             Инициализация Google Карт...
           </div>
         ) : !apiKey ? (
-          <div className="bg-[#1e293b]/90 border-2 border-[#f59e0b]/60 p-5 text-center text-xs text-[#fde68a]">
-            Ключ Google Maps Platform пока не активен в текущем окружении. Перезапустите предпросмотр после настройки Google Maps.
+          <div className="bg-[#1e293b]/90 border-2 border-[#f59e0b]/60 p-5 text-center flex flex-col items-center gap-3">
+            <p className="text-xs text-[#fde68a] max-w-lg">
+              Ключ Google Maps Platform пока не активен в текущем окружении. Вы можете сразу запустить готовый 3D-район Парижа с реальными координатами, Эйфелевой башней, кварталами и аэроблётом!
+            </p>
+            <button
+              type="button"
+              onClick={handleLaunchParisDemo}
+              className="mc-btn-primary px-4 py-2 font-pixel text-xs cursor-pointer"
+            >
+              Построить 3D-Париж без ключа API
+            </button>
           </div>
         ) : (
           <APIProvider

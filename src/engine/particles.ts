@@ -1,4 +1,5 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
+import { attribute, float, max, mix, select, texture, uv, vec2, vec3 } from 'three/tsl';
 import { BlockId } from '../game/blocks';
 import { ParticlePool, SolidQuery } from '../game/particleSim';
 import { getTileUVRect } from './textures';
@@ -9,7 +10,6 @@ const _quat = new THREE.Quaternion();
 const _spinQuat = new THREE.Quaternion();
 const _zAxis = new THREE.Vector3(0, 0, 1);
 
-// Cached flat tile UV rect table (u0, v0, spanU, spanV) — zero allocations in particle loop!
 const TILE_UV_CACHE = new Float32Array(256 * 4);
 const TILE_UV_READY = new Uint8Array(256);
 
@@ -27,10 +27,6 @@ function getCachedTileUv(tileIndex: number): number {
   return base;
 }
 
-/**
- * Generates a crisp 16x16 procedural pixel-art dust puff texture (zero external files)
- * matching the blocky voxel aesthetic with soft stepped alpha edges.
- */
 function createDustPuffTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 16;
@@ -42,7 +38,6 @@ function createDustPuffTexture(): THREE.CanvasTexture {
     for (let x = 0; x < 16; x++) {
       const dx = (x + 0.5 - 8) / 7.5;
       const dy = (y + 0.5 - 8) / 7.5;
-      // Slightly blocky diamond-circle silhouette for authentic Minecraft puff feel
       const dist = Math.hypot(dx, dy) * 0.78 + Math.max(Math.abs(dx), Math.abs(dy)) * 0.22;
       if (dist < 0.96) {
         const a = Math.max(0, Math.min(1, (1 - dist) * 1.45));
@@ -63,9 +58,9 @@ function createDustPuffTexture(): THREE.CanvasTexture {
 }
 
 /**
- * High-craft dual-layer Three.js Voxel Particle System (2 total draw calls, zero per-frame GC):
- *  1. Atlas-textured 3D voxel debris shards via InstancedMesh + per-instance UV sub-rect shader hook
- *  2. Soft billboarded dust puffs via InstancedMesh + per-instance alpha fade shader hook
+ * Dual-layer WebGPU/WebGL2 TSL Voxel Particle System (2 total draw calls, zero per-frame GC):
+ *  1. Atlas-textured 3D voxel debris shards via InstancedMesh + TSL per-instance UV sub-rect
+ *  2. Soft billboarded dust puffs via InstancedMesh + TSL per-instance alpha fade
  */
 export class VoxelParticleSystem {
   readonly pool: ParticlePool;
@@ -86,55 +81,31 @@ export class VoxelParticleSystem {
     this.scene = scene;
     this.pool = new ParticlePool(maxDebris, maxDust);
 
-    // 1. Textured 3D debris shards (samples random sub-patches directly from the block texture atlas!)
+    // 1. Textured 3D debris shards
     const debrisGeo = new THREE.BoxGeometry(0.115, 0.115, 0.115);
     this.debrisUvArray = new Float32Array(maxDebris * 4);
     this.debrisUvAttr = new THREE.InstancedBufferAttribute(this.debrisUvArray, 4);
     this.debrisUvAttr.setUsage(THREE.DynamicDrawUsage);
     debrisGeo.setAttribute('aUvRect', this.debrisUvAttr);
 
-    const debrisMat = new THREE.MeshStandardMaterial({
-      map: atlasColorTexture,
+    const debrisMat = new THREE.MeshStandardNodeMaterial({
       color: 0xffffff,
       roughness: 0.9,
       metalness: 0.04,
       alphaTest: 0.2,
     });
-    debrisMat.onBeforeCompile = (shader) => {
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <uv_pars_vertex>',
-          `#include <uv_pars_vertex>
-attribute vec4 aUvRect;
-varying float vUseTex;`,
-        )
-        .replace(
-          '#include <uv_vertex>',
-          `#include <uv_vertex>
-vUseTex = aUvRect.z > 0.0 ? 1.0 : 0.0;
-#ifdef USE_MAP
-  vMapUv = aUvRect.xy + vMapUv * max(aUvRect.zw, vec2(0.0001));
-#endif`,
-        );
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <map_pars_fragment>',
-          `#include <map_pars_fragment>
-varying float vUseTex;`,
-        )
-        .replace(
-          'diffuseColor *= sampledDiffuseColor;',
-          'diffuseColor *= mix(vec4(1.0), sampledDiffuseColor, vUseTex);',
-        );
-    };
-    debrisMat.customProgramCacheKey = () => 'voxel-debris-uvrect-v1';
+    const aUvRect = attribute('aUvRect', 'vec4');
+    const debrisUv = aUvRect.xy.add(uv().mul(max(aUvRect.zw, vec2(0.0001))));
+    const debrisSample = texture(atlasColorTexture, debrisUv);
+    const useDebrisTex = select(aUvRect.z.greaterThan(0.0), float(1.0), float(0.0));
+    debrisMat.colorNode = mix(vec3(1.0), debrisSample.rgb, useDebrisTex);
+    debrisMat.opacityNode = mix(float(1.0), debrisSample.a, useDebrisTex);
 
     this.debrisMesh = new THREE.InstancedMesh(debrisGeo, debrisMat, maxDebris);
     this.debrisMesh.frustumCulled = false;
     this.debrisMesh.count = 0;
     this.debrisMesh.visible = false;
     this.debrisMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    // Initialize instanceColor buffer once so partial range updates work cleanly
     this.debrisMesh.setColorAt(0, _color.setHex(0xffffff));
     if (this.debrisMesh.instanceColor) {
       this.debrisMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
@@ -149,39 +120,15 @@ varying float vUseTex;`,
     dustGeo.setAttribute('aAlpha', this.dustAlphaAttr);
 
     this.dustTexture = createDustPuffTexture();
-    const dustMat = new THREE.MeshBasicMaterial({
-      map: this.dustTexture,
+    const dustMat = new THREE.MeshBasicNodeMaterial({
       color: 0xffffff,
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    dustMat.onBeforeCompile = (shader) => {
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-attribute float aAlpha;
-varying float vDustAlpha;`,
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-vDustAlpha = aAlpha;`,
-        );
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-varying float vDustAlpha;`,
-        )
-        .replace(
-          '#include <map_fragment>',
-          `#include <map_fragment>
-diffuseColor.a *= vDustAlpha;`,
-        );
-    };
-    dustMat.customProgramCacheKey = () => 'voxel-dust-alpha-v1';
+    const dustSample = texture(this.dustTexture, uv());
+    dustMat.colorNode = dustSample.rgb;
+    dustMat.opacityNode = dustSample.a.mul(attribute('aAlpha', 'float'));
 
     this.dustMesh = new THREE.InstancedMesh(dustGeo, dustMat, maxDust);
     this.dustMesh.frustumCulled = false;
@@ -242,7 +189,6 @@ diffuseColor.a *= vDustAlpha;`,
   update(dt: number, camera: THREE.Camera, isSolidAt: SolidQuery): { activeDebris: number; activeDust: number } {
     const counts = this.pool.step(dt, isSolidAt);
 
-    // Compact active debris into dense [0..writeIdx-1] range + partial WebGL2 buffer upload
     if (counts.activeDebris > 0) {
       const debris = this.pool.debris;
       let writeIdx = 0;
@@ -303,7 +249,6 @@ diffuseColor.a *= vDustAlpha;`,
       this.debrisMesh.visible = false;
     }
 
-    // Compact active dust puffs into dense [0..writeIdx-1] range + partial WebGL2 buffer upload
     if (counts.activeDust > 0) {
       camera.getWorldQuaternion(_quat);
       const dust = this.pool.dust;
