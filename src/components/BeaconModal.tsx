@@ -42,7 +42,7 @@ export function BeaconModal({
   return (
     <div
       className="fixed inset-0 z-30 flex items-center justify-center p-4"
-      style={{ backgroundColor: 'rgba(8, 12, 18, 0.76)' }}
+      style={{ backgroundColor: 'rgba(12, 12, 12, 0.78)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Алтарь Маяка"
@@ -109,10 +109,10 @@ export function BeaconModal({
                 aria-pressed={active}
                 className={`p-3 text-left border-2 transition-colors flex flex-col gap-1 ${
                   active
-                    ? 'bg-[#e0f2fe] border-[#0284c7] text-[#0c4a6e] cursor-pointer'
+                    ? 'bg-[#cfe3c8] border-[#3f6d34] text-[#1b3a16] cursor-pointer'
                     : unlocked
-                      ? 'bg-[#d4d4d8] border-[#52525b] hover:bg-[#e4e4e7] text-[#18181b] cursor-pointer'
-                      : 'bg-[#a1a1aa] border-[#666666] opacity-65 text-[#3f3f46] cursor-not-allowed'
+                      ? 'bg-[#b8b8b8] border-[#555555] hover:bg-[#c8c8c8] text-[#1f1f1f] cursor-pointer'
+                      : 'bg-[#a0a0a0] border-[#666666] opacity-65 text-[#454545] cursor-not-allowed'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">

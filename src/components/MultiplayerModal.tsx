@@ -181,18 +181,18 @@ export function MultiplayerModal({
 
         {/* Google Account Auth Bar */}
         {!authReady ? (
-          <div className="mb-4 bg-[#1e293b]/80 border-2 border-[#475569] px-3 py-3 text-xs text-[#cbd5e1] text-center">
+          <div className="mb-4 bg-[#1c1c1c] border-2 border-[#3f3f3f] px-3 py-3 text-xs text-[#c6c6c6] text-center">
             Проверка облачной авторизации...
           </div>
         ) : !authUser ? (
-          <div className="mb-4 bg-[#1e293b]/90 border-2 border-[#38bdf8]/60 p-4 flex flex-col gap-3">
+          <div className="mb-4 bg-[#1c1c1c] border-2 border-[#4a4a4a] p-4 flex flex-col gap-3">
             {roomId && (
-              <div className="bg-black/35 border border-[#38bdf8]/40 px-3 py-1.5 text-xs text-[#7dd3fc] flex items-center justify-between">
+              <div className="bg-black/35 border border-[#4a4a4a] px-3 py-1.5 text-xs text-[#ffdf6b] flex items-center justify-between">
                 <span>Целевая комната:</span>
                 <strong className="font-mono-num text-white">{roomId}</strong>
               </div>
             )}
-            <div className="text-xs text-[#e2e8f0] leading-relaxed">
+            <div className="text-xs text-[#d4d4d4] leading-relaxed">
               Войдите через Google, чтобы создавать общие миры и играть с друзьями с любых устройств (ПК, телефон), из разных сетей и с разных аккаунтов. Все постройки и чат синхронизируются в реальном времени через облако.
             </div>
             <div className="flex justify-center pt-1">
@@ -208,17 +208,17 @@ export function MultiplayerModal({
         ) : (
           <>
             {/* Signed-in account bar */}
-            <div className="mb-3 bg-[#1e293b]/80 border border-white/15 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+            <div className="mb-3 bg-[#1c1c1c] border border-[#3f3f3f] px-3 py-2 flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="w-2.5 h-2.5 bg-[#22c55e] shrink-0" />
-                <span className="text-[#e2e8f0] truncate">
+                <span className="w-2.5 h-2.5 bg-[#5a9649] shrink-0" />
+                <span className="text-[#d4d4d4] truncate">
                   Аккаунт: <strong className="text-white">{authUser.displayName || authUser.email}</strong>
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => void handleGoogleSignOut()}
-                className="text-[11px] text-[#94a3b8] hover:text-white underline cursor-pointer shrink-0"
+                className="text-[11px] text-[#a8a8a8] hover:text-white underline cursor-pointer shrink-0"
               >
                 Сменить аккаунт
               </button>
@@ -228,8 +228,8 @@ export function MultiplayerModal({
             <div
               className={`mb-4 border-2 px-3 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
                 connected
-                  ? 'bg-[#14532d]/60 border-[#22c55e] text-[#dcfce7]'
-                  : 'bg-[#1e293b]/80 border-[#475569] text-[#cbd5e1]'
+                  ? 'bg-[#1d3319] border-[#4b803e] text-[#d4ecd0]'
+                  : 'bg-[#1c1c1c] border-[#3f3f3f] text-[#c6c6c6]'
               }`}
             >
               <div className="flex flex-col gap-0.5">
@@ -239,7 +239,7 @@ export function MultiplayerModal({
                     : '○ Офлайн — введите код комнаты или выберите мир из списка ниже'}
                 </span>
                 {connected && (
-                  <span className="text-[11px] text-[#bbf7d0]/90">
+                  <span className="text-[11px] text-[#b8deb2]">
                     Общий сид мира: {roomSeed} · Постройки и чат сохраняются в облаке
                   </span>
                 )}
@@ -256,7 +256,7 @@ export function MultiplayerModal({
                   <button
                     type="button"
                     onClick={onDisconnect}
-                    className="bg-[#991b1b] hover:bg-[#b91c1c] px-2.5 py-1 font-pixel text-[10px] text-white cursor-pointer"
+                    className="bg-[#8f2424] hover:bg-[#a82c2c] border border-black px-2.5 py-1 font-pixel text-[10px] text-white cursor-pointer"
                   >
                     Выйти
                   </button>
@@ -267,34 +267,34 @@ export function MultiplayerModal({
             {/* Join / create room form */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-2.5">
               <div>
-                <label className="block text-[11px] text-[#cbd5e1] mb-1">Имя в мире</label>
+                <label className="block text-[11px] text-[#c6c6c6] mb-1">Имя в мире</label>
                 <input
                   type="text"
                   value={nameInput}
                   onChange={(e) => setNameInput(e.target.value)}
                   maxLength={24}
-                  className="w-full bg-[#111318] border border-white/20 px-2.5 py-2 text-xs text-white outline-none focus:border-[#4ade80]"
+                  className="w-full bg-[#121212] border border-[#4a4a4a] px-2.5 py-2 text-xs text-white outline-none focus:border-[#c6c6c6]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-[#cbd5e1] mb-1">Код комнаты (латиница/цифры)</label>
+                <label className="block text-[11px] text-[#c6c6c6] mb-1">Код комнаты (латиница/цифры)</label>
                 <input
                   type="text"
                   value={roomInput}
                   onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
                   maxLength={24}
                   placeholder="SURVIVAL-1"
-                  className="w-full bg-[#111318] border border-white/20 px-2.5 py-2 text-xs text-white outline-none focus:border-[#4ade80] font-mono-num"
+                  className="w-full bg-[#121212] border border-[#4a4a4a] px-2.5 py-2 text-xs text-white outline-none focus:border-[#c6c6c6] font-mono-num"
                 />
               </div>
             </div>
 
-            <label className="flex items-center gap-2 text-[11px] text-[#cbd5e1] mb-3 cursor-pointer select-none">
+            <label className="flex items-center gap-2 text-[11px] text-[#c6c6c6] mb-3 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={isPublic}
                 onChange={(e) => setIsPublic(e.target.checked)}
-                className="accent-[#4ade80]"
+                className="accent-[#558c3e]"
               />
               Публичная комната (отображается в общем списке серверов для друзей)
             </label>
@@ -324,14 +324,14 @@ export function MultiplayerModal({
 
             {/* Online players in current room */}
             {connected && (
-              <div className="bg-[#23262e] border-2 border-black/60 p-3 mb-4">
-                <div className="font-pixel text-xs text-[#4ade80] mb-2">
+              <div className="bg-[#1c1c1c] border-2 border-[#0e0e0e] p-3 mb-4">
+                <div className="font-pixel text-xs text-[#8cc868] mb-2">
                   Игроки в комнате «{roomId}» ({players.length + 1})
                 </div>
                 <div className="flex flex-col gap-1.5 text-xs">
                   <div className="flex items-center justify-between bg-black/35 px-2.5 py-1.5">
-                    <span className="text-[#fde047] font-bold">{playerName} (Вы)</span>
-                    <span className="text-[11px] text-[#94a3b8]">Онлайн</span>
+                    <span className="text-[#ffdf6b] font-bold">{playerName} (Вы)</span>
+                    <span className="text-[11px] text-[#a0a0a0]">Онлайн</span>
                   </div>
                   {players.map((p) => (
                     <div key={p.id} className="flex items-center justify-between gap-2 bg-black/35 px-2.5 py-1.5">
@@ -340,7 +340,7 @@ export function MultiplayerModal({
                         <span className="text-white truncate">{p.name}</span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-[11px] text-[#94a3b8] font-mono-num">
+                        <span className="text-[11px] text-[#a0a0a0] font-mono-num">
                           {tDimension(p.dimension)} · {p.x}, {p.z}
                         </span>
                         <button
@@ -362,19 +362,19 @@ export function MultiplayerModal({
             )}
 
             {/* Active public cloud rooms from Firestore */}
-            <div className="bg-[#23262e] border-2 border-black/60 p-3">
+            <div className="bg-[#1c1c1c] border-2 border-[#0e0e0e] p-3">
               <div className="flex items-center justify-between mb-2">
-                <span className="font-pixel text-xs text-[#38bdf8]">Облачные комнаты (глобальный список)</span>
+                <span className="font-pixel text-xs text-[#e6e6e6]">Облачные комнаты (глобальный список)</span>
                 <button
                   type="button"
                   onClick={() => void fetchRooms()}
-                  className="text-[11px] text-[#94a3b8] hover:text-white underline cursor-pointer"
+                  className="text-[11px] text-[#a8a8a8] hover:text-white underline cursor-pointer"
                 >
                   {loadingRooms ? 'Загрузка...' : 'Обновить'}
                 </button>
               </div>
               {rooms.length === 0 ? (
-                <p className="text-[11px] text-[#94a3b8]">
+                <p className="text-[11px] text-[#a0a0a0]">
                   Пока нет публичных комнат — введите любой код выше и создайте первый облачный мир!
                 </p>
               ) : (
@@ -386,7 +386,7 @@ export function MultiplayerModal({
                     >
                       <div className="min-w-0">
                         <span className="text-white font-bold font-mono-num">{r.roomId}</span>
-                        <span className="text-[11px] text-[#94a3b8] ml-2">
+                        <span className="text-[11px] text-[#a0a0a0] ml-2">
                           Хост: {r.hostName} · Сид: {r.seed}
                         </span>
                       </div>

@@ -1,4 +1,4 @@
-import { Compass, MapPin, Navigation, Plane, Sparkles, X } from 'lucide-react';
+import { Compass, MapPin, Navigation, Plane, X } from 'lucide-react';
 import {
   getGeoArchStyleLabelRu,
   getGeoArchetypeLabelRu,
@@ -61,20 +61,20 @@ export function GeoExplorerModal({
     >
       <div className="mc-panel w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden text-white">
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 px-4 py-3 border-b-2 border-black/50 bg-[#262626]">
+        <div className="flex items-start justify-between gap-3 px-4 py-3 border-b-2 border-black/50 bg-[#242424]">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
+              <MapPin className="w-4 h-4 text-[#8cc868] shrink-0" />
               <h2 className="font-pixel text-sm sm:text-base text-white truncate">{geo.placeName}</h2>
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300 font-mono">
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#c6c6c6] font-mono">
               <span>
                 {geo.lat.toFixed(4)}°, {geo.lng.toFixed(4)}°
               </span>
               <span>Высота: {geo.elevationM} м</span>
-              <span className="text-emerald-300">{getGeoArchStyleLabelRu(geo.archStyle)}</span>
+              <span className="text-[#8cc868]">{getGeoArchStyleLabelRu(geo.archStyle)}</span>
               {geo.weatherText && (
-                <span className="text-sky-300">
+                <span className="text-[#e6e6e6]">
                   {geo.weatherText}
                   {typeof geo.temperatureC === 'number' ? ` · ${Math.round(geo.temperatureC)}°C` : ''}
                 </span>
@@ -85,21 +85,20 @@ export function GeoExplorerModal({
             type="button"
             onClick={onClose}
             aria-label="Закрыть навигатор места"
-            className="mc-btn w-9 h-9 flex items-center justify-center shrink-0"
+            className="mc-btn w-9 h-9 flex items-center justify-center shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Summary & Quick Actions */}
-        <div className="px-4 py-2.5 bg-[#1b1b1b] border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-4 py-2.5 bg-[#1c1c1c] border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span className="text-slate-200 font-semibold">
+            <span className="text-[#e6e6e6] font-semibold">
               Открыто мест: {discoveredCount} / {totalCount}
             </span>
             {geo.routeSummary && (
-              <span className="hidden sm:inline text-sky-300 border-l border-white/15 pl-2">
+              <span className="hidden sm:inline text-[#ffdf6b] border-l border-white/15 pl-2">
                 {geo.routeSummary}
               </span>
             )}

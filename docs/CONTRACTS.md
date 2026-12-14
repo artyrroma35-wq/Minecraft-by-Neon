@@ -22,8 +22,9 @@
 | --- | --- | --- |
 | `blocks.ts` | Каталог блоков и предметов | `BlockId`, `ITEMS`, `getItemDef`, `getMiningDuration`, `computeAttackDamage` |
 | `world.ts` | Воксельный мир и генератор биомов | `VoxelWorld`, `CHUNK_SIZE`, `SEA_LEVEL`, `worldToChunk`, `WorldModification` |
-| `chunkMesherCore.ts` | Greedy Meshing + 4-соседнее Smooth Lighting + AO flip | `extractChunkMeshSnapshot`, `buildChunkMeshBuffersFromSnapshot` |
-| `lighting.ts` | 3D BFS-освещение + сглаженные углы + чёрнотельный свет | `computeChunkBlockLightFromNeighbors`, `computeSmoothCornerLight`, `shouldFlipQuadDiagonal`, `getBlockEmission` |
+| `chunkMesherCore.ts` | Greedy Meshing + 4-соседнее RGB Smooth Lighting + AO flip | `extractChunkMeshSnapshot`, `buildChunkMeshBuffersFromSnapshot` |
+| `lighting.ts` | 3-канальный цветной RGB 3D BFS-свет + сглаженные углы | `computeChunkBlockLightFromNeighbors`, `getBlockEmissionRGB`, `getBlockLightColorHex`, `applyColoredBlockLightTintInto`, `computeSmoothCornerLight`, `shouldFlipQuadDiagonal` |
+| `graphicsMath.ts` | Линейные палитры неба/Незера, Beer-Lambert, окно Снелла, Френель | `computeSkyAtmosphere`, `computeNetherAtmosphere`, `computeBeerLambertTransmittance`, `computeSnellsWindowFactor`, `computeWaterSchlickFresnel`, `fastChunkKey` |
 | `physics.ts` | AABB-физика игрока, блоки (лёд, сено, паутина, кровать), элитры | `stepPlayerPhysics`, `blockIntersectsPlayer`, `isPlayerTouchingLava`, `PLAYER_EYE_HEIGHT` |
 | `mobAi.ts` | Чистое ИИ-руление мобов (обрывы/лава, паника, стрейф, взгляд) | `isStepSafeForMob`, `computePanicFleeYaw`, `computeRangedStrafeVelocityInto`, `accumulateMobSeparation`, `computeEyeContactPitch` |
 | `ultraAssets.ts` | Каталоги 4K PBR+POM текстур, 26 Blender `.glb` и 44 FLAC | `ULTRA_TEXTURE_CATALOG`, `ULTRA_GLB_MODEL_CATALOG`, `ULTRA_FLAC_SOUND_CATALOG` |
@@ -35,7 +36,7 @@
 | `blockInspector.ts` | Данные WAILA-инспектора блока | `inspectTargetBlock`, `parseBlockInspectorPref` |
 | `inventorySort.ts` | Сортировка рюкзака и массовый крафт | `sortBackpackSlots`, `computeMaxCraftableCount`, `describeInventorySlot` |
 | `playerSettings.ts` | Камера и управление | `PlayerControlSettings`, `loadPlayerSettings`, `savePlayerSettings` |
-| `worldPresets.ts` | 4 типа генерации мира | `WORLD_PRESETS`, `cycleWorldPreset`, `getSuperflatBlockAtY`, `applyAmplifiedRelief`, `getSkyblockIslandForColumn` |
+| `worldPresets.ts` | 5 типов генерации мира | `WORLD_PRESETS`, `cycleWorldPreset`, `getSuperflatBlockAtY`, `applyAmplifiedRelief`, `getSkyblockIslandForColumn` |
 | `commandPalette.ts` | Командная палитра v2.0 | `COMMAND_PALETTE_ACTIONS`, `PALETTE_CATEGORIES`, `filterPaletteActions` |
 | `kits.ts` | Стартовые наборы `/kit` | `STARTER_KITS`, `STARTER_KIT_LIST`, `parseStarterKitId` |
 | `photoMode.ts` | Фоторежим `F4` | `clampPhotoFov`, `normalizePhotoTime`, `formatPhotoClock` |
@@ -56,16 +57,16 @@
 
 ---
 
-## 4. 16 изолированных подсистем движка (`src/engine/systems/*`)
+## 4. 17 изолированных подсистем движка (`src/engine/systems/*`)
 
-`MinecraftEngine.ts` выступает тонким координатором цикла кадра и ввода, делегируя доменную логику в 16 модулей:
+`MinecraftEngine.ts` выступает тонким координатором цикла кадра и ввода, делегируя доменную логику в 17 модулей:
 
-1. `terrainMaterials.ts` — WebGPU/WebGL2 TSL Графика V2 (4K PBR+POM, микрофаски, оптика воды Бера — Ламберта, каустика).
+1. `terrainMaterials.ts` — WebGPU/WebGL2 TSL Графика Vibrant Visuals (V2): 4K PBR+POM, микрофаски, Snow SSS, Beer-Lambert, Френель Шлика, окно Снелла, подводные каустики и двойные солнечные/лунные блики.
 2. `ultraModels.ts` — загрузчик и скелетный риггинг 26 артикулированных Blender `.glb` воксельных моделей.
 3. `dropSystem.ts` — 3D-дропы, слияние стаков и магнит подбора.
 4. `mapSampler.ts` — кэшируемая выборка миникарты и полноэкранной карты мира.
 5. `tntSystem.ts` — физика и фитиль активированного ТНТ.
-6. `explosionLightSystem.ts` — кратеры взрывов, цепная детонация ТНТ и динамический свет факелов.
+6. `explosionLightSystem.ts` — кратеры взрывов, цепная детонация ТНТ и динамический цветной RGB-свет ближайших источников.
 7. `chatCommandSystem.ts` — маршрутизация локального/сетевого чата и всех 30 слэш-команд.
 8. `projectileSystem.ts` — стрелы, огненные шары и Жемчуг Края (общий пул геометрии).
 9. `vehicleSystem.ts` — лодки на воде и вагонетки на рельсах.

@@ -110,27 +110,27 @@ const BubbleIcon = memo(function BubbleIcon({ filled }: { filled: boolean }) {
         cx="5"
         cy="5"
         r="4"
-        fill={filled ? '#38bdf8' : 'none'}
-        stroke="#0c4a6e"
+        fill={filled ? '#4f94cd' : 'none'}
+        stroke="#1b3a57"
         strokeWidth="1.2"
       />
-      {filled && <rect x="3" y="3" width="2" height="1.5" fill="#e0f2fe" />}
+      {filled && <rect x="3" y="3" width="2" height="1.5" fill="#d4ecff" />}
     </svg>
   );
 });
 
 const ArmorIcon = memo(function ArmorIcon({ state, reinforced }: { state: 'full' | 'half' | 'empty'; reinforced: boolean }) {
-  const fillMain = reinforced ? '#38bdf8' : '#cbd5e1';
-  const fillHi = reinforced ? '#e0f2fe' : '#ffffff';
-  const fillShade = reinforced ? '#0284c7' : '#8a95a5';
+  const fillMain = reinforced ? '#62bdb6' : '#c6c6c6';
+  const fillHi = reinforced ? '#c9f2ee' : '#ffffff';
+  const fillShade = reinforced ? '#377c77' : '#7b7b7b';
 
   return (
     <svg viewBox="0 0 10 10" className="w-3 h-3 sm:w-4 sm:h-4 shrink-0" aria-hidden="true">
       <path
         d="M1 0h3v1h2V0h3v1h1v4H9v4H8v1H2V9H1V5H0V1h1V0z"
-        fill="#141821"
+        fill="#161616"
       />
-      <path d="M1 1h2v1h4V1h2v3H8v5H2V4H1V1z" fill="#2c3342" />
+      <path d="M1 1h2v1h4V1h2v3H8v5H2V4H1V1z" fill="#323232" />
       {state === 'full' && (
         <>
           <path d="M1 1h2v1h4V1h2v3H8v5H2V4H1V1z" fill={fillMain} />
@@ -254,8 +254,8 @@ export const GameHud = memo(function GameHud({
             }}
           />
           <span
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 px-2.5 py-0.5 font-pixel text-[11px] text-[#fde68a] mc-text-shadow"
-            style={{ backgroundColor: 'rgba(18, 22, 28, 0.72)', border: '1px solid rgba(250, 204, 21, 0.45)' }}
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 px-2.5 py-0.5 font-pixel text-[11px] text-[#ffdf6b] mc-text-shadow"
+            style={{ backgroundColor: 'rgba(18, 18, 18, 0.78)', border: '1px solid #4a4a4a' }}
           >
             Подзорная труба 4× · Отпустите ПКМ / Z
           </span>
@@ -357,21 +357,19 @@ export const GameHud = memo(function GameHud({
         const isWarden = hud.activeBoss.name.includes('Хранитель (Warden)') || hud.activeBoss.name.includes('Warden');
         const isGuardian = hud.activeBoss.name.includes('Страж') || hud.activeBoss.name.includes('Guardian');
         const titleColor = isDragon
-          ? 'text-[#f0abfc]'
+          ? 'text-[#e3b5e8]'
           : isWarden
-            ? 'text-[#2dd4bf]'
+            ? 'text-[#a8ccd0]'
             : isGuardian
-              ? 'text-[#7dd3fc]'
-              : 'text-[#fda4af]';
-        const barBg = isDragon ? 'bg-[#1a0924]' : isWarden ? 'bg-[#06181e]' : isGuardian ? 'bg-[#081b26]' : 'bg-[#1a0d12]';
-        const barBorder = isDragon ? '#7e22ce' : isWarden ? '#0d9488' : isGuardian ? '#0284c7' : '#4c1d24';
+              ? 'text-[#b5cfe3]'
+              : 'text-[#e8b4b4]';
         const barFill = isDragon
-          ? 'bg-gradient-to-r from-[#7e22ce] via-[#c026d3] to-[#f0abfc]'
+          ? '#9a2b9a'
           : isWarden
-            ? 'bg-gradient-to-r from-[#0f766e] via-[#14b8a6] to-[#5eead4]'
+            ? '#356870'
             : isGuardian
-              ? 'bg-gradient-to-r from-[#0369a1] via-[#0ea5e9] to-[#7dd3fc]'
-              : 'bg-gradient-to-r from-[#b91c1c] via-[#ef4444] to-[#f97316]';
+              ? '#3d6b99'
+              : '#a82424';
 
         return (
           <div
@@ -386,10 +384,13 @@ export const GameHud = memo(function GameHud({
                 {Math.ceil(hud.activeBoss.hp)} / {hud.activeBoss.maxHp}
               </span>
             </div>
-            <div className={`w-full h-3 p-0.5 ${barBg}`} style={{ border: `2px solid ${barBorder}` }}>
+            <div className="w-full h-3 p-0.5 bg-[#181818]" style={{ border: '2px solid #0e0e0e' }}>
               <div
-                className={`h-full ${barFill}`}
-                style={{ width: `${Math.max(0, Math.min(100, (hud.activeBoss.hp / hud.activeBoss.maxHp) * 100))}%` }}
+                className="h-full"
+                style={{
+                  width: `${Math.max(0, Math.min(100, (hud.activeBoss.hp / hud.activeBoss.maxHp) * 100))}%`,
+                  backgroundColor: barFill,
+                }}
               />
             </div>
           </div>
@@ -405,16 +406,16 @@ export const GameHud = memo(function GameHud({
           data-testid="raid-banner"
         >
           <div className="flex items-center justify-between w-full px-1">
-            <span className="font-pixel text-[11px] text-[#fca5a5] mc-text-shadow">
+            <span className="font-pixel text-[11px] text-[#e6b4b4] mc-text-shadow">
               Рейд разбойников · Волна {hud.raid.wave}/{hud.raid.maxWaves}
             </span>
-            <span className="font-mono-num text-[11px] text-[#fef08a] mc-text-shadow">
+            <span className="font-mono-num text-[11px] text-[#ffdf6b] mc-text-shadow">
               Осталось: {hud.raid.remainingInWave}
             </span>
           </div>
-          <div className="w-full h-2.5 p-0.5 bg-[#1f0b0e]" style={{ border: '2px solid #991b1b' }}>
+          <div className="w-full h-2.5 p-0.5 bg-[#1a1212]" style={{ border: '2px solid #0e0e0e' }}>
             <div
-              className="h-full bg-gradient-to-r from-[#991b1b] via-[#dc2626] to-[#f87171]"
+              className="h-full bg-[#a82424]"
               style={{
                 width: `${Math.max(5, Math.min(100, (hud.raid.remainingInWave / Math.max(1, hud.raid.totalInWave)) * 100))}%`,
               }}
@@ -430,14 +431,9 @@ export const GameHud = memo(function GameHud({
             hud.raid.active ? 'top-14' : 'top-3'
           }`}
           style={{
-            backgroundColor: 'rgba(18, 22, 28, 0.78)',
-            border: `2px solid ${
-              hud.targetMob.hostile
-                ? 'rgba(239, 68, 68, 0.72)'
-                : hud.targetMob.tamed
-                  ? 'rgba(56, 189, 248, 0.72)'
-                  : 'rgba(134, 239, 172, 0.62)'
-            }`,
+            backgroundColor: 'rgba(18, 18, 18, 0.82)',
+            border: '2px solid #0e0e0e',
+            boxShadow: 'inset 1px 1px 0 rgba(255,255,255,0.12)',
           }}
           data-testid="target-mob-bar"
         >
@@ -445,10 +441,10 @@ export const GameHud = memo(function GameHud({
             <span
               className={`font-pixel text-[11px] mc-text-shadow truncate ${
                 hud.targetMob.hostile
-                  ? 'text-[#fca5a5]'
+                  ? 'text-[#e59898]'
                   : hud.targetMob.tamed
-                    ? 'text-[#7dd3fc]'
-                    : 'text-[#dcfce7]'
+                    ? 'text-[#ffdf6b]'
+                    : 'text-[#e6e6e6]'
               }`}
             >
               {hud.targetMob.name}
@@ -459,16 +455,16 @@ export const GameHud = memo(function GameHud({
               {hud.targetMob.hp}/{hud.targetMob.maxHp} HP
             </span>
           </div>
-          <div className="w-full h-2 bg-[#14171d] border border-black/80 p-px">
+          <div className="w-full h-2 bg-[#141414] border border-black/80 p-px">
             <div
               className="h-full transition-[width] duration-100"
               style={{
                 width: `${Math.max(0, Math.min(100, (hud.targetMob.hp / Math.max(1, hud.targetMob.maxHp)) * 100))}%`,
                 backgroundColor: hud.targetMob.hostile
-                  ? '#ef4444'
+                  ? '#b83232'
                   : hud.targetMob.tamed
-                    ? '#38bdf8'
-                    : '#4ade80',
+                    ? '#c9982c'
+                    : '#5a9649',
               }}
             />
           </div>
@@ -482,13 +478,13 @@ export const GameHud = memo(function GameHud({
             hud.raid.active ? 'top-14' : 'top-3'
           }`}
           style={{
-            backgroundColor: 'rgba(18, 22, 28, 0.78)',
-            border: '2px solid rgba(255, 255, 255, 0.22)',
-            boxShadow: '0 2px 0 rgba(0, 0, 0, 0.45)',
+            backgroundColor: 'rgba(18, 18, 18, 0.82)',
+            border: '2px solid #0e0e0e',
+            boxShadow: 'inset 1px 1px 0 rgba(255,255,255,0.12), 0 2px 0 rgba(0, 0, 0, 0.45)',
           }}
           data-testid="target-block-inspector"
         >
-          <div className="w-7 h-7 shrink-0 flex items-center justify-center bg-black/35 border border-white/15">
+          <div className="w-7 h-7 shrink-0 flex items-center justify-center bg-[#2a2a2a] border border-[#101010]">
             <ItemIcon id={targetBlockInfo.blockId} size={24} showCount={false} />
           </div>
           <div className="flex flex-col leading-tight min-w-0">
@@ -506,10 +502,10 @@ export const GameHud = memo(function GameHud({
               <span
                 className={
                   targetBlockInfo.unbreakable
-                    ? 'text-[#f87171]'
+                    ? 'text-[#e06c6c]'
                     : targetBlockInfo.optimalHeld
-                      ? 'text-[#4ade80]'
-                      : 'text-[#fbbf24]'
+                      ? 'text-[#7ec850]'
+                      : 'text-[#e6c24a]'
                 }
               >
                 {targetBlockInfo.unbreakable
@@ -534,7 +530,7 @@ export const GameHud = memo(function GameHud({
           title={hud.renderBackendLabel}
           className="px-2 py-0.5 text-[11px] font-mono-num text-[#f0f0f0] mc-text-shadow flex items-center gap-1.5 whitespace-nowrap"
           style={{
-            backgroundColor: 'rgba(10, 12, 16, 0.52)',
+            backgroundColor: 'rgba(14, 14, 14, 0.56)',
             fontVariantNumeric: 'tabular-nums',
           }}
         >
@@ -577,7 +573,7 @@ export const GameHud = memo(function GameHud({
         {coordsVisible && (
           <div
             className="px-2 py-0.5 text-[11px] font-mono-num text-[#f0f0f0] mc-text-shadow whitespace-nowrap"
-            style={{ backgroundColor: 'rgba(10, 12, 16, 0.52)' }}
+            style={{ backgroundColor: 'rgba(14, 14, 14, 0.56)' }}
             aria-label={formatCoordinates(rx, ry, rz)}
             data-testid="hud-coords"
           >
@@ -590,8 +586,8 @@ export const GameHud = memo(function GameHud({
           <div
             className="px-2 py-1 sm:px-2.5 sm:py-1 text-[11px] sm:text-xs font-mono-num text-white mc-text-shadow flex items-center gap-2 whitespace-nowrap pointer-events-auto"
             style={{
-              backgroundColor: 'rgba(18, 22, 28, 0.72)',
-              border: `1px solid ${waypointNav.arrived ? 'rgba(74, 222, 128, 0.75)' : 'rgba(250, 204, 21, 0.48)'}`,
+              backgroundColor: 'rgba(18, 18, 18, 0.78)',
+              border: '1px solid #3f3f3f',
             }}
             data-testid="hud-waypoint-tracker"
           >
@@ -602,16 +598,16 @@ export const GameHud = memo(function GameHud({
             />
             <span
               className={`font-bold text-sm leading-none ${
-                waypointNav.arrived ? 'text-[#4ade80]' : 'text-[#facc15]'
+                waypointNav.arrived ? 'text-[#7ec850]' : 'text-[#ffdf6b]'
               }`}
               aria-hidden="true"
             >
               {waypointNav.arrow}
             </span>
-            <span className="font-pixel text-[10px] sm:text-[11px] text-[#f8fafc] truncate max-w-[140px] sm:max-w-[180px]">
+            <span className="font-pixel text-[10px] sm:text-[11px] text-[#f0f0f0] truncate max-w-[140px] sm:max-w-[180px]">
               {trackedWaypoint.name}
             </span>
-            <span className={waypointNav.arrived ? 'text-[#4ade80] font-semibold' : 'text-[#fde68a]'}>
+            <span className={waypointNav.arrived ? 'text-[#7ec850] font-semibold' : 'text-[#ffdf6b]'}>
               {waypointNav.arrived ? 'На месте!' : waypointNav.distanceLabel}
             </span>
             {!waypointNav.arrived && waypointNav.elevationLabel && (
@@ -645,22 +641,22 @@ export const GameHud = memo(function GameHud({
               e.currentTarget.blur();
               onOpenGeoExplorer?.();
             }}
-            className="pointer-events-auto cursor-pointer text-left px-2 py-1 sm:px-2.5 sm:py-1 text-[10px] sm:text-[11px] font-mono-num text-[#dcfce7] mc-text-shadow flex items-center gap-1.5 flex-wrap max-w-[78vw] sm:max-w-[600px] hover:brightness-110 transition-[filter]"
-            style={{ backgroundColor: 'rgba(15, 36, 25, 0.8)', border: '1px solid rgba(74, 222, 128, 0.55)' }}
+            className="pointer-events-auto cursor-pointer text-left px-2 py-1 sm:px-2.5 sm:py-1 text-[10px] sm:text-[11px] font-mono-num text-[#e6e6e6] mc-text-shadow flex items-center gap-1.5 flex-wrap max-w-[78vw] sm:max-w-[600px] hover:brightness-110 transition-[filter]"
+            style={{ backgroundColor: 'rgba(18, 18, 18, 0.8)', border: '1px solid #444444' }}
             data-testid="hud-geo-badge"
             title="Открыть навигатор 3D-места (объекты, GPS-луч, телепорт, аэроблёт)"
           >
-            <span className="font-semibold text-[#4ade80] truncate max-w-[140px] sm:max-w-[210px]">
+            <span className="font-semibold text-[#7ec850] truncate max-w-[140px] sm:max-w-[210px]">
               {hud.geoLocation.placeName}
             </span>
             <span className="hidden sm:inline text-white/40" aria-hidden="true">·</span>
             <span className="hidden sm:inline">{formatLatLngRu(hud.geoLocation.lat, hud.geoLocation.lng)}</span>
             <span className="text-white/40" aria-hidden="true">·</span>
-            <span className="text-[#93c5fd]">{hud.geoLocation.elevationM}м</span>
+            <span className="text-[#c6c6c6]">{hud.geoLocation.elevationM}м</span>
             {hud.geoLocation.places.length > 0 && (
               <>
                 <span className="text-white/40" aria-hidden="true">·</span>
-                <span className="text-[#fde68a]">
+                <span className="text-[#ffdf6b]">
                   {hud.geoLocation.discoveredIds.length}/{hud.geoLocation.places.length}
                 </span>
               </>
@@ -668,19 +664,19 @@ export const GameHud = memo(function GameHud({
             {hud.geoLocation.aerialTourActive && hud.geoLocation.aerialTourCaption ? (
               <>
                 <span className="text-white/40" aria-hidden="true">·</span>
-                <span className="text-[#38bdf8] font-semibold truncate max-w-[160px]">
+                <span className="text-[#ffdf6b] font-semibold truncate max-w-[160px]">
                   ✈ {hud.geoLocation.aerialTourCaption}
                 </span>
               </>
             ) : hud.geoLocation.trackedPlace ? (
               <>
                 <span className="text-white/40" aria-hidden="true">·</span>
-                <span className="text-[#fde047] font-semibold truncate max-w-[160px]">
+                <span className="text-[#ffdf6b] font-semibold truncate max-w-[160px]">
                   ➤ {hud.geoLocation.trackedPlace.name} ({hud.geoLocation.trackedPlace.distanceMeters}м)
                 </span>
               </>
             ) : null}
-            <span className="text-[#4ade80]/90 font-pixel text-[9px] ml-0.5" aria-hidden="true">▸</span>
+            <span className="text-[#c6c6c6] font-pixel text-[9px] ml-0.5" aria-hidden="true">▸</span>
           </button>
         )}
 
@@ -691,8 +687,8 @@ export const GameHud = memo(function GameHud({
               <div
                 className="px-2 py-0.5 text-[10px] sm:text-[11px] font-pixel text-white mc-text-shadow flex items-center gap-1.5"
                 style={{
-                  backgroundColor: 'rgba(12, 28, 38, 0.82)',
-                  border: `1px solid ${beaconDef.accent}`,
+                  backgroundColor: 'rgba(18, 18, 18, 0.82)',
+                  border: '1px solid #4a4a4a',
                 }}
                 data-testid="hud-beacon-aura"
               >
@@ -702,25 +698,25 @@ export const GameHud = memo(function GameHud({
             )}
             {hud.conduitActive && (
               <div
-                className="px-2 py-0.5 text-[10px] sm:text-[11px] font-pixel text-[#bae6fd] mc-text-shadow flex items-center gap-1.5"
+                className="px-2 py-0.5 text-[10px] sm:text-[11px] font-pixel text-[#d8e8f0] mc-text-shadow flex items-center gap-1.5"
                 style={{
-                  backgroundColor: 'rgba(8, 38, 52, 0.84)',
-                  border: '1px solid #38bdf8',
+                  backgroundColor: 'rgba(18, 18, 18, 0.82)',
+                  border: '1px solid #4a4a4a',
                 }}
               >
-                <span className="w-2 h-2 inline-block shrink-0 bg-[#38bdf8]" />
+                <span className="w-2 h-2 inline-block shrink-0 bg-[#5c94b8]" />
                 <span>Сила источника</span>
               </div>
             )}
             {hud.heroOfVillage && (
               <div
-                className="px-2 py-0.5 text-[10px] sm:text-[11px] font-pixel text-[#bbf7d0] mc-text-shadow flex items-center gap-1.5"
+                className="px-2 py-0.5 text-[10px] sm:text-[11px] font-pixel text-[#d4ecd0] mc-text-shadow flex items-center gap-1.5"
                 style={{
-                  backgroundColor: 'rgba(14, 44, 24, 0.84)',
-                  border: '1px solid #22c55e',
+                  backgroundColor: 'rgba(18, 18, 18, 0.82)',
+                  border: '1px solid #4a4a4a',
                 }}
               >
-                <span className="w-2 h-2 inline-block shrink-0 bg-[#22c55e]" />
+                <span className="w-2 h-2 inline-block shrink-0 bg-[#5a9649]" />
                 <span>Герой деревни (-35%)</span>
               </div>
             )}
@@ -731,8 +727,8 @@ export const GameHud = memo(function GameHud({
                   key={eff.id}
                   className="px-2 py-0.5 text-[10px] sm:text-[11px] font-pixel text-white mc-text-shadow flex items-center gap-1.5"
                   style={{
-                    backgroundColor: 'rgba(18, 22, 28, 0.74)',
-                    border: `1px solid ${accent}`,
+                    backgroundColor: 'rgba(18, 18, 18, 0.78)',
+                    border: '1px solid #3f3f3f',
                   }}
                 >
                   <span className="w-2 h-2 inline-block shrink-0" style={{ backgroundColor: accent }} />
@@ -1016,8 +1012,8 @@ export const GameHud = memo(function GameHud({
 
         {hud.quickZooming && (
           <span
-            className="mt-2 px-1.5 py-0.5 font-pixel text-[9px] text-[#e0f2fe] mc-text-shadow"
-            style={{ backgroundColor: 'rgba(18, 22, 28, 0.72)', border: '1px solid rgba(125,211,252,0.45)' }}
+            className="mt-2 px-1.5 py-0.5 font-pixel text-[9px] text-[#f0f0f0] mc-text-shadow"
+            style={{ backgroundColor: 'rgba(18, 18, 18, 0.78)', border: '1px solid #4a4a4a' }}
             data-testid="quick-zoom-badge"
           >
             Зум 2× [Z]
@@ -1032,9 +1028,9 @@ export const GameHud = memo(function GameHud({
             />
           </div>
         ) : hud.bowCharge > 0.05 ? (
-          <div className="mt-2 w-14 h-1.5 bg-black/75 border border-[#fde047]/60">
+          <div className="mt-2 w-14 h-1.5 bg-black/75 border border-[#ffdf6b]/60">
             <div
-              className="h-full bg-[#facc15]"
+              className="h-full bg-[#e6c24a]"
               style={{ width: `${Math.round(hud.bowCharge * 100)}%` }}
             />
           </div>
@@ -1050,10 +1046,10 @@ export const GameHud = memo(function GameHud({
         {hud.comboStreak >= 2 && hud.appState === 'playing' && (
           <span
             data-testid="hud-combo-streak"
-            className="mt-2 px-2 py-0.5 font-pixel text-[10px] text-[#fde047] mc-text-shadow whitespace-nowrap"
+            className="mt-2 px-2 py-0.5 font-pixel text-[10px] text-[#ffdf6b] mc-text-shadow whitespace-nowrap"
             style={{
-              backgroundColor: 'rgba(24, 16, 12, 0.78)',
-              border: '1px solid rgba(250, 204, 21, 0.65)',
+              backgroundColor: 'rgba(20, 18, 16, 0.82)',
+              border: '1px solid #5c5032',
             }}
           >
             {formatComboLabelRu(hud.comboStreak, hud.comboLastCrit)}
@@ -1067,15 +1063,15 @@ export const GameHud = memo(function GameHud({
           data-testid="biome-discovery-banner"
           className="fixed left-1/2 -translate-x-1/2 top-24 px-4 py-1.5 text-center pointer-events-none"
           style={{
-            backgroundColor: 'rgba(14, 20, 28, 0.82)',
-            borderTop: '2px solid rgba(56, 189, 248, 0.7)',
-            borderBottom: '2px solid rgba(56, 189, 248, 0.7)',
+            backgroundColor: 'rgba(18, 18, 18, 0.84)',
+            border: '2px solid #0e0e0e',
+            boxShadow: 'inset 1px 1px 0 rgba(255,255,255,0.14)',
           }}
         >
-          <div className="font-pixel text-[9px] uppercase tracking-widest text-[#7dd3fc] mc-text-shadow">
+          <div className="font-pixel text-[9px] uppercase tracking-wider text-[#c6c6c6] mc-text-shadow">
             Открыт новый биом
           </div>
-          <div className="font-pixel text-sm text-white mc-text-shadow mt-0.5">
+          <div className="font-pixel text-sm text-[#ffdf6b] mc-text-shadow mt-0.5">
             {hud.biomeBannerRu}
           </div>
         </div>
@@ -1084,10 +1080,10 @@ export const GameHud = memo(function GameHud({
       {/* Toast message */}
       {hud.toastMessage && (
         <div
-          className={`fixed left-1/2 -translate-x-1/2 px-3.5 py-1.5 font-pixel text-xs text-[#ffff88] mc-text-shadow max-w-[90vw] text-center ${
+          className={`fixed left-1/2 -translate-x-1/2 px-3.5 py-1.5 font-pixel text-xs text-[#ffff55] mc-text-shadow max-w-[90vw] text-center ${
             hud.activeBoss || hud.raid.active ? 'top-20' : 'top-14'
           }`}
-          style={{ backgroundColor: 'rgba(18, 22, 28, 0.78)', border: '2px solid #2c2c2c' }}
+          style={{ backgroundColor: 'rgba(20, 20, 20, 0.86)', border: '2px solid #0e0e0e' }}
         >
           {hud.toastMessage}
         </div>
@@ -1096,32 +1092,32 @@ export const GameHud = memo(function GameHud({
       {/* Jukebox Now Playing Banner */}
       {hud.nowPlayingDisc && hud.appState === 'playing' && (
         <div
-          className="fixed left-1/2 -translate-x-1/2 top-28 px-3 py-1 font-pixel text-[11px] text-[#86efac] mc-text-shadow whitespace-nowrap"
-          style={{ backgroundColor: 'rgba(14, 24, 20, 0.82)', border: '1px solid rgba(74, 222, 128, 0.55)' }}
+          className="fixed left-1/2 -translate-x-1/2 top-28 px-3 py-1 font-pixel text-[11px] text-[#e6e6e6] mc-text-shadow whitespace-nowrap"
+          style={{ backgroundColor: 'rgba(18, 18, 18, 0.84)', border: '2px solid #0e0e0e' }}
           data-testid="jukebox-now-playing"
         >
           ♪ Сейчас играет: {hud.nowPlayingDisc}
         </div>
       )}
 
-      {/* Survival Advancement Banner */}
+      {/* Survival Advancement Banner — authentic Minecraft Java Edition toast */}
       {hud.advancementBanner && (
         <div
           className="fixed top-14 right-2.5 sm:right-3 flex items-center gap-2.5 px-3 py-2 pointer-events-none"
           style={{
-            backgroundColor: 'rgba(26, 26, 30, 0.94)',
-            border: '2px solid #6b6b76',
-            boxShadow: 'inset 0 0 0 2px #141418, 0 4px 14px rgba(0,0,0,0.45)',
+            backgroundColor: '#212121',
+            border: '2px solid #0d0d0d',
+            boxShadow: 'inset 2px 2px 0 #555555, inset -2px -2px 0 #141414, 0 4px 12px rgba(0,0,0,0.55)',
           }}
           role="status"
           aria-live="polite"
           data-testid="advancement-banner"
         >
-          <div className="w-8 h-8 flex items-center justify-center bg-[#383842] border border-[#1a1a20] shrink-0">
+          <div className="w-8 h-8 flex items-center justify-center bg-[#323232] border border-[#141414] shrink-0">
             <ItemIcon id={hud.advancementBanner.icon} size={24} />
           </div>
           <div className="flex flex-col leading-tight">
-            <span className="font-pixel text-[10px] text-[#ffe066] mc-text-shadow">
+            <span className="font-pixel text-[10px] text-[#ffff55] mc-text-shadow">
               Достижение получено!
             </span>
             <span className="font-pixel text-xs text-white mc-text-shadow mt-0.5">
@@ -1154,9 +1150,9 @@ export const GameHud = memo(function GameHud({
                 key={entry.uid}
                 className="mc-pickup-feed-item flex items-center gap-2 px-2.5 py-1.5 text-white mc-text-shadow"
                 style={{
-                  backgroundColor: 'rgba(18, 22, 28, 0.82)',
-                  border: '1px solid rgba(255, 224, 102, 0.48)',
-                  boxShadow: '0 3px 10px rgba(0, 0, 0, 0.4)',
+                  backgroundColor: 'rgba(20, 20, 20, 0.84)',
+                  border: '1px solid #444444',
+                  boxShadow: '0 3px 10px rgba(0, 0, 0, 0.45)',
                   opacity: fadeOpacity,
                 }}
                 data-testid="pickup-feed-entry"
@@ -1164,7 +1160,7 @@ export const GameHud = memo(function GameHud({
                 <div className="w-6 h-6 flex items-center justify-center shrink-0">
                   <ItemIcon id={entry.id} count={entry.count} size={22} showCount={false} />
                 </div>
-                <span className="font-pixel text-[10px] sm:text-[11px] text-[#ffe066] font-mono-num">
+                <span className="font-pixel text-[10px] sm:text-[11px] text-[#ffdf6b] font-mono-num">
                   +{entry.count}
                 </span>
                 <span className="font-pixel text-[10px] sm:text-[11px] text-white whitespace-nowrap">
@@ -1190,19 +1186,19 @@ export const GameHud = memo(function GameHud({
         {hud.ridingHorse && hud.appState === 'playing' ? (
           <div className="flex flex-col items-center gap-1 w-full max-w-[360px]">
             <div
-              className="px-2.5 py-0.5 font-pixel text-[10px] sm:text-[11px] text-[#fde68a] mc-text-shadow"
-              style={{ backgroundColor: 'rgba(18, 22, 28, 0.76)', border: '1px solid rgba(250, 204, 21, 0.5)' }}
+              className="px-2.5 py-0.5 font-pixel text-[10px] sm:text-[11px] text-[#ffdf6b] mc-text-shadow"
+              style={{ backgroundColor: 'rgba(18, 18, 18, 0.8)', border: '1px solid #444444' }}
               data-testid="riding-horse-banner"
             >
               Верхом на лошади · WASD скакать · Пробел прыжок · C слезть
             </div>
             {hud.horseJumpCharge > 0.01 && (
               <div
-                className="w-56 h-2 bg-[#1a1610] border border-[#78350f] p-px"
+                className="w-56 h-2 bg-[#1a1610] border border-[#0e0e0e] p-px"
                 data-testid="horse-jump-bar"
               >
                 <div
-                  className="h-full bg-gradient-to-r from-[#f59e0b] via-[#facc15] to-[#fef08a]"
+                  className="h-full bg-[#c9982c]"
                   style={{ width: `${Math.round(hud.horseJumpCharge * 100)}%` }}
                 />
               </div>
@@ -1210,23 +1206,23 @@ export const GameHud = memo(function GameHud({
           </div>
         ) : hud.ridingMinecart && hud.appState === 'playing' ? (
           <div
-            className="px-2.5 py-0.5 font-pixel text-[10px] sm:text-[11px] text-[#cbd5e1] mc-text-shadow"
-            style={{ backgroundColor: 'rgba(18, 22, 28, 0.76)', border: '1px solid rgba(148, 163, 184, 0.5)' }}
+            className="px-2.5 py-0.5 font-pixel text-[10px] sm:text-[11px] text-[#d4d4d4] mc-text-shadow"
+            style={{ backgroundColor: 'rgba(18, 18, 18, 0.8)', border: '1px solid #444444' }}
             data-testid="riding-minecart-banner"
           >
             В вагонетке · W/S ехать по рельсам · C или Shift выйти
           </div>
         ) : hud.ridingBoat && hud.appState === 'playing' ? (
           <div
-            className="px-2.5 py-0.5 font-pixel text-[10px] sm:text-[11px] text-[#7dd3fc] mc-text-shadow"
-            style={{ backgroundColor: 'rgba(18, 22, 28, 0.72)', border: '1px solid rgba(125,211,252,0.45)' }}
+            className="px-2.5 py-0.5 font-pixel text-[10px] sm:text-[11px] text-[#d4e8f5] mc-text-shadow"
+            style={{ backgroundColor: 'rgba(18, 18, 18, 0.8)', border: '1px solid #444444' }}
           >
             В лодке · WASD грести · Shift / Пробел выйти
           </div>
         ) : hud.targetInteractionHint && hud.appState === 'playing' ? (
           <div
-            className="px-2.5 py-0.5 font-pixel text-[10px] sm:text-[11px] text-[#ffe066] mc-text-shadow"
-            style={{ backgroundColor: 'rgba(18, 22, 28, 0.72)', border: '1px solid rgba(255,224,102,0.45)' }}
+            className="px-2.5 py-0.5 font-pixel text-[10px] sm:text-[11px] text-[#ffdf6b] mc-text-shadow"
+            style={{ backgroundColor: 'rgba(18, 18, 18, 0.8)', border: '1px solid #444444' }}
             data-testid="interaction-hint"
           >
             {hud.targetInteractionHint}
@@ -1237,18 +1233,18 @@ export const GameHud = memo(function GameHud({
         <div className="flex items-center gap-2 text-[11px] sm:text-xs font-pixel text-white mc-text-shadow min-h-[15px] max-w-full truncate">
           {activeItemName && (
             <span
-              className={`truncate ${activeCustomRenamed ? 'italic text-[#7dd3fc]' : activeSlot?.enchants ? 'text-[#e9d5ff]' : ''}`}
+              className={`truncate ${activeCustomRenamed ? 'italic text-[#b5d6eb]' : activeSlot?.enchants ? 'text-[#d8c4f0]' : ''}`}
             >
               {activeItemName}
             </span>
           )}
           {hud.blockingWithShield && (
-            <span className="text-[#7dd3fc] text-[10px] sm:text-[11px] whitespace-nowrap">
+            <span className="text-[#c6c6c6] text-[10px] sm:text-[11px] whitespace-nowrap">
               · Блок (-70%)
             </span>
           )}
           {(activeSlot?.id === BlockId.Bow || activeSlot?.id === BlockId.Crossbow) && (
-            <span className="text-[#ffe48a] text-[10px] sm:text-[11px] font-mono-num whitespace-nowrap">
+            <span className="text-[#ffdf6b] text-[10px] sm:text-[11px] font-mono-num whitespace-nowrap">
               · {hud.mode === 'creative' ? '∞ стрел' : `${hud.arrowCount} стрел`}
             </span>
           )}

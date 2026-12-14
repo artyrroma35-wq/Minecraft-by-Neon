@@ -109,7 +109,7 @@ export function PauseModal({
   return (
     <div
       className="fixed inset-0 z-30 flex items-center justify-center p-2.5 sm:p-4"
-      style={{ backgroundColor: 'rgba(10, 12, 16, 0.74)' }}
+      style={{ backgroundColor: 'rgba(12, 12, 12, 0.76)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Пауза"
@@ -122,7 +122,7 @@ export function PauseModal({
             <h2 className="font-pixel text-base sm:text-lg text-[#242424] shrink-0">Пауза</h2>
             <span
               data-testid="pause-perf-badge"
-              className="inline-flex items-center px-2 py-0.5 text-[10px] font-mono-num text-[#e2e8f0] bg-[#1a1d22] border border-[#3a3f47] whitespace-nowrap"
+              className="inline-flex items-center px-2 py-0.5 text-[10px] font-mono-num text-[#e6e6e6] bg-[#242424] border border-[#0e0e0e] whitespace-nowrap"
               title={hud.renderBackendLabel}
             >
               {hud.fps > 0 ? `${hud.fps} FPS` : '… FPS'} · {hud.renderBackend}
@@ -382,18 +382,18 @@ export function PauseModal({
             <>
               {/* Live Renderer Diagnostics Card */}
               <div
-                className="flex items-center justify-between gap-2 px-2.5 py-2 bg-[#1a1d22] border-2 border-[#3a3f47] text-white"
+                className="flex items-center justify-between gap-2 px-2.5 py-2 bg-[#242424] border-2 border-[#0e0e0e] text-white"
                 data-testid="pause-gpu-info"
               >
                 <div className="flex flex-col min-w-0">
-                  <span className="font-pixel text-[10px] text-[#9ca3af]">Рендер</span>
+                  <span className="font-pixel text-[10px] text-[#a8a8a8]">Рендер</span>
                   <span className="font-mono text-xs font-semibold truncate">
                     {hud.renderBackendLabel}
                   </span>
                 </div>
                 <div className="text-right font-mono-num shrink-0">
-                  <div className="text-xs font-bold text-[#e5e7eb]">{hud.fps} FPS</div>
-                  <div className="text-[10px] text-[#9ca3af]">{hud.frameTimeMs.toFixed(1)} ms</div>
+                  <div className="text-xs font-bold text-[#f0f0f0]">{hud.fps} FPS</div>
+                  <div className="text-[10px] text-[#a8a8a8]">{hud.frameTimeMs.toFixed(1)} ms</div>
                 </div>
               </div>
 

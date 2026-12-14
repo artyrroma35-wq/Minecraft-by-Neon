@@ -52,7 +52,7 @@ export const NEO_CHALLENGES: readonly NeoChallengeDef[] = [
   },
   {
     id: 'neo_architect',
-    titleRu: 'Зодчий Neo',
+    titleRu: 'Зодчий',
     descriptionRu: 'Установить 25 строительных блоков',
     target: 25,
     rewardXpLevels: 2,
@@ -119,7 +119,7 @@ const NEO_RANKS: readonly string[] = [
   'Новичок',
   'Следопыт',
   'Архитектор',
-  'Хранитель Neo',
+  'Хранитель мира',
   'Легенда Вокселей',
 ];
 

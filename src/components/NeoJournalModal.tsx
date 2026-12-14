@@ -8,7 +8,7 @@ interface NeoJournalModalProps {
   onOpenPalette: () => void;
 }
 
-const RANK_COLORS = ['#94a3b8', '#4ade80', '#fbbf24', '#38bdf8', '#c084fc'];
+const RANK_COLORS = ['#c6c6c6', '#84bd68', '#e6c24a', '#9fc5d6', '#d6b478'];
 
 export const NeoJournalModal: React.FC<NeoJournalModalProps> = ({
   hud,
@@ -39,16 +39,16 @@ export const NeoJournalModal: React.FC<NeoJournalModalProps> = ({
     ],
   );
 
-  const rankColor = RANK_COLORS[summary.tierIndex] ?? '#38bdf8';
+  const rankColor = RANK_COLORS[summary.tierIndex] ?? '#e6c24a';
 
   return (
     <div
       data-testid="neo-journal-modal"
       role="dialog"
       aria-modal="true"
-      aria-label="Дневник мастерства Neo"
+      aria-label="Дневник испытаний"
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
-      style={{ backgroundColor: 'rgba(10, 12, 16, 0.78)' }}
+      style={{ backgroundColor: 'rgba(12, 12, 12, 0.78)' }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -57,67 +57,67 @@ export const NeoJournalModal: React.FC<NeoJournalModalProps> = ({
         <div className="mb-2.5 flex items-center justify-between border-b-2 border-[#7b7b7b] pb-2">
           <div>
             <h2 className="font-pixel text-base text-[#242424] sm:text-lg">
-              Дневник мастерства Neo
+              Дневник испытаний
             </h2>
             <p className="text-[11px] text-[#454545]">
-              Живые испытания мира · Горячая клавиша J
+              Прогресс и испытания мира · Горячая клавиша J
             </p>
           </div>
           <button
             type="button"
             data-testid="neo-journal-close"
             onClick={onClose}
-            className="mc-btn px-3 py-1 text-[13px] font-bold text-white"
+            className="mc-btn px-3 py-1 text-[13px] font-bold text-white cursor-pointer"
           >
             ✕
           </button>
         </div>
 
         {/* Mastery Rank Header */}
-        <div className="mb-2.5 border-2 border-[#373737] bg-[#21242b] p-3 text-white">
+        <div className="mb-2.5 border-2 border-[#0e0e0e] bg-[#242424] p-3 text-white">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-zinc-400">
-                Текущий ранг мастера
+              <div className="text-[10px] uppercase tracking-wider text-[#a8a8a8]">
+                Текущий ранг
               </div>
               <div
-                className="text-[20px] font-black tracking-wide drop-shadow-[1px_1px_0_#000]"
+                className="font-pixel text-[18px] tracking-wide mc-text-shadow"
                 style={{ color: rankColor }}
               >
                 {summary.rankTitleRu}
               </div>
             </div>
             <div className="text-right tabular-nums">
-              <div className="text-[18px] font-bold text-emerald-300">
+              <div className="font-pixel text-[16px] text-[#8cc868]">
                 {summary.completedCount} / {summary.totalCount}
               </div>
-              <div className="text-[11px] text-zinc-400">
+              <div className="text-[11px] text-[#b0b0b0]">
                 Выполнено ({summary.overallPct}%)
               </div>
             </div>
           </div>
 
-          <div className="mt-2 h-2.5 w-full overflow-hidden border border-black bg-[#101216]">
+          <div className="mt-2 h-2.5 w-full overflow-hidden border border-black bg-[#141414]">
             <div
               className="h-full transition-all duration-300"
               style={{
                 width: `${summary.overallPct}%`,
-                backgroundColor: rankColor,
+                backgroundColor: '#558c3e',
               }}
             />
           </div>
 
           <div className="mt-2 grid grid-cols-4 gap-2 border-t border-white/10 pt-2 text-[11px] tabular-nums">
-            <div className="text-zinc-300">
-              Серия ударов: <strong className="text-amber-300">{hud.comboBestStreak}×</strong>
+            <div className="text-[#c6c6c6]">
+              Серия: <strong className="text-[#ffdf6b]">{hud.comboBestStreak}×</strong>
             </div>
-            <div className="text-zinc-300">
-              Биомы: <strong className="text-emerald-300">{hud.biomesVisitedCount}</strong>
+            <div className="text-[#c6c6c6]">
+              Биомы: <strong className="text-[#8cc868]">{hud.biomesVisitedCount}</strong>
             </div>
-            <div className="text-zinc-300">
-              Постройки: <strong className="text-sky-300">{hud.structuresBuilt}</strong>
+            <div className="text-[#c6c6c6]">
+              Постройки: <strong className="text-[#f0f0f0]">{hud.structuresBuilt}</strong>
             </div>
-            <div className="text-zinc-300">
+            <div className="text-[#c6c6c6]">
               Пройдено: <strong className="text-white">{Math.floor(hud.stats.distanceWalked)} м</strong>
             </div>
           </div>
@@ -131,8 +131,8 @@ export const NeoJournalModal: React.FC<NeoJournalModalProps> = ({
               data-testid={`neo-challenge-${ch.id}`}
               className={`border-2 p-2 ${
                 ch.completed
-                  ? 'border-[#2f6f3e] bg-[#dff5e3]'
-                  : 'border-[#7c7c7c] bg-[#dedede]'
+                  ? 'border-[#3b6e39] bg-[#d3e6cf]'
+                  : 'border-[#737373] bg-[#b8b8b8]'
               }`}
             >
               <div className="flex items-start justify-between gap-2">
@@ -140,22 +140,22 @@ export const NeoJournalModal: React.FC<NeoJournalModalProps> = ({
                   {ch.completed ? '✓ ' : ''}
                   {ch.titleRu}
                 </div>
-                <span className="shrink-0 border border-black/30 bg-[#272a30] px-1.5 py-0.5 text-[10px] font-bold text-amber-300 tabular-nums">
+                <span className="shrink-0 border border-[#0e0e0e] bg-[#2c2c2c] px-1.5 py-0.5 text-[10px] font-bold text-[#ffdf6b] tabular-nums">
                   +{ch.rewardXpLevels} ур.
                 </span>
               </div>
-              <div className="mt-0.5 text-[11px] text-[#454545]">{ch.descriptionRu}</div>
+              <div className="mt-0.5 text-[11px] text-[#3a3a3a]">{ch.descriptionRu}</div>
               <div className="mt-1.5 flex items-center gap-2">
-                <div className="h-2 flex-1 overflow-hidden border border-[#3a3a3a] bg-[#2a2a2a]">
+                <div className="h-2 flex-1 overflow-hidden border border-[#242424] bg-[#3a3a3a]">
                   <div
                     className="h-full transition-all duration-200"
                     style={{
                       width: `${ch.progressPct}%`,
-                      backgroundColor: ch.completed ? '#22c55e' : ch.accentColor,
+                      backgroundColor: ch.completed ? '#4b803e' : '#7b7b7b',
                     }}
                   />
                 </div>
-                <span className="text-[11px] font-bold text-[#222] tabular-nums">
+                <span className="text-[11px] font-bold text-[#222222] tabular-nums">
                   {ch.current}/{ch.target}
                 </span>
               </div>
@@ -170,14 +170,14 @@ export const NeoJournalModal: React.FC<NeoJournalModalProps> = ({
               onClose();
               onOpenPalette();
             }}
-            className="mc-btn px-3 py-1.5 text-[12px] font-bold text-amber-200"
+            className="mc-btn px-3 py-1.5 font-pixel text-[11px] cursor-pointer"
           >
-            Палитра действий (K)
+            Быстрые команды (K)
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="mc-btn px-4 py-1.5 text-[13px] font-bold text-white"
+            className="mc-btn-primary px-4 py-1.5 font-pixel text-[11px] cursor-pointer"
           >
             Вернуться в игру
           </button>

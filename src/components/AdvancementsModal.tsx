@@ -76,7 +76,7 @@ export function AdvancementsModal({
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4"
-      style={{ backgroundColor: 'rgba(10, 12, 16, 0.78)' }}
+      style={{ backgroundColor: 'rgba(12, 12, 12, 0.78)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Достижения и статистика"
@@ -182,14 +182,14 @@ export function AdvancementsModal({
                         <span
                           className="text-[10px] font-mono-num font-bold shrink-0 px-1"
                           style={{
-                            color: unlocked ? '#166534' : '#525252',
-                            backgroundColor: unlocked ? 'rgba(74, 222, 128, 0.25)' : 'rgba(0,0,0,0.08)',
+                            color: unlocked ? '#1e4d23' : '#525252',
+                            backgroundColor: unlocked ? 'rgba(63, 109, 52, 0.2)' : 'rgba(0,0,0,0.08)',
                           }}
                         >
                           {unlocked ? '✓' : `+${Math.round(adv.xpReward * 100)} XP`}
                         </span>
                       </div>
-                      <p className="text-[11px] leading-snug text-[#374151] mt-0.5">
+                      <p className="text-[11px] leading-snug text-[#3a3a3a] mt-0.5">
                         {adv.description}
                       </p>
                     </div>
@@ -201,14 +201,14 @@ export function AdvancementsModal({
         ) : (
           <div className="flex flex-col gap-3 overflow-y-auto pr-1" data-testid="world-stats-panel">
             {/* Deterministic Explorer Rank banner */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 bg-[#242830] border-2 border-[#475569] text-white">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 bg-[#242424] border-2 border-[#0e0e0e] text-white">
               <div>
-                <div className="text-[11px] text-[#94a3b8]">Ранг исследователя · Уровень {rank.tier}/5</div>
-                <div className="font-pixel text-base text-[#facc15] mc-text-shadow mt-0.5">
+                <div className="text-[11px] text-[#b0b0b0]">Ранг исследователя · Уровень {rank.tier}/5</div>
+                <div className="font-pixel text-base text-[#ffdf6b] mc-text-shadow mt-0.5">
                   {rank.title}
                 </div>
               </div>
-              <div className="text-[11px] text-[#cbd5e1] sm:text-right max-w-[300px]">
+              <div className="text-[11px] text-[#d4d4d4] sm:text-right max-w-[300px]">
                 {rank.nextMilestoneHint}
               </div>
             </div>
@@ -220,7 +220,7 @@ export function AdvancementsModal({
                   key={tile.label}
                   className="p-2.5 bg-[#b8b8b8] border-2 border-[#6e6e6e] flex flex-col justify-between gap-1"
                 >
-                  <span className="text-[10px] font-semibold text-[#3f3f46]">{tile.label}</span>
+                  <span className="text-[10px] font-semibold text-[#3a3a3a]">{tile.label}</span>
                   <span
                     className="font-pixel text-sm sm:text-base font-mono-num"
                     style={{ color: tile.accent }}

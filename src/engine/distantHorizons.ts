@@ -107,18 +107,18 @@ export class DistantHorizonsSystem {
     const sunFwd = pow(max(dot(toFrag.div(max(dist, 0.001)), uniforms.uSunDir), 0.0), 4.0).mul(
       smoothstep(-0.06, 0.35, uniforms.uSunDir.y),
     );
-    const skyTint = mix(uniforms.uSkyHorizonColor, uniforms.uSkyZenithColor, 0.18);
-    const aerialCol = mix(skyTint, uniforms.uSunGlowColor, clamp(sunFwd.mul(0.42), 0.0, 0.52));
+    const skyTint = mix(uniforms.uSkyHorizonColor.rgb, uniforms.uSkyZenithColor.rgb, 0.14);
+    const aerialCol = mix(skyTint, uniforms.uSunGlowColor.rgb, clamp(sunFwd.mul(0.52), 0.0, 0.62));
     const aerialAmt = clamp(
-      aerialDist.mul(0.56).add(sunFwd.mul(aerialDist).mul(0.14)).mul(max(uniforms.uAerialScatter, float(0.72))),
+      aerialDist.mul(0.62).add(sunFwd.mul(aerialDist).mul(0.16)).mul(max(uniforms.uAerialScatter, float(0.75))),
       0.0,
-      0.72,
+      0.78,
     ).mul(aboveWater);
 
-    // Subtle ambient fill keeps distant shaded mountain cliffs natural instead of black silhouettes
-    const cliffLift = baseCol.mul(shadowZone).mul(0.24).mul(aboveWater);
+    // Cool sky-tinted cliff lift keeps distant mountain silhouettes naturally atmospheric (#003, #011)
+    const cliffLift = baseCol.mul(shadowZone).mul(mix(vec3(0.22), uniforms.uSkyZenithColor.rgb.mul(0.45), 0.45)).mul(aboveWater);
     this.opaqueMat.colorNode = mix(baseCol, aerialCol, aerialAmt);
-    this.opaqueMat.emissiveNode = skyBounceEmissive.add(cliffLift).add(aerialCol.mul(aerialAmt).mul(0.36));
+    this.opaqueMat.emissiveNode = skyBounceEmissive.add(cliffLift).add(aerialCol.mul(aerialAmt).mul(0.32));
 
     // 2. Lightweight Reflective Horizon Water / Nether Lava
     this.waterMat = new THREE.MeshLambertNodeMaterial({
@@ -134,22 +134,22 @@ export class DistantHorizonsSystem {
     const viewV = normalize(waterToCam);
     const nDotV = clamp(abs(viewV.y), 0.0, 1.0);
     const schlick = clamp(
-      float(0.06).add(pow(float(1.0).sub(nDotV), 3.0).mul(0.72)).mul(uniforms.uWaterReflection),
-      0.0,
-      0.62,
+      float(0.02).add(pow(float(1.0).sub(nDotV), 5.0).mul(0.96)).mul(max(uniforms.uWaterReflection, float(0.65))),
+      0.05,
+      0.78,
     );
     const reflSky = min(
       mix(
-        uniforms.uSkyHorizonColor.mul(0.88),
-        uniforms.uSkyZenithColor.rgb.mul(vec3(0.72, 0.92, 1.12)),
-        pow(nDotV, 0.55),
+        uniforms.uSkyHorizonColor.rgb,
+        uniforms.uSkyZenithColor.rgb,
+        pow(nDotV, 0.56),
       ),
-      vec3(0.82),
+      vec3(0.95),
     );
-    const waterHorizonFade = smoothstep(55.0, 225.0, waterDist).mul(0.58).mul(aboveWater);
-    const reflectedWater = mix(mix(waterBase, reflSky, schlick), uniforms.uSkyHorizonColor, waterHorizonFade);
+    const waterHorizonFade = smoothstep(55.0, 225.0, waterDist).mul(0.64).mul(aboveWater);
+    const reflectedWater = mix(mix(waterBase, reflSky, schlick), uniforms.uSkyHorizonColor.rgb, waterHorizonFade);
     this.waterMat.colorNode = select(isLavaLod, waterBase, reflectedWater);
-    this.waterMat.emissiveNode = select(isLavaLod, waterBase.mul(1.15), uniforms.uSkyHorizonColor.mul(waterHorizonFade).mul(0.24));
+    this.waterMat.emissiveNode = select(isLavaLod, waterBase.mul(1.15), uniforms.uSkyHorizonColor.rgb.mul(waterHorizonFade).mul(0.22));
 
     scene.add(this.group);
   }

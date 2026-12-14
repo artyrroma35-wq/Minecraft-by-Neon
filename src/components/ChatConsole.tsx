@@ -16,8 +16,8 @@ const QUICK_COMMANDS = [
   { label: 'Пирамида', cmd: '/pyramid sandstone 7' },
   { label: 'Замок', cmd: '/build castle' },
   { label: '/undo', cmd: '/undo' },
-  { label: 'Золотой LUT', cmd: '/grade golden' },
-  { label: 'Шейдер Neo', cmd: '/shader neo' },
+  { label: 'Тёплый свет', cmd: '/grade golden' },
+  { label: 'Шейдеры', cmd: '/shader vibrant' },
   { label: 'Сводка мира', cmd: '/worldinfo' },
 ];
 
@@ -88,20 +88,19 @@ export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsolePr
       }`}
     >
       {/* Message feed */}
-      <div className="flex flex-col gap-1 mb-1.5">
+      <div className="flex flex-col gap-0.5 mb-1.5">
         {visibleMessages.map((msg) => {
           const accent =
-            msg.color ?? (msg.kind === 'system' ? '#38bdf8' : msg.kind === 'command' ? '#c084fc' : '#facc15');
+            msg.color ?? (msg.kind === 'system' ? '#c6c6c6' : msg.kind === 'command' ? '#ffdf6b' : '#ffffff');
           return (
             <div
               key={msg.id}
-              className="bg-black/65 border-l-2 px-2.5 py-1 text-xs leading-snug text-white shadow-sm"
-              style={{ borderLeftColor: accent }}
+              className="bg-black/60 px-2.5 py-1 text-xs leading-snug text-white mc-text-shadow"
             >
               <span className="font-bold mr-1.5" style={{ color: accent }}>
                 {msg.kind === 'system' || msg.kind === 'command' ? `[${msg.sender}]` : `<${msg.sender}>`}
               </span>
-              <span className="text-[#f1f5f9] break-words">{msg.text}</span>
+              <span className="text-[#f0f0f0] break-words">{msg.text}</span>
             </div>
           );
         })}
@@ -109,24 +108,24 @@ export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsolePr
 
       {/* Input box when active */}
       {open && (
-        <div className="bg-[#12151c]/95 border-2 border-[#475569] p-2 shadow-xl">
+        <div className="bg-[#1a1a1a]/95 border-2 border-[#3f3f3f] p-2 shadow-xl">
           {/* Live slash-command autocomplete bar */}
           {suggestions.length > 0 && (
-            <div className="flex flex-col gap-0.5 mb-1.5 bg-black/75 border border-white/15 p-1">
+            <div className="flex flex-col gap-0.5 mb-1.5 bg-black/80 border border-[#3a3a3a] p-1">
               {suggestions.map((s, idx) => (
                 <button
                   key={s.command}
                   type="button"
                   onClick={() => applySuggestion(s.command)}
                   className={`flex items-center justify-between gap-2 px-1.5 py-0.5 text-left text-[11px] cursor-pointer ${
-                    idx === 0 ? 'bg-[#1e3a5f] text-white' : 'hover:bg-white/10 text-[#cbd5e1]'
+                    idx === 0 ? 'bg-[#3f6d34] text-white' : 'hover:bg-white/10 text-[#d4d4d4]'
                   }`}
                 >
-                  <span className="font-mono text-[#7dd3fc]">{s.usage}</span>
-                  <span className="text-[10px] text-[#94a3b8] truncate">{s.description}</span>
+                  <span className={`font-mono ${idx === 0 ? 'text-[#ffffa0]' : 'text-[#ffdf6b]'}`}>{s.usage}</span>
+                  <span className="text-[10px] text-[#b0b0b0] truncate">{s.description}</span>
                 </button>
               ))}
-              <div className="text-[9px] text-[#64748b] px-1.5 pt-0.5">
+              <div className="text-[9px] text-[#8a8a8a] px-1.5 pt-0.5">
                 Tab — автодополнение · ↑/↓ — история команд
               </div>
             </div>
@@ -141,7 +140,7 @@ export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsolePr
                   onSubmit(q.cmd);
                   onClose();
                 }}
-                className="bg-[#1e293b] hover:bg-[#334155] border border-white/15 px-1.5 py-0.5 text-[10px] text-[#cbd5e1] cursor-pointer"
+                className="bg-[#2c2c2c] hover:bg-[#3f3f3f] border border-[#4a4a4a] px-1.5 py-0.5 text-[10px] text-[#e0e0e0] cursor-pointer"
               >
                 {q.label}
               </button>
@@ -182,7 +181,7 @@ export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsolePr
                 }
               }}
               placeholder="Сообщение или команда (/help, /seed, /heal, /give, /tp)..."
-              className="flex-1 bg-black/80 border border-white/25 px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#4ade80]"
+              className="flex-1 bg-black/85 border border-[#555555] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#c6c6c6]"
             />
             <button
               type="button"

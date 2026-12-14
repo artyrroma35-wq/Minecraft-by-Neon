@@ -64,7 +64,7 @@ export const CommandPaletteModal = memo(function CommandPaletteModal({
       className="fixed inset-0 z-50 flex items-start justify-center pt-12 sm:pt-16 px-4 bg-black/65"
       role="dialog"
       aria-modal="true"
-      aria-label="Командная палитра Neo v2.1"
+      aria-label="Быстрые команды"
       data-testid="command-palette-modal"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -74,10 +74,10 @@ export const CommandPaletteModal = memo(function CommandPaletteModal({
         <div className="flex items-center justify-between gap-3 mb-3">
           <div>
             <h2 className="font-pixel text-base sm:text-lg text-[#1f1f1f] leading-tight">
-              Командная палитра Neo v2.1
+              Быстрые команды
             </h2>
             <p className="text-[11px] text-[#454545]">
-              10 чертежей, пирамиды, шейдеры Neo, 4 LUT, журнал и фотостудия · /undo: {undoDepth}
+              Постройки, рельеф, шейдеры, камера и команды мира · /undo: {undoDepth}
             </p>
           </div>
           <button
@@ -104,9 +104,9 @@ export const CommandPaletteModal = memo(function CommandPaletteModal({
               setQuery(e.target.value);
               setActiveIdx(0);
             }}
-            placeholder="Поиск: пагода, обсерватория, пирамида, золотой, дневник, фото..."
-            className="w-full px-3 py-2 font-mono text-xs sm:text-sm text-white border-2 border-[#1c1c1c] outline-none focus:border-[#70b84c]"
-            style={{ backgroundColor: 'rgba(18, 22, 28, 0.92)' }}
+            placeholder="Поиск: пагода, обсерватория, пирамида, дневник, камера..."
+            className="w-full px-3 py-2 font-mono text-xs sm:text-sm text-white border-2 border-[#141414] outline-none focus:border-[#558c3e]"
+            style={{ backgroundColor: '#1e1e1e' }}
           />
         </div>
 
@@ -123,11 +123,7 @@ export const CommandPaletteModal = memo(function CommandPaletteModal({
                   setCategory(tab.id);
                   setActiveIdx(0);
                 }}
-                className={`px-2.5 py-1 font-pixel text-[11px] cursor-pointer border-2 transition-colors ${
-                  active
-                    ? 'bg-[#3d8b37] text-white border-[#1f4d1c]'
-                    : 'bg-[#a9a9a9] text-[#1f1f1f] border-[#555555] hover:bg-[#bcbcbc]'
-                }`}
+                className={`${active ? 'mc-btn-primary' : 'mc-btn'} px-2.5 py-1 font-pixel text-[11px] cursor-pointer`}
               >
                 {tab.labelRu}
               </button>
@@ -136,9 +132,9 @@ export const CommandPaletteModal = memo(function CommandPaletteModal({
         </div>
 
         {/* Results list */}
-        <div className="flex-1 overflow-y-auto border-2 border-[#555555] bg-[#181c22] divide-y divide-white/10">
+        <div className="flex-1 overflow-y-auto border-2 border-[#3f3f3f] bg-[#1e1e1e] divide-y divide-white/10">
           {actions.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-slate-300 font-pixel">
+            <div className="px-4 py-8 text-center text-xs text-[#b8b8b8] font-pixel">
               Ничего не найдено по запросу «{query}»
             </div>
           ) : (
@@ -152,21 +148,14 @@ export const CommandPaletteModal = memo(function CommandPaletteModal({
                   onMouseEnter={() => setActiveIdx(idx)}
                   onClick={() => onExecute(action)}
                   className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
-                    selected ? 'bg-[#2c5228] text-white' : 'text-slate-100 hover:bg-white/10'
+                    selected ? 'bg-[#355c2b] text-white' : 'text-[#e6e6e6] hover:bg-white/10'
                   }`}
                 >
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 mt-1 shrink-0 border border-black/70"
-                      style={{ backgroundColor: action.accentColor }}
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0">
-                      <div className="font-pixel text-xs sm:text-[13px] truncate">{action.titleRu}</div>
-                      <div className="text-[11px] text-slate-300 truncate">{action.subtitleRu}</div>
-                    </div>
+                  <div className="min-w-0">
+                    <div className="font-pixel text-xs sm:text-[13px] truncate">{action.titleRu}</div>
+                    <div className="text-[11px] text-[#b8b8b8] truncate">{action.subtitleRu}</div>
                   </div>
-                  <span className="shrink-0 px-2 py-0.5 font-mono text-[10px] bg-black/50 text-[#fde68a] border border-white/15">
+                  <span className="shrink-0 px-2 py-0.5 font-mono text-[10px] bg-black/55 text-[#ffdf6b] border border-[#4a4a4a]">
                     {action.badge}
                   </span>
                 </button>

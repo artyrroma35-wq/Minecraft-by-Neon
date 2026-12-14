@@ -89,7 +89,7 @@ export const DebugOverlay = memo(function DebugOverlay({
   const liveMs = hud.frameTimeMs > 0 ? hud.frameTimeMs : perf ? perf.avgFrameMs : 0;
   const backendBadge = `${hud.renderBackend}${hud.isSoftwareRenderer ? ' · SW' : ''}`;
   const leftLines: string[] = [
-    `Minecraft v3.0.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
+    `Minecraft v3.1.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
     liveFps > 0
       ? `${liveFps} FPS (${liveMs.toFixed(1)} ms) · ${backendBadge}${perf ? ` · DPR ${perf.pixelRatio.toFixed(2)}` : ''}`
       : `FPS: измерение... · ${backendBadge}`,
@@ -118,7 +118,7 @@ export const DebugOverlay = memo(function DebugOverlay({
     hud.targetMob
       ? `Существо: ${hud.targetMob.name} (${Math.ceil(hud.targetMob.hp)}/${Math.ceil(hud.targetMob.maxHp)} HP · ${hud.targetMob.distance.toFixed(1)}м)`
       : `Цели: ${hud.advancementsUnlocked}/${hud.advancementsTotal} · Добыто: ${hud.blocksMined} · Построено: ${hud.blocksPlaced}`,
-    'J Журнал Neo · K Палитра · F4 Фото · F1 HUD · F2 Снимок · F3 Отладка · L Цели',
+    'J Журнал · K Команды · F4 Камера · F1 HUD · F2 Снимок · F3 Отладка · L Цели',
   ];
 
   const topOffsetClass =
@@ -141,7 +141,7 @@ export const DebugOverlay = memo(function DebugOverlay({
             key={i}
             className="px-1.5 py-0.5 truncate max-w-full"
             style={{
-              backgroundColor: 'rgba(12, 16, 22, 0.72)',
+              backgroundColor: 'rgba(16, 16, 16, 0.72)',
               textShadow: '1px 1px 0 rgba(0, 0, 0, 0.9)',
             }}
           >
@@ -156,7 +156,7 @@ export const DebugOverlay = memo(function DebugOverlay({
             key={i}
             className="px-1.5 py-0.5 truncate max-w-full text-right"
             style={{
-              backgroundColor: 'rgba(12, 16, 22, 0.72)',
+              backgroundColor: 'rgba(16, 16, 16, 0.72)',
               textShadow: '1px 1px 0 rgba(0, 0, 0, 0.9)',
             }}
           >
@@ -168,14 +168,14 @@ export const DebugOverlay = memo(function DebugOverlay({
         {sparkline.bars.length > 0 && (
           <div
             data-testid="f3-fps-sparkline"
-            className="mt-1 px-2 py-1.5 flex flex-col gap-1 border border-white/15"
-            style={{ backgroundColor: 'rgba(12, 16, 22, 0.78)' }}
+            className="mt-1 px-2 py-1.5 flex flex-col gap-1 border border-[#3d3d3d]"
+            style={{ backgroundColor: 'rgba(16, 16, 16, 0.78)' }}
           >
-            <div className="flex items-center justify-between gap-3 text-[10px] text-[#cbd5e1]">
+            <div className="flex items-center justify-between gap-3 text-[10px] text-[#d4d4d4]">
               <span>Кадр (ms)</span>
               <span>
-                Ср: <strong className="text-[#4ade80]">{sparkline.avgFps}</strong> · 1%:{' '}
-                <strong className="text-[#fde68a]">{sparkline.low1PctFps}</strong> · пик{' '}
+                Ср: <strong className="text-[#7ec850]">{sparkline.avgFps}</strong> · 1%:{' '}
+                <strong className="text-[#ffdf6b]">{sparkline.low1PctFps}</strong> · пик{' '}
                 {sparkline.maxFrameMs}ms
               </span>
             </div>

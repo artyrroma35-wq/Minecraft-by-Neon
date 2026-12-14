@@ -2827,7 +2827,7 @@ export class MinecraftEngine {
 
   setTimeOfDay(preset: 'dawn' | 'day' | 'sunset' | 'night'): void {
     this.sky.timeOfDay =
-      preset === 'dawn' ? 0.032 : preset === 'day' ? 0.22 : preset === 'sunset' ? 0.468 : 0.75;
+      preset === 'dawn' ? 0.026 : preset === 'day' ? 0.22 : preset === 'sunset' ? 0.48 : 0.75;
     const ruLabel =
       preset === 'dawn' ? 'Рассвет' : preset === 'day' ? 'День' : preset === 'sunset' ? 'Закат' : 'Ночь';
     this.showToast(`Время: ${ruLabel}`);

@@ -13,8 +13,101 @@ const GRID_TOTAL = CHUNK_HEIGHT * GRID_SLICE; // 36864
 
 // Zero-GC reusable scratch buffers for chunk light computation (eliminates per-build allocations)
 const POOLED_BLOCK_LEVELS = new Uint8Array(GRID_TOTAL);
+const POOLED_LIGHT_R = new Uint8Array(GRID_TOTAL);
+const POOLED_LIGHT_G = new Uint8Array(GRID_TOTAL);
+const POOLED_LIGHT_B = new Uint8Array(GRID_TOTAL);
 const POOLED_SKY_LEVELS = new Uint8Array(GRID_TOTAL);
 const POOLED_QUEUE = new Int32Array(GRID_TOTAL);
+
+// O(1) RGB Colored Block-Light LUT (3 bytes per BlockId: [R, G, B] each in 0..15)
+// Calibrated to 100-ref Vibrant Visuals colored lighting (#001, #002, #004, #009, #016, #033, #056, #066):
+// - Torch / Lantern / Campfire / Glowstone / Lava / Glow Berries: warm amber-gold (#FFA034)
+// - Sea Lantern / Beacon / Conduit: crisp oceanic aqua-cyan (#3EE8F5 / #9CEEFF)
+// - Sculk Sensor: bioluminescent deep-dark teal (#2CE8FF)
+// - Nether Portal / Amethyst Cluster / Enchanting Table / End Portal / Dragon Egg: violet-magenta (#9A4DFF)
+// - Redstone Torch / Redstone Ore: crimson-ruby (#E83A28)
+const BLOCK_LIGHT_RGB_LUT = new Uint8Array(256 * 3);
+const BLOCK_LIGHT_HEX_LUT = new Uint32Array(256);
+
+function initBlockLightRgbLut(): void {
+  for (let id = 0; id < 256; id++) {
+    const em = BLOCK_EMISSION_LUT[id];
+    if (em <= 0) {
+      BLOCK_LIGHT_HEX_LUT[id] = 0xffa83e;
+      continue;
+    }
+    let rf = 1.0;
+    let gf = 0.72;
+    let bf = 0.34;
+    let hex = 0xffa83e;
+
+    if (id === BlockId.SeaLantern || id === BlockId.Beacon || id === BlockId.Conduit) {
+      // Icy oceanic cyan-aqua (#6AEBFF / #9CEEFF)
+      rf = 0.48;
+      gf = 0.94;
+      bf = 1.0;
+      hex = 0x72ebff;
+    } else if (id === BlockId.SculkSensor) {
+      // Deep Dark bioluminescent cyan-teal (#2CE8FF)
+      rf = 0.20;
+      gf = 0.92;
+      bf = 1.0;
+      hex = 0x2ce8ff;
+    } else if (
+      id === BlockId.NetherPortal ||
+      id === BlockId.AmethystCluster ||
+      id === BlockId.EnchantingTable ||
+      id === BlockId.EndPortal ||
+      id === BlockId.DragonEgg
+    ) {
+      // Mystical violet-magenta (#9A4DFF)
+      rf = 0.74;
+      gf = 0.36;
+      bf = 1.0;
+      hex = 0xa254ff;
+    } else if (id === BlockId.RedstoneTorch || id === BlockId.RedstoneOre) {
+      // Crimson redstone glow (#E83A28)
+      rf = 1.0;
+      gf = 0.28;
+      bf = 0.18;
+      hex = 0xef4432;
+    } else if (id === BlockId.Lava) {
+      // Molten volcanic orange (#FF7A1C)
+      rf = 1.0;
+      gf = 0.56;
+      bf = 0.16;
+      hex = 0xff7a1c;
+    } else if (id === BlockId.GlowVines || id === BlockId.GlowBerries) {
+      // Lush Cave warm honey-gold (#FFC252)
+      rf = 1.0;
+      gf = 0.78;
+      bf = 0.36;
+      hex = 0xffc252;
+    }
+
+    const off = id * 3;
+    BLOCK_LIGHT_RGB_LUT[off] = Math.min(15, Math.max(0, Math.round(em * rf)));
+    BLOCK_LIGHT_RGB_LUT[off + 1] = Math.min(15, Math.max(0, Math.round(em * gf)));
+    BLOCK_LIGHT_RGB_LUT[off + 2] = Math.min(15, Math.max(0, Math.round(em * bf)));
+    BLOCK_LIGHT_HEX_LUT[id] = hex;
+  }
+}
+initBlockLightRgbLut();
+
+/**
+ * Returns the authentic Vibrant Visuals RGB point-light hex color for an emissive block ID.
+ */
+export function getBlockLightColorHex(id: BlockId): number {
+  return BLOCK_LIGHT_HEX_LUT[id & 255] || 0xffa83e;
+}
+
+/**
+ * Returns the intrinsic RGB channel light levels [0..15, 0..15, 0..15] emitted by a block ID.
+ */
+export function getBlockEmissionRGB(id: BlockId): [number, number, number] {
+  const off = (id & 255) * 3;
+  return [BLOCK_LIGHT_RGB_LUT[off], BLOCK_LIGHT_RGB_LUT[off + 1], BLOCK_LIGHT_RGB_LUT[off + 2]];
+}
 
 // Precomputed 3x3 chunk-prefetch LUTs for branchless neighbor block sampling inside [0..GRID_W-1]
 const LIGHT_NEIGHBORS: Array<Uint8Array | null> = new Array(9).fill(null);
@@ -49,11 +142,20 @@ const DIRS_Z = new Int8Array([0, 0, 0, 0, 1, -1]);
 const DIR_STRIDE = new Int32Array([1, -1, GRID_SLICE, -GRID_SLICE, GRID_W, -GRID_W]);
 
 export interface ChunkLightGrid {
-  /** Block light levels [0..15] indexed by (y * GRID_SLICE + (lz + HALO) * GRID_W + (lx + HALO)). */
+  /** Scalar block light levels [0..15] (max of RGB channels) indexed by (y * GRID_SLICE + (lz + HALO) * GRID_W + (lx + HALO)). */
   levels: Uint8Array;
+  /** Red block-light channel [0..15]. */
+  lightR: Uint8Array;
+  /** Green block-light channel [0..15]. */
+  lightG: Uint8Array;
+  /** Blue block-light channel [0..15]. */
+  lightB: Uint8Array;
   /** Sky light levels [0..15] for natural cave & overhang shadowing. */
   skyLevels: Uint8Array;
   sample(lx: number, y: number, lz: number): number;
+  sampleR(lx: number, y: number, lz: number): number;
+  sampleG(lx: number, y: number, lz: number): number;
+  sampleB(lx: number, y: number, lz: number): number;
   sampleSky(lx: number, y: number, lz: number): number;
 }
 
@@ -61,6 +163,9 @@ export interface ChunkLightGrid {
 let activeIsNether = false;
 const REUSABLE_LIGHT_GRID: ChunkLightGrid = {
   levels: POOLED_BLOCK_LEVELS,
+  lightR: POOLED_LIGHT_R,
+  lightG: POOLED_LIGHT_G,
+  lightB: POOLED_LIGHT_B,
   skyLevels: POOLED_SKY_LEVELS,
   sample(lx: number, y: number, lz: number): number {
     if (y < 0 || y >= CHUNK_HEIGHT) return 0;
@@ -68,6 +173,27 @@ const REUSABLE_LIGHT_GRID: ChunkLightGrid = {
     const gz = lz + HALO;
     if (gx < 0 || gx >= GRID_W || gz < 0 || gz >= GRID_W) return 0;
     return POOLED_BLOCK_LEVELS[y * GRID_SLICE + gz * GRID_W + gx];
+  },
+  sampleR(lx: number, y: number, lz: number): number {
+    if (y < 0 || y >= CHUNK_HEIGHT) return 0;
+    const gx = lx + HALO;
+    const gz = lz + HALO;
+    if (gx < 0 || gx >= GRID_W || gz < 0 || gz >= GRID_W) return 0;
+    return POOLED_LIGHT_R[y * GRID_SLICE + gz * GRID_W + gx];
+  },
+  sampleG(lx: number, y: number, lz: number): number {
+    if (y < 0 || y >= CHUNK_HEIGHT) return 0;
+    const gx = lx + HALO;
+    const gz = lz + HALO;
+    if (gx < 0 || gx >= GRID_W || gz < 0 || gz >= GRID_W) return 0;
+    return POOLED_LIGHT_G[y * GRID_SLICE + gz * GRID_W + gx];
+  },
+  sampleB(lx: number, y: number, lz: number): number {
+    if (y < 0 || y >= CHUNK_HEIGHT) return 0;
+    const gx = lx + HALO;
+    const gz = lz + HALO;
+    if (gx < 0 || gx >= GRID_W || gz < 0 || gz >= GRID_W) return 0;
+    return POOLED_LIGHT_B[y * GRID_SLICE + gz * GRID_W + gx];
   },
   sampleSky(lx: number, y: number, lz: number): number {
     if (y >= CHUNK_HEIGHT) return activeIsNether ? 5 : MAX_BLOCK_LIGHT;
@@ -98,7 +224,7 @@ export interface ChunkLightNeighborMeta {
 }
 
 /**
- * Computes BOTH a chunk's 3D BFS block-light field (0..15) AND 3D skylight field (0..15)
+ * Computes BOTH a chunk's 3D RGB Colored BFS block-light field (R/G/B 0..15) AND 3D skylight field (0..15)
  * using 3x3 chunk prefetch LUTs, emissive Y-band skipping, dirty-range clearing,
  * frontier-gated skylight BFS, and zero-GC pooled typed buffers.
  */
@@ -128,7 +254,7 @@ export function computeChunkBlockLight(world: VoxelWorld, cx: number, cz: number
 }
 
 /**
- * Worker-safe entry point that computes the exact same 3D BFS block light + skylight
+ * Worker-safe entry point that computes the exact same 3D RGB BFS block light + skylight
  * directly from a detached 3x3 chunk neighborhood snapshot (zero VoxelWorld dependency).
  */
 export function computeChunkBlockLightFromNeighbors(
@@ -169,11 +295,14 @@ function computeChunkBlockLightInternal(
   // Only zero previously dirtied block-light range (O(0) across consecutive emitter-free chunks!)
   if (lastBlockLightDirtyEnd > 0) {
     POOLED_BLOCK_LEVELS.fill(0, 0, lastBlockLightDirtyEnd);
+    POOLED_LIGHT_R.fill(0, 0, lastBlockLightDirtyEnd);
+    POOLED_LIGHT_G.fill(0, 0, lastBlockLightDirtyEnd);
+    POOLED_LIGHT_B.fill(0, 0, lastBlockLightDirtyEnd);
     lastBlockLightDirtyEnd = 0;
   }
   POOLED_SKY_LEVELS.fill(isNether ? 5 : 0, 0, activeClearEnd);
 
-  // 1. Seed & propagate 3D BFS Block Light ONLY inside the exact vertical band containing emissives!
+  // 1. Seed & propagate 3D RGB Colored BFS Block Light ONLY inside the exact vertical band containing emissives!
   if (haloMaxEmY >= haloMinEmY) {
     let head = 0;
     let tail = 0;
@@ -196,7 +325,14 @@ function computeChunkBlockLightInternal(
           const em = BLOCK_EMISSION_LUT[id];
           if (em > 0) {
             const idx = zOff + gx;
-            POOLED_BLOCK_LEVELS[idx] = em;
+            const rgbOff = id * 3;
+            const er = BLOCK_LIGHT_RGB_LUT[rgbOff];
+            const eg = BLOCK_LIGHT_RGB_LUT[rgbOff + 1];
+            const eb = BLOCK_LIGHT_RGB_LUT[rgbOff + 2];
+            if (em > POOLED_BLOCK_LEVELS[idx]) POOLED_BLOCK_LEVELS[idx] = em;
+            if (er > POOLED_LIGHT_R[idx]) POOLED_LIGHT_R[idx] = er;
+            if (eg > POOLED_LIGHT_G[idx]) POOLED_LIGHT_G[idx] = eg;
+            if (eb > POOLED_LIGHT_B[idx]) POOLED_LIGHT_B[idx] = eb;
             POOLED_QUEUE[tail++] = idx;
             if (idx > maxTouchedIdx) maxTouchedIdx = idx;
           }
@@ -208,13 +344,19 @@ function computeChunkBlockLightInternal(
       while (head < tail) {
         const idx = POOLED_QUEUE[head++];
         const curLvl = POOLED_BLOCK_LEVELS[idx];
-        if (curLvl <= 1) continue;
+        const curR = POOLED_LIGHT_R[idx];
+        const curG = POOLED_LIGHT_G[idx];
+        const curB = POOLED_LIGHT_B[idx];
+        if (curLvl <= 1 && curR <= 1 && curG <= 1 && curB <= 1) continue;
 
         const y = (idx / GRID_SLICE) | 0;
         const rem = idx - y * GRID_SLICE;
         const gz = (rem / GRID_W) | 0;
         const gx = rem - gz * GRID_W;
-        const nextLvl = curLvl - 1;
+        const nextLvl = curLvl > 0 ? curLvl - 1 : 0;
+        const nextR = curR > 0 ? curR - 1 : 0;
+        const nextG = curG > 0 ? curG - 1 : 0;
+        const nextB = curB > 0 ? curB - 1 : 0;
 
         for (let d = 0; d < 6; d++) {
           const nx = gx + DIRS_X[d];
@@ -224,7 +366,14 @@ function computeChunkBlockLightInternal(
             continue;
           }
           const nIdx = idx + DIR_STRIDE[d];
-          if (POOLED_BLOCK_LEVELS[nIdx] >= nextLvl) continue;
+          if (
+            POOLED_BLOCK_LEVELS[nIdx] >= nextLvl &&
+            POOLED_LIGHT_R[nIdx] >= nextR &&
+            POOLED_LIGHT_G[nIdx] >= nextG &&
+            POOLED_LIGHT_B[nIdx] >= nextB
+          ) {
+            continue;
+          }
 
           const chBlocks = LIGHT_NEIGHBORS[GZ_TO_DZ3[nz] + GX_TO_DX[nx]];
           if (chBlocks) {
@@ -232,8 +381,13 @@ function computeChunkBlockLightInternal(
             if (BLOCK_OPAQUE_LUT[nid] === 1) continue;
           }
 
-          POOLED_BLOCK_LEVELS[nIdx] = nextLvl;
-          POOLED_QUEUE[tail++] = nIdx;
+          if (nextLvl > POOLED_BLOCK_LEVELS[nIdx]) POOLED_BLOCK_LEVELS[nIdx] = nextLvl;
+          if (nextR > POOLED_LIGHT_R[nIdx]) POOLED_LIGHT_R[nIdx] = nextR;
+          if (nextG > POOLED_LIGHT_G[nIdx]) POOLED_LIGHT_G[nIdx] = nextG;
+          if (nextB > POOLED_LIGHT_B[nIdx]) POOLED_LIGHT_B[nIdx] = nextB;
+          if (tail < GRID_TOTAL) {
+            POOLED_QUEUE[tail++] = nIdx;
+          }
           if (nIdx > maxTouchedIdx) maxTouchedIdx = nIdx;
         }
       }
@@ -243,10 +397,8 @@ function computeChunkBlockLightInternal(
 
   // 2. Compute Overworld Vertical Skylight Columns + Frontier-Gated Lateral Spill into caves & overhangs
   if (!isNether) {
-    // Everything above scanTop receives full sky light (15) in one contiguous typed fill!
     POOLED_SKY_LEVELS.fill(MAX_BLOCK_LIGHT, topY * GRID_SLICE, GRID_TOTAL);
 
-    // Track per-column lowest open sky Y so frontier gating only inspects cave/overhang boundaries
     for (let gz = 0; gz < GRID_W; gz++) {
       const dz3 = GZ_TO_DZ3[gz];
       const lz4 = GZ_TO_LZ4[gz];
@@ -267,7 +419,6 @@ function computeChunkBlockLightInternal(
             if (BLOCK_OPAQUE_LUT[id] === 1) {
               break;
             }
-            // Leaves & water softly filter sky light like real forest canopies & depths
             if (
               id === BlockId.OakLeaves ||
               id === BlockId.BirchLeaves ||
@@ -282,8 +433,6 @@ function computeChunkBlockLightInternal(
       }
     }
 
-    // Frontier-gated lateral skylight queue seeding: ONLY enqueue lit cells adjacent to a darker
-    // non-opaque neighbor (eliminates ~92% of open-sky air cells from ever entering the BFS queue!)
     let skyHead = 0;
     let skyTail = 0;
     for (let y = 0; y <= scanTop; y++) {
@@ -308,7 +457,6 @@ function computeChunkBlockLightInternal(
       }
     }
 
-    // 4-step lateral skylight diffusion so cave mouths & cottage doorways fade naturally
     while (skyHead < skyTail) {
       const idx = POOLED_QUEUE[skyHead++];
       const curSky = POOLED_SKY_LEVELS[idx];
@@ -343,6 +491,18 @@ function computeChunkBlockLightInternal(
 
 export function sampleLightFromGrid(grid: ChunkLightGrid, lx: number, y: number, lz: number): number {
   return grid.sample(lx, y, lz);
+}
+
+export function sampleLightRFromGrid(grid: ChunkLightGrid, lx: number, y: number, lz: number): number {
+  return grid.sampleR(lx, y, lz);
+}
+
+export function sampleLightGFromGrid(grid: ChunkLightGrid, lx: number, y: number, lz: number): number {
+  return grid.sampleG(lx, y, lz);
+}
+
+export function sampleLightBFromGrid(grid: ChunkLightGrid, lx: number, y: number, lz: number): number {
+  return grid.sampleB(lx, y, lz);
 }
 
 export function sampleSkyFromGrid(grid: ChunkLightGrid, lx: number, y: number, lz: number): number {
@@ -427,6 +587,62 @@ export function computeSmoothCornerLight(
  */
 export function shouldFlipQuadDiagonal(l0: number, l1: number, l2: number, l3: number): boolean {
   return l0 + l2 < l1 + l3;
+}
+
+/**
+ * Zero-allocation in-place RGB Colored block-light tinting onto `rgb[0..2]` (#001, #002, #004, #016, #033).
+ * Preserves authentic hues across warm torches, cyan sea lanterns/beacons/sculk, violet portals/amethyst, and redstone!
+ */
+export function applyColoredBlockLightTintInto(
+  rgb: Float32Array,
+  lightR: number,
+  lightG: number,
+  lightB: number,
+): void {
+  if (lightR <= 0.01 && lightG <= 0.01 && lightB <= 0.01) return;
+  const invMax = 1 / MAX_BLOCK_LIGHT;
+  const tr = lightR >= MAX_BLOCK_LIGHT ? 1 : lightR <= 0 ? 0 : lightR * invMax;
+  const tg = lightG >= MAX_BLOCK_LIGHT ? 1 : lightG <= 0 ? 0 : lightG * invMax;
+  const tb = lightB >= MAX_BLOCK_LIGHT ? 1 : lightB <= 0 ? 0 : lightB * invMax;
+  // Non-linear perceptual glow falloff per channel
+  const gr = tr * tr * 0.62 + tr * 0.16;
+  const gg = tg * tg * 0.62 + tg * 0.16;
+  const gb = tb * tb * 0.62 + tb * 0.16;
+  const nr = rgb[0] + gr * 0.60;
+  const ng = rgb[1] + gg * 0.56;
+  const nb = rgb[2] + gb * 0.56;
+  rgb[0] = nr > 1.46 ? 1.46 : nr;
+  rgb[1] = ng > 1.42 ? 1.42 : ng;
+  rgb[2] = nb > 1.44 ? 1.44 : nb;
+}
+
+/**
+ * Pure tuple variant of `applyColoredBlockLightTintInto`.
+ */
+export function applyColoredBlockLightTint(
+  r: number,
+  g: number,
+  b: number,
+  lightR: number,
+  lightG: number,
+  lightB: number,
+): [number, number, number] {
+  if (lightR <= 0.01 && lightG <= 0.01 && lightB <= 0.01) return [r, g, b];
+  const invMax = 1 / MAX_BLOCK_LIGHT;
+  const tr = lightR >= MAX_BLOCK_LIGHT ? 1 : lightR <= 0 ? 0 : lightR * invMax;
+  const tg = lightG >= MAX_BLOCK_LIGHT ? 1 : lightG <= 0 ? 0 : lightG * invMax;
+  const tb = lightB >= MAX_BLOCK_LIGHT ? 1 : lightB <= 0 ? 0 : lightB * invMax;
+  const gr = tr * tr * 0.62 + tr * 0.16;
+  const gg = tg * tg * 0.62 + tg * 0.16;
+  const gb = tb * tb * 0.62 + tb * 0.16;
+  const nr = r + gr * 0.60;
+  const ng = g + gg * 0.56;
+  const nb = b + gb * 0.56;
+  return [
+    nr > 1.46 ? 1.46 : nr,
+    ng > 1.42 ? 1.42 : ng,
+    nb > 1.44 ? 1.44 : nb,
+  ];
 }
 
 /**

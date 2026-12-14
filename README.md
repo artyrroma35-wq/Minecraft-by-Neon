@@ -6,7 +6,7 @@
 
 **🇷🇺 Русский** · [🇬🇧 English](README.en.md)
 
-[![Version](https://img.shields.io/badge/Version-v3.0.0-0ea5e9.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v3.1.0-0ea5e9.svg)](CHANGELOG.md)
 [![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
@@ -20,17 +20,20 @@
 
 ---
 
-Серьёзный воксельный клон Minecraft Java Edition прямо в браузере: **Графика V2** на **Three.js WebGPU / WebGL2 TSL** с **4K PBR + POM** текстурами, **26 артикулированными Blender `.glb` воксельными моделями**, **Звуковым движком 2.0** (44 lossless FLAC-трека, 3D HRTF-акустика, пещерная реверберация и подводный фильтр), честным **4-соседним сглаженным освещением (Smooth Lighting)**, **аутентичной физикой блоков** (лёд, песок душ, паутина, сено, кровать, спринт-прыжок, плавание), **умным ИИ мобов**, тремя измерениями (**Обычный мир**, **Незер**, **Край** с Эндер-драконом), **5 типами генерации мира**, дальней прорисовкой до **32 чанков** (Distant Horizons), многопоточным Greedy Mesher в **Web Workers**, **30 слэш-командами**, офлайн PWA, WebSocket-мультиплеером, PostgreSQL и Google Maps.
+Серьёзный воксельный клон Minecraft Java Edition прямо в браузере: **Графика Vibrant Visuals (V2)** на **Three.js WebGPU / WebGL2 TSL** с **физической атмосферой неба, оптикой воды (Beer-Lambert, Френель, окно Снелла, каустики)**, **3-канальным цветным RGB-светом блоков**, **4K PBR + POM** текстурами, **26 артикулированными Blender `.glb` воксельными моделями**, **Звуковым движком 2.0** (44 lossless FLAC-трека, 3D HRTF-акустика, пещерная реверберация и подводный фильтр), честным **4-соседним сглаженным освещением (Smooth Lighting)**, **аутентичной физикой блоков**, **умным ИИ мобов**, тремя измерениями (**Обычный мир**, **Незер** с Долиной душ, **Край** с Эндер-драконом), **5 типами генерации мира**, дальней прорисовкой до **32 чанков** (Distant Horizons), многопоточным Greedy Mesher в **Web Workers**, **30 слэш-командами**, офлайн PWA, WebSocket-мультиплеером, PostgreSQL и Google Maps.
 
 ---
 
 ## Скриншоты
 
-### Главное меню и живая 3D-панорама (v3.0.0)
+### Главное меню и живая 3D-панорама (v3.1.0)
 ![Главное меню Minecraft by Neon](docs/screenshots/title-screen.png)
 
-### Обычный мир — Графика V2, Smooth Lighting, 4K PBR и Blender `.glb` мобы
-![Обычный мир с Графикой V2 и сглаженным освещением](docs/screenshots/overworld-vibrant.png)
+### Обычный мир — Vibrant Visuals, 4K PBR, оптика воды и Blender `.glb` мобы
+![Обычный мир с Vibrant Visuals и сглаженным освещением](docs/screenshots/overworld-vibrant.png)
+
+### Золотой закат — Рэлеевское и Ми-рассеяние, 3D-облака и отражения Френеля
+![Закат Vibrant Visuals с отражениями на воде](docs/screenshots/overworld-sunset.png)
 
 ### Интерактивная карта мира, установка меток кликом и навигация
 ![Интерактивная карта мира и метки структур](docs/screenshots/world-map.png)
@@ -39,13 +42,13 @@
 
 ## Ключевые возможности
 
-### Рендер V2, звук 2.0 и производительность
-- **WebGPU / WebGL2 TSL Графика V2 (`terrainMaterials.ts`)**: 4K PBR + Parallax Occlusion Mapping (POM), микрофаски граней блоков, оптическая глубина воды по закону Бера — Ламберта (прозрачное мелководье и глубокий океан под углом), отражения неба, подводная каустика, god rays и динамическая намокаемость под дождём.
+### Рендер Vibrant Visuals (V2), цветной RGB-свет и звук 2.0
+- **WebGPU / WebGL2 TSL Графика Vibrant Visuals (`terrainMaterials.ts`, `sky.ts`, `graphicsMath.ts`)**: линейная RGB-калибровка неба (день, закат, звёздная ночь с 8-битным анти-бандинг дизерингом, дождь, снегопад, сухой пустынный дождь, Долина душ), направленно освещённые 3D-облака, квадратное солнце с короной и пиксельная луна с кратерами; **4K PBR + POM**, микрофаски, Snow SSS, поглощение воды по закону **Бера — Ламберта**, **Френель Шлика (`F0 = 0.02`)**, **окно Снелла (`48.6°`)**, подводные каустики и двойные солнечные/лунные блики.
+- **3-канальный цветной RGB-свет блоков + 4-соседнее Smooth Lighting (`lighting.ts`, `chunkMesherCore.ts`, `Web Workers`)**: полноценный 3D RGB BFS-свет (янтарный у факелов/лавы, голубой у морских фонарей/маяков/скалка, фиолетовый у порталов/аметиста, алый у редстоуна) с гладкой 4-угловой RGB-интерполяцией и устранением диагональных артефактов (`shouldFlipQuadDiagonal`), расчёт в пуле воркеров без Three.js (**~90 КБ** воркер, **~22 КБ** gzip) с zero-copy `Transferable ArrayBuffer`.
 - **26 артикулированных Blender `.glb` воксельных моделей (`ultraModels.ts`, `mobs.ts`)**: высокодетализированные кубические модели мобов и окружения с независимой скелетной анимацией конечностей и головы.
-- **Честное 4-соседнее Smooth Lighting + многопоточный Greedy Mesher (`Web Workers`)**: плавные тени и свет от факелов без диагональных артефактов (`shouldFlipQuadDiagonal`), расчёт 3D BFS-освещения и жадного объединения граней в пуле воркеров без загрузки Three.js (**~88 КБ** воркер, **~21 КБ** gzip), zero-copy `Transferable ArrayBuffer` и generation-fencing.
-- **Звуковой движок 2.0 (Lossless FLAC + 3D-акустика)**: 44 оригинальных звуковых дорожки без потерь (`.flac`), дистанционное затухание, 3D-панорамирование, пещерная реверберация и подводный low-pass фильтр.
-- **Дальняя прорисовка до 32 чанков (`distantHorizons.ts`)**: многоуровневые LOD-кольца с плавным атмосферным растворением гор и морей в горизонте + адаптивный контроллер бюджета кадра (`AdaptivePerformanceController`).
-- **Оптимизированная загрузка и PWA**: Vite 8 / Rolldown code splitting (`game-textures`, `game-worldgen`, `game-entities`, `game-catalog`); `vendor-firebase`, `vendor-maps`, мультиплеер и все модалки подгружаются лениво, а продакшен-сборка кэшируется офлайн-готовым Service Worker (`public/sw.js` `v3.0.0`).
+- **Звуковой движок 2.0 (Lossless FLAC + 3D-акустика)**: 44 оригинальных звуковых дорожки без потерь (`.flac`), аутентичные звуки интерфейса и достижений, дистанционное затухание, 3D-панорамирование, пещерная реверберация и подводный low-pass фильтр.
+- **Дальняя прорисовка до 32 чанков (`distantHorizons.ts`)**: многоуровневые LOD-кольца с согласованной Ми-дымкой и плавным растворением гор и морей в горизонте + адаптивный контроллер бюджета кадра (`AdaptivePerformanceController`).
+- **Оптимизированная загрузка и PWA**: Vite 8 / Rolldown code splitting (`game-textures`, `game-worldgen`, `game-entities`, `game-catalog`); `vendor-firebase`, `vendor-maps`, мультиплеер и все модалки подгружаются лениво, а продакшен-сборка кэшируется офлайн-готовым Service Worker (`public/sw.js` `v3.1.0`).
 
 | Профиль графики | Назначение | Дальность LOD | Тени / Пост-обработка / Графика V2 |
 | --- | --- | --- | --- |
@@ -92,7 +95,7 @@
 | Фоторежим (солнце, погода, FOV, LUT, шейдеры) | `F4` |
 | Кинематографический режим (скрыть HUD) | `F1` |
 | Быстрый скриншот (PNG) | `F2` |
-| Экран отладки v3.0.0 (FPS, график, чанки, воркеры, WebGPU/WebGL2) | `F3` |
+| Экран отладки v3.1.0 (FPS, график, чанки, воркеры, WebGPU/WebGL2) | `F3` |
 | Камера (1-е / 3-е лицо) | `F5` |
 | Приближение (Зум) | `Z` или `C` |
 | Переключить звук | `N` |
@@ -141,15 +144,16 @@
 ```text
 ├── .github/workflows/               # CI (npm run check:all), CodeQL v4 и авто-релизы v3
 ├── docker-compose.yml               # Стек разработки и продакшена с PostgreSQL 16
-├── public/                          # 4K PBR текстуры, 26 .glb моделей, 44 .flac трека, PWA (sw.js v3.0.0)
+├── public/                          # 4K PBR текстуры, 26 .glb моделей, 44 .flac трека, PWA (sw.js v3.1.0)
 ├── server.ts                        # Express + WebSocket сервер (heartbeat, graceful shutdown, облачные сейвы)
 ├── firestore.rules                  # Строгие правила безопасности Firestore (default-deny)
 ├── src/
 │   ├── App.tsx                      # React UI, ленивая загрузка модалок, F1–F5, H, K, J, M, L
-│   ├── components/                  # Классический Minecraft HUD, DebugOverlay v3.0.0 (F3), модалки
+│   ├── components/                  # Классический Minecraft HUD, DebugOverlay v3.1.0 (F3), модалки
 │   ├── game/                        # Чистая игровая логика (0 зависимостей от Three.js и DOM)
-│   │   ├── chunkMesherCore.ts       # Greedy Meshing + 4-соседнее Smooth Lighting + AO diagonal flip
-│   │   ├── lighting.ts              # 3D BFS-освещение + сглаженные углы + тёплое освещение факелов
+│   │   ├── chunkMesherCore.ts       # Greedy Meshing + 4-соседнее RGB Smooth Lighting + AO diagonal flip
+│   │   ├── lighting.ts              # 3-канальный цветной RGB 3D BFS-свет + сглаженные углы
+│   │   ├── graphicsMath.ts          # Линейные палитры неба/Незера, Beer-Lambert, окно Снелла, Френель
 │   │   ├── physics.ts               # AABB-физика: лёд, песок душ, паутина, сено, кровать, спринт-прыжок, плавание
 │   │   ├── mobAi.ts                 # Обход обрывов/лавы, паника мирных мобов, стрейф, разделение стад, взгляд
 │   │   ├── gameplayPolish.ts        # Плавное приседание, подъём по ступенькам, наклон при уроне, инерция руки
@@ -158,11 +162,12 @@
 │   │   └── world.ts / blocks.ts     # Генератор мира, биомы, структуры, 5 пресетов, каталог блоков
 │   ├── engine/                      # 3D-движок на Three.js WebGPU / WebGL2 TSL
 │   │   ├── MinecraftEngine.ts       # Координатор сцены, ввода, физики и zero-GC цикла кадра
-│   │   ├── chunkWorker.ts           # Выделенный Web Worker (~88 КБ, без Three.js)
+│   │   ├── chunkWorker.ts           # Выделенный Web Worker (~90 КБ, без Three.js)
 │   │   ├── ChunkWorkerManager.ts    # Пул воркеров, приоритет по дистанции, Transferables, generation-fencing
 │   │   ├── distantHorizons.ts       # Дальние LOD-кольца до 32 чанков с плавным горизонтом
+│   │   ├── sky.ts / postProcessing.ts # Рэлеевско-Ми небо, 3D-облака, солнце/луна, анти-бандинг дизеринг
 │   │   ├── mobs.ts / audio.ts       # Живой ИИ + Blender .glb риги / Звуковой движок 2.0 (FLAC + 3D)
-│   │   └── systems/                 # Изолированные подсистемы (terrainMaterials V2, ultraModels, drop, tnt, chat...)
+│   │   └── systems/                 # Изолированные подсистемы (terrainMaterials V2, ultraModels, explosionLight...)
 │   ├── services/                    # Облачные сохранения, санитайзеры, Google-интеграции
 │   └── db/                          # Схема PostgreSQL + Drizzle ORM
 ├── scripts/                         # bench.ts (бенчмарк движка) и check-project.ts (6-этапный quality gate)
@@ -187,9 +192,9 @@ docker compose up --build
 
 ### Основные команды
 ```bash
-npm run check:all   # Полный quality gate: типы, 203+ тестов, правила Firestore, бенчмарк, сборка, бюджеты, PWA и сверка версий
+npm run check:all   # Полный quality gate: типы, 208+ тестов, правила Firestore, бенчмарк, сборка, бюджеты, PWA и сверка версий
 npm run check       # Проверка: TypeScript, правила Firestore, все unit/HTTP/WS тесты и сборка
-npm test            # Запуск всех 203+ модульных и интеграционных тестов (node:test через tsx)
+npm test            # Запуск всех 208+ модульных и интеграционных тестов (node:test через tsx)
 npm run bench       # Бенчмарк генерации миров, Greedy Mesher + 3D BFS-освещения и миникарты
 npm run typecheck   # Проверка типов TypeScript (tsc --noEmit)
 npm run lint:rules  # Аудит правил безопасности firestore.rules (ESLint)

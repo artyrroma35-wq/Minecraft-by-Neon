@@ -1,46 +1,59 @@
 import * as THREE from 'three/webgpu';
 import {
   abs,
+  cameraPosition,
   clamp,
-  cos,
   dot,
   exp,
   float,
+  fract,
+  length,
   max,
   min,
   mix,
   normalLocal,
   normalize,
   positionLocal,
+  positionWorld,
   pow,
   select,
   sin,
   smoothstep,
+  sub,
   uniform,
   vec3,
 } from 'three/tsl';
 import type { DimensionId, GraphicsPresetConfig } from '../game/dimensions';
 import { computeNetherAtmosphere, computeSkyAtmosphere } from '../game/graphicsMath';
-import { createShootingStarPool, type ShootingStar, stepShootingStars } from '../game/neoRemaster';
 import { WeatherType } from '../game/weatherSim';
 import { BiomeType } from '../game/world';
 
 export type { WeatherType };
 
-const UNDERWATER_FOG = new THREE.Color('#1a4a7a');
-const UNDERWATER_FOG_SHADERPACK = new THREE.Color('#0f5d7a');
+const UNDERWATER_FOG = new THREE.Color('#134663');
+const UNDERWATER_FOG_SHADERPACK = new THREE.Color('#104c68');
 const _tmpWeatherCloud = new THREE.Color();
 const _tmpSunColor = new THREE.Color();
+const _tmpTargetFog = new THREE.Color();
+const _tmpTargetZenith = new THREE.Color();
+const _tmpTargetHorizon = new THREE.Color();
+const _tmpTargetGlow = new THREE.Color();
 const _sunDir = new THREE.Vector3(0, 1, 0);
-const DAY_SUN = new THREE.Color('#fff5dc');
-const SUNSET_SUN = new THREE.Color('#ff8e47');
-const SUN_DISK_DAY = new THREE.Color('#fff6cc');
-const SUN_DISK_TWILIGHT = new THREE.Color('#ff9d42');
-const MOON_LIGHT = new THREE.Color('#7ca3e8');
+
+// Authentic Vibrant Visuals / Modern Minecraft Sun, Moon & Cloud Palettes (#003, #014, #064, #094, #095, #100)
+const DAY_SUN = new THREE.Color('#ffe9c4');
+const SUNSET_SUN = new THREE.Color('#ff9a46');
+const SUN_DISK_DAY = new THREE.Color('#fff7d0');
+const SUN_DISK_TWILIGHT = new THREE.Color('#ffd046');
+const MOON_LIGHT = new THREE.Color('#6b8ec4');
 const NETHER_LIGHT = new THREE.Color('#ff8547');
-const CLOUD_CLEAR = new THREE.Color('#ffffff');
-const CLOUD_RAIN = new THREE.Color('#7d8b9c');
-const CLOUD_SNOW = new THREE.Color('#d2dfec');
+const SOUL_VALLEY_LIGHT = new THREE.Color('#7ce3ec');
+const CLOUD_CLEAR = new THREE.Color('#fdfdfe');
+const CLOUD_RAIN = new THREE.Color('#636574');
+const CLOUD_SNOW = new THREE.Color('#b8c3d4');
+const CLOUD_DRY_RAIN_UNDER = new THREE.Color('#c4a888');
+const CLOUD_SUNSET_RIM = new THREE.Color('#f4ae78');
+const CLOUD_DAWN_UNDER = new THREE.Color('#575e8a');
 
 const _cloudMatrix = new THREE.Matrix4();
 const _cloudPos = new THREE.Vector3();
@@ -58,6 +71,81 @@ interface CloudInstanceData {
   d: number;
 }
 
+/**
+ * Generates an authentic 16x16 pixelated Minecraft cratered Full Moon texture.
+ */
+function createPixelMoonTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 16;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#dfe8f8';
+  ctx.fillRect(0, 0, 16, 16);
+
+  // Outer 1px cool soft rim
+  ctx.fillStyle = '#c5d3eb';
+  ctx.fillRect(0, 0, 16, 1);
+  ctx.fillRect(0, 15, 16, 1);
+  ctx.fillRect(0, 0, 1, 16);
+  ctx.fillRect(15, 0, 1, 16);
+
+  // Classic Minecraft lunar maria (subtle slate-blue crater patches)
+  const craters: Array<[number, number, number, number, string]> = [
+    [2, 2, 4, 3, '#b8c5dc'],
+    [3, 3, 2, 2, '#9faec8'],
+    [9, 2, 5, 4, '#c2cfe5'],
+    [10, 3, 3, 2, '#a7b6d0'],
+    [4, 7, 5, 4, '#b4c2da'],
+    [5, 8, 3, 2, '#97a7c2'],
+    [11, 8, 3, 4, '#bcc9df'],
+    [2, 11, 3, 3, '#c5d2e7'],
+    [8, 12, 4, 2, '#aebcd4'],
+    // Bright lunar highland highlights
+    [6, 2, 2, 2, '#f2f7ff'],
+    [2, 6, 2, 2, '#eef4ff'],
+    [12, 6, 2, 2, '#f4f8ff'],
+    [7, 10, 2, 2, '#eff5ff'],
+  ];
+  for (const [x, y, w, h, col] of craters) {
+    ctx.fillStyle = col;
+    ctx.fillRect(x, y, w, h);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates an authentic Minecraft square Sun texture (bright white-cream core + soft golden 16x16 rim).
+ */
+function createPixelSunTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 16;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#ffe27a';
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.fillStyle = '#fff2b0';
+  ctx.fillRect(1, 1, 14, 14);
+  ctx.fillStyle = '#fffbe0';
+  ctx.fillRect(2, 2, 12, 12);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(4, 4, 8, 8);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export class SkySystem {
   readonly group = new THREE.Group();
   readonly sunLight: THREE.DirectionalLight;
@@ -65,29 +153,31 @@ export class SkySystem {
   readonly cloudsGroup = new THREE.Group();
   private readonly skyDome: THREE.Mesh;
   private readonly skyDomeMat: THREE.MeshBasicNodeMaterial;
-  private readonly uZenithColor = uniform(new THREE.Color('#4087f5'));
-  private readonly uHorizonColor = uniform(new THREE.Color('#a6d6ff'));
-  private readonly uSunGlowColor = uniform(new THREE.Color('#fff2cc'));
+  private readonly uZenithColor = uniform(new THREE.Color('#4d7ad6'));
+  private readonly uHorizonColor = uniform(new THREE.Color('#b6d6fc'));
+  private readonly uSunGlowColor = uniform(new THREE.Color('#fff7d0'));
   private readonly uSunDir = uniform(new THREE.Vector3(0.2, 0.9, -0.2).normalize());
   private readonly uGlowStrength = uniform(0.35);
   private readonly uVibrantStrength = uniform(1.0);
-  private readonly uNeoStrength = uniform(1.0);
   private readonly uNightFactor = uniform(0.0);
-  private readonly uSkyTime = uniform(0.0);
+  private readonly uTwilightFactor = uniform(0.0);
 
   private readonly sunMesh: THREE.Mesh;
+  private readonly sunHaloMesh: THREE.Mesh;
+  private readonly sunTexture: THREE.CanvasTexture;
   private readonly moonMesh: THREE.Mesh;
+  private readonly moonTexture: THREE.CanvasTexture;
   private readonly stars: THREE.Points;
-  private readonly shootingStarPool: ShootingStar[] = createShootingStarPool(6);
-  private readonly shootingStarPositions = new Float32Array(6 * 2 * 3);
-  private readonly shootingStarLines: THREE.LineSegments;
   private readonly cloudsInstanced: THREE.InstancedMesh;
   private readonly cloudData: CloudInstanceData[] = [];
   private readonly cloudMat: THREE.MeshBasicNodeMaterial;
-  private readonly cloudVibrantUniform = uniform(1.0);
-  private readonly cloudSunColorUniform = uniform(new THREE.Color('#fff9ee'));
-  private readonly cloudUnderColorUniform = uniform(new THREE.Color('#c8dcf5'));
-  private readonly cloudBaseColorUniform = uniform(new THREE.Color('#ffffff'));
+  private readonly cloudTopColorUniform = uniform(new THREE.Color('#ffffff'));
+  private readonly cloudSideColorUniform = uniform(new THREE.Color('#e8effa'));
+  private readonly cloudUnderColorUniform = uniform(new THREE.Color('#b8cae0'));
+  private readonly cloudSunRimColorUniform = uniform(new THREE.Color('#fff4d8'));
+  private readonly cloudFogColorUniform = uniform(new THREE.Color('#b6d6fc'));
+  private readonly cloudSunDirUniform = uniform(new THREE.Vector3(0.2, 0.9, -0.2).normalize());
+  private readonly cloudRimStrengthUniform = uniform(0.25);
 
   private readonly fog: THREE.Fog;
   private readonly bgColor = new THREE.Color('#7db5ff');
@@ -99,19 +189,19 @@ export class SkySystem {
 
   weatherBlend = 0;
   snowMoodBlend = 0;
+  dryRainBlend = 0;
   daylight = 1;
   twilight = 0;
   private shaderPackEnabled = true;
   private vibrantStrength = 1.0;
-  private neoStrength = 1.0;
   private sunDiskHdrScale = 2.6;
-  private skyElapsedTime = 0;
   private cloudUploadAccum = 0;
   private weatherTimer = 140;
   private lastSunTargetX = NaN;
   private lastSunTargetY = NaN;
   private lastSunTargetZ = NaN;
   private lastDimension: DimensionId | null = null;
+  private netherSoulBlend = 0;
 
   /** 0..1 where 0.25 = noon, 0.5 = sunset, 0.75 = midnight, 0.0 = sunrise */
   timeOfDay = 0.22;
@@ -122,11 +212,11 @@ export class SkySystem {
   constructor(scene: THREE.Scene, enableShadows: boolean) {
     this.shadowsEnabled = enableShadows;
     scene.background = this.bgColor;
-    this.fog = new THREE.Fog('#7db5ff', 38, 92);
+    this.fog = new THREE.Fog('#9ac5fa', 38, 92);
     scene.fog = this.fog;
 
     // Warm directional key light (Sun/Moon) with texel-snapped GPU shadows controlled via light.shadow.autoUpdate
-    this.sunLight = new THREE.DirectionalLight(0xfff5dc, 1.85);
+    this.sunLight = new THREE.DirectionalLight(0xffe9c4, 1.9);
     this.sunLight.castShadow = enableShadows;
     this.sunLight.shadow.autoUpdate = false;
     this.sunLight.shadow.needsUpdate = enableShadows;
@@ -139,17 +229,18 @@ export class SkySystem {
       this.sunLight.shadow.camera.right = d;
       this.sunLight.shadow.camera.top = d;
       this.sunLight.shadow.camera.bottom = -d;
-      this.sunLight.shadow.bias = -0.0004;
-      this.sunLight.shadow.normalBias = 0.025;
+      this.sunLight.shadow.bias = -0.00035;
+      this.sunLight.shadow.normalBias = 0.022;
     }
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
-    this.hemiLight = new THREE.HemisphereLight(0xbcdbff, 0x5c5346, 0.85);
+    // Cool blue sky hemisphere fill vs warm bounced earth ground fill (#014, #064)
+    this.hemiLight = new THREE.HemisphereLight(0x7ca6dc, 0x5c5144, 0.85);
     scene.add(this.hemiLight);
 
-    // Procedural Atmospheric Gradient Sky Dome (TSL MeshBasicNodeMaterial — WebGPU + WebGL2)
-    const domeGeo = new THREE.SphereGeometry(620, 24, 16);
+    // Physically Grounded Rayleigh + Henyey-Greenstein Mie Sky Dome with 8-bit Anti-Banding Dithering
+    const domeGeo = new THREE.SphereGeometry(620, 28, 20);
     this.skyDomeMat = new THREE.MeshBasicNodeMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -158,86 +249,56 @@ export class SkySystem {
 
     const dir = normalize(positionLocal);
     const up = clamp(dir.y, 0.0, 1.0);
-    const horizonCurve = pow(float(1.0).sub(up), mix(2.35, 2.85, this.uVibrantStrength));
-    const vibClamped = min(float(1.0), this.uVibrantStrength);
-    const richZenith = mix(
-      this.uZenithColor.rgb,
-      this.uZenithColor.rgb.mul(vec3(0.72, 0.9, 1.18)),
-      vibClamped,
-    );
-    const baseSky = mix(
-      richZenith,
-      this.uHorizonColor.mul(mix(1.0, 0.94, vibClamped)),
-      horizonCurve,
-    );
+    // Crisp Rayleigh dome curve during day/sunset (rich blue zenith) and steep horizon falloff at night (#097)
+    const horizonExp = mix(float(3.35), float(4.8), this.uNightFactor);
+    const horizonCurve = pow(float(1.0).sub(up), horizonExp);
+    const baseSky = mix(this.uZenithColor.rgb, this.uHorizonColor.rgb, horizonCurve);
 
-    const horizonBand = exp(abs(dir.y).mul(-10.5)).mul(min(float(1.15), this.uVibrantStrength));
-    const warmHorizonSky = mix(
-      baseSky,
-      mix(this.uHorizonColor, this.uSunGlowColor, 0.24),
-      horizonBand.mul(0.28),
-    );
-
+    // Warm sunset / dawn atmospheric horizon scattering band (#011, #014, #094)
     const sunN = normalize(this.uSunDir);
-    const sunAmt = max(dot(dir, sunN), 0.0);
-    const broadHalo = pow(sunAmt, 6.5).mul(this.uVibrantStrength.mul(0.08).add(0.24));
-    const tightHalo = pow(sunAmt, 44.0).mul(this.uVibrantStrength.mul(0.14).add(0.42));
-    const sunlitSky = warmHorizonSky.add(
-      this.uSunGlowColor.mul(broadHalo.add(tightHalo)).mul(this.uGlowStrength),
+    const cosTheta = dot(dir, sunN);
+    const sunAmt = max(cosTheta, 0.0);
+    const horizonBand = exp(abs(dir.y).mul(-9.5));
+    const twilightBand = mix(
+      baseSky,
+      mix(this.uHorizonColor.rgb, this.uSunGlowColor.rgb, 0.42),
+      horizonBand.mul(this.uTwilightFactor.mul(0.55).add(0.14)),
     );
 
-    // Multi-layered Northern Lights Aurora Curtain at clear night/twilight
-    const wave1 = sin(
-      dir.x.mul(5.2).add(dir.z.mul(3.8)).add(this.uSkyTime.mul(0.16)).add(sin(dir.z.mul(7.0).sub(this.uSkyTime.mul(0.12)))),
-    );
-    const wave2 = sin(
-      dir.x.mul(9.5).sub(dir.z.mul(6.2)).sub(this.uSkyTime.mul(0.22)).add(cos(dir.x.mul(4.5).add(this.uSkyTime.mul(0.1)))),
-    );
-    const ribbon = smoothstep(0.52, 0.98, wave1)
-      .mul(smoothstep(0.1, 0.4, dir.y))
-      .mul(smoothstep(0.86, 0.34, dir.y));
-    const curtain = smoothstep(0.35, 0.96, wave1.mul(0.6).add(wave2.mul(0.4)))
-      .mul(smoothstep(0.14, 0.45, dir.y))
-      .mul(smoothstep(0.82, 0.38, dir.y));
-    const emeraldCyan = mix(
-      vec3(0.08, 0.68, 0.56),
-      vec3(0.18, 0.48, 0.92),
-      sin(dir.x.mul(3.0).add(this.uSkyTime.mul(0.09))).mul(0.5).add(0.5),
-    );
-    const violetVeil = vec3(0.46, 0.22, 0.88);
-    const auroraCol = mix(
-      emeraldCyan,
-      violetVeil,
-      smoothstep(0.35, 0.72, dir.y).mul(this.uNeoStrength.mul(0.45).add(0.4)),
-    );
-    const auroraActive = smoothstep(0.35, 0.55, this.uVibrantStrength).mul(
-      smoothstep(0.14, 0.28, this.uNightFactor),
-    );
-    const auroraBoost = this.uNeoStrength.mul(0.16).add(0.14);
-    const skyWithAurora = sunlitSky.add(
-      auroraCol
-        .mul(ribbon.add(curtain.mul(this.uNeoStrength).mul(0.7)))
-        .mul(this.uNightFactor)
-        .mul(min(float(1.15), this.uVibrantStrength))
-        .mul(auroraBoost)
-        .mul(auroraActive),
+    // Henyey-Greenstein Mie forward scattering (g = 0.66) + crisp inner solar aureole
+    const g = float(0.66);
+    const g2 = float(0.4356);
+    const hgDenom = pow(max(float(0.08), float(1.0).add(g2).sub(g.mul(2.0).mul(cosTheta))), 1.5);
+    const miePhase = clamp(float(1.0).sub(g2).div(hgDenom).mul(0.14), 0.0, 1.6);
+    const tightAureole = pow(sunAmt, 36.0).mul(0.55);
+    const sunlitSky = twilightBand.add(
+      this.uSunGlowColor.rgb.mul(miePhase.add(tightAureole)).mul(this.uGlowStrength),
     );
 
+    // Below-horizon seamless blend
     const belowHorizon = mix(
-      this.uHorizonColor,
-      this.uHorizonColor.mul(0.86),
-      clamp(dir.y.mul(-3.0), 0.0, 1.0),
+      this.uHorizonColor.rgb,
+      this.uHorizonColor.rgb.mul(0.78),
+      clamp(dir.y.mul(-3.2), 0.0, 1.0),
     );
-    this.skyDomeMat.colorNode = select(dir.y.lessThan(0.0), belowHorizon, skyWithAurora);
+    const rawSky = select(dir.y.lessThan(0.0), belowHorizon, sunlitSky);
+
+    // Mandatory 8-bit triangular dithering (±0.5/255) eliminates night sky banding (#097, #099)
+    const ditherSeed1 = fract(sin(dot(dir.xy.mul(913.7).add(dir.z.mul(419.3)), vec3(12.9898, 78.233, 37.719).xy)).mul(43758.5453));
+    const ditherSeed2 = fract(sin(dot(dir.yz.mul(731.1).add(dir.x.mul(521.7)), vec3(39.346, 11.135, 83.155).xy)).mul(28461.7321));
+    const triDither = ditherSeed1.sub(ditherSeed2).mul(1.0 / 255.0);
+    this.skyDomeMat.colorNode = max(rawSky.add(vec3(triDither)), vec3(0.0));
 
     this.skyDome = new THREE.Mesh(domeGeo, this.skyDomeMat);
     this.skyDome.renderOrder = -2;
     this.group.add(this.skyDome);
 
-    // Blocky Sun
-    const sunGeo = new THREE.PlaneGeometry(60, 60);
+    // Authentic Minecraft Square Sun + Soft Concentric Atmospheric Corona
+    this.sunTexture = createPixelSunTexture();
+    const sunGeo = new THREE.PlaneGeometry(54, 54);
     const sunMat = new THREE.MeshBasicMaterial({
-      color: 0xfff5bd,
+      map: this.sunTexture,
+      color: 0xfff7d0,
       fog: false,
       depthWrite: false,
       toneMapped: false,
@@ -247,10 +308,28 @@ export class SkySystem {
     this.sunMesh.renderOrder = -1;
     this.group.add(this.sunMesh);
 
-    // Blocky Moon
-    const moonGeo = new THREE.PlaneGeometry(44, 44);
+    const haloGeo = new THREE.PlaneGeometry(118, 118);
+    const haloMat = new THREE.MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const haloDist = length(positionLocal.xy.div(59.0));
+    const haloFalloff = exp(haloDist.mul(haloDist).mul(-4.8)).mul(smoothstep(1.0, 0.15, haloDist));
+    haloMat.colorNode = this.uSunGlowColor.rgb.mul(0.42);
+    haloMat.opacityNode = haloFalloff.mul(this.uGlowStrength.mul(0.85));
+    this.sunHaloMesh = new THREE.Mesh(haloGeo, haloMat);
+    this.sunHaloMesh.renderOrder = -1;
+    this.group.add(this.sunHaloMesh);
+
+    // Authentic Cratered Pixel-Art Blocky Moon
+    this.moonTexture = createPixelMoonTexture();
+    const moonGeo = new THREE.PlaneGeometry(42, 42);
     const moonMat = new THREE.MeshBasicMaterial({
-      color: 0xdbe6ff,
+      map: this.moonTexture,
+      color: 0xe6eeff,
       fog: false,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -259,22 +338,30 @@ export class SkySystem {
     this.moonMesh.renderOrder = -1;
     this.group.add(this.moonMesh);
 
-    // Starfield at 520m radius
-    const starCount = 260;
+    // Crisp Authentic Minecraft Night Starfield (420 square pixel stars at 520m radius)
+    const starCount = 420;
     const starPos = new Float32Array(starCount * 3);
+    const starCol = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
       const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
+      const phi = Math.acos(Math.random()); // upper hemisphere only
       const r = 520;
       starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      starPos[i * 3 + 1] = Math.abs(r * Math.cos(phi)) + 20;
+      starPos[i * 3 + 1] = r * Math.cos(phi) + 16;
       starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+      const bright = 0.52 + Math.random() * 0.48;
+      // Subtle realistic starlight tint (cool white / faint blue-white / warm pale gold)
+      const tint = Math.random();
+      starCol[i * 3] = bright * (tint > 0.8 ? 1.0 : 0.88);
+      starCol[i * 3 + 1] = bright * 0.94;
+      starCol[i * 3 + 2] = bright * (tint < 0.3 ? 1.0 : 0.95);
     }
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    starGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
     const starMat = new THREE.PointsMaterial({
-      color: 0xffffff,
-      size: 2.6,
+      vertexColors: true,
+      size: 2.1,
       sizeAttenuation: false,
       transparent: true,
       opacity: 0,
@@ -284,45 +371,41 @@ export class SkySystem {
     this.stars = new THREE.Points(starGeo, starMat);
     this.group.add(this.stars);
 
-    // Pooled Neo Night-Sky Shooting Stars
-    const meteorGeo = new THREE.BufferGeometry();
-    meteorGeo.setAttribute('position', new THREE.BufferAttribute(this.shootingStarPositions, 3));
-    const meteorMat = new THREE.LineBasicMaterial({
-      color: 0xe0f2fe,
-      transparent: true,
-      opacity: 0.85,
-      fog: false,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    this.shootingStarLines = new THREE.LineSegments(meteorGeo, meteorMat);
-    this.shootingStarLines.frustumCulled = false;
-    this.shootingStarLines.visible = false;
-    this.group.add(this.shootingStarLines);
-
-    // Crisp authentic Minecraft voxel clouds (bright sunlit white tops, soft cool-blue undersides)
+    // Directional-Lit 3D Blocky Minecraft Clouds (4-block extruded slabs, sunset sunlit rims, smooth horizon fade)
     this.cloudMat = new THREE.MeshBasicNodeMaterial({
       transparent: true,
-      opacity: 0.92,
-      fog: true,
+      depthWrite: true,
+      fog: false,
     });
-    const topMask = smoothstep(-0.4, 0.5, normalLocal.y);
-    const cloudGrad = mix(this.cloudUnderColorUniform, this.cloudSunColorUniform, topMask);
-    this.cloudMat.colorNode = this.cloudBaseColorUniform.rgb.mul(cloudGrad);
+    const topW = smoothstep(0.25, 0.75, normalLocal.y);
+    const bottomW = smoothstep(-0.25, -0.75, normalLocal.y);
+    const baseFaceCol = mix(
+      mix(this.cloudSideColorUniform.rgb, this.cloudTopColorUniform.rgb, topW),
+      this.cloudUnderColorUniform.rgb,
+      bottomW,
+    );
+    const sunRimAmt = max(dot(normalLocal, normalize(this.cloudSunDirUniform)), 0.0).mul(this.cloudRimStrengthUniform);
+    const litCloud = mix(baseFaceCol, this.cloudSunRimColorUniform.rgb, clamp(sunRimAmt, 0.0, 0.72));
+    const cloudCamDelta = sub(positionWorld.xz, cameraPosition.xz);
+    const cloudHorizDist = length(cloudCamDelta);
+    const cloudFogMix = smoothstep(68.0, 148.0, cloudHorizDist);
+    const cloudAlphaFade = float(1.0).sub(smoothstep(96.0, 152.0, cloudHorizDist));
+    this.cloudMat.colorNode = mix(litCloud, this.cloudFogColorUniform.rgb, cloudFogMix.mul(0.82));
+    this.cloudMat.opacityNode = float(0.92).mul(cloudAlphaFade);
 
     const unitCloudGeo = new THREE.BoxGeometry(1, 1, 1);
     this.cloudsInstanced = new THREE.InstancedMesh(unitCloudGeo, this.cloudMat, CLOUD_MAX);
     this.cloudsInstanced.count = this.activeCloudCount;
     this.cloudsInstanced.frustumCulled = false;
     for (let i = 0; i < CLOUD_MAX; i++) {
-      const highTier = i >= 28;
+      const highTier = i >= 30;
       const c: CloudInstanceData = {
-        x: ((i * 37) % 210) - 105,
-        y: (highTier ? 66 : 56) + (i % 4) * 1.4,
-        z: ((i * 53 + (highTier ? 19 : 0)) % 210) - 105,
-        w: (highTier ? 14 : 9) + ((i * 7) % 14),
-        h: (highTier ? 1.2 : 1.8) + (i % 2) * 0.45,
-        d: (highTier ? 8 : 6) + ((i * 5) % 10),
+        x: ((i * 41) % 240) - 120,
+        y: (highTier ? 68 : 58) + (i % 3) * 1.2,
+        z: ((i * 59 + (highTier ? 23 : 0)) % 240) - 120,
+        w: (highTier ? 16 : 11) + ((i * 7) % 16),
+        h: highTier ? 2.2 : 3.2,
+        d: (highTier ? 10 : 7) + ((i * 5) % 12),
       };
       this.cloudData.push(c);
       _cloudPos.set(c.x, c.y, c.z);
@@ -351,8 +434,8 @@ export class SkySystem {
   }
 
   setFogDistance(renderChunks: number): void {
-    this.baseFogFar = Math.max(48, renderChunks * 16 + 18);
-    this.fog.near = this.baseFogFar * 0.48;
+    this.baseFogFar = Math.max(52, renderChunks * 16 + 22);
+    this.fog.near = this.baseFogFar * 0.5;
     this.fog.far = this.baseFogFar;
   }
 
@@ -377,13 +460,10 @@ export class SkySystem {
     return this.timeOfDay > 0.54 && this.timeOfDay < 0.96;
   }
 
-  setShaderPackState(enabled: boolean, sunDiskHdrScale: number, vibrantStrength = 0, neoStrength = 0): void {
+  setShaderPackState(enabled: boolean, sunDiskHdrScale: number, vibrantStrength = 0, _neoStrength = 0): void {
     this.shaderPackEnabled = enabled;
     this.sunDiskHdrScale = sunDiskHdrScale;
     this.vibrantStrength = enabled ? vibrantStrength : 0;
-    this.neoStrength = enabled ? neoStrength : 0;
-    this.uNeoStrength.value = this.neoStrength;
-    this.cloudVibrantUniform.value = Math.min(1.15, this.vibrantStrength);
   }
 
   getSunDirection(out: THREE.Vector3): THREE.Vector3 {
@@ -417,34 +497,62 @@ export class SkySystem {
 
     if (dimension === 'nether') {
       this.group.position.set(anchorX, anchorY, anchorZ);
-      if (this.lastDimension !== 'nether') {
+      const targetSoul = biome === 'Soul Valley' ? 1 : 0;
+      const justEntered = this.lastDimension !== 'nether';
+      if (justEntered) {
         this.lastDimension = 'nether';
-        const atmo = computeNetherAtmosphere();
+        this.netherSoulBlend = targetSoul;
         this.daylight = 0.65;
         this.twilight = 0;
         this.sunMesh.visible = false;
+        this.sunHaloMesh.visible = false;
         this.moonMesh.visible = false;
         this.cloudsGroup.visible = false;
         this.stars.visible = false;
-        this.shootingStarLines.visible = false;
         (this.stars.material as THREE.PointsMaterial).opacity = 0;
-        this.uZenithColor.value.setRGB(atmo.zenith.r, atmo.zenith.g, atmo.zenith.b);
-        this.uHorizonColor.value.setRGB(atmo.horizon.r, atmo.horizon.g, atmo.horizon.b);
-        this.uSunGlowColor.value.setRGB(atmo.sunGlow.r, atmo.sunGlow.g, atmo.sunGlow.b);
-        this.uGlowStrength.value = atmo.glowStrength;
         this.skyDome.visible = true;
-
-        this.bgColor.setRGB(atmo.fog.r, atmo.fog.g, atmo.fog.b);
-        this.fog.color.setRGB(atmo.fog.r, atmo.fog.g, atmo.fog.b);
-        this.fog.near = 10;
-        this.fog.far = Math.min(48, this.baseFogFar * 0.72);
-
-        this.sunLight.color.copy(NETHER_LIGHT);
-        this.sunLight.intensity = 1.1;
-        this.hemiLight.color.setHex(0xb84a2d);
-        this.hemiLight.groundColor.setHex(0x4a1912);
-        this.hemiLight.intensity = 0.92;
+      } else {
+        this.netherSoulBlend += (targetSoul - this.netherSoulBlend) * Math.min(1, dt * 2.2);
       }
+
+      // Dynamically transition between Soul Sand Valley (#1E4B4B cyan fog) and Nether Wastes (#4A090F crimson)
+      const wastes = computeNetherAtmosphere('Nether Wastes');
+      const soul = computeNetherAtmosphere('Soul Valley');
+      const sb = this.netherSoulBlend;
+      _tmpTargetZenith.setRGB(wastes.zenith.r, wastes.zenith.g, wastes.zenith.b).lerp(
+        _tmpTargetHorizon.setRGB(soul.zenith.r, soul.zenith.g, soul.zenith.b),
+        sb,
+      );
+      this.uZenithColor.value.copy(_tmpTargetZenith);
+      _tmpTargetHorizon.setRGB(wastes.horizon.r, wastes.horizon.g, wastes.horizon.b).lerp(
+        _tmpTargetGlow.setRGB(soul.horizon.r, soul.horizon.g, soul.horizon.b),
+        sb,
+      );
+      this.uHorizonColor.value.copy(_tmpTargetHorizon);
+      _tmpTargetGlow.setRGB(wastes.sunGlow.r, wastes.sunGlow.g, wastes.sunGlow.b).lerp(
+        _tmpTargetFog.setRGB(soul.sunGlow.r, soul.sunGlow.g, soul.sunGlow.b),
+        sb,
+      );
+      this.uSunGlowColor.value.copy(_tmpTargetGlow);
+      this.uGlowStrength.value = wastes.glowStrength + (soul.glowStrength - wastes.glowStrength) * sb;
+      this.uNightFactor.value = 0;
+      this.uTwilightFactor.value = 0;
+
+      _tmpTargetFog.setRGB(
+        wastes.fog.r + (soul.fog.r - wastes.fog.r) * sb,
+        wastes.fog.g + (soul.fog.g - wastes.fog.g) * sb,
+        wastes.fog.b + (soul.fog.b - wastes.fog.b) * sb,
+      );
+      this.bgColor.copy(_tmpTargetFog);
+      this.fog.color.copy(_tmpTargetFog);
+      this.fog.near = 10;
+      this.fog.far = Math.min(48, this.baseFogFar * 0.72);
+
+      this.sunLight.color.copy(NETHER_LIGHT).lerp(SOUL_VALLEY_LIGHT, sb);
+      this.sunLight.intensity = 1.08;
+      this.hemiLight.color.setHex(0xb84a2d).lerp(SOUL_VALLEY_LIGHT, sb * 0.85);
+      this.hemiLight.groundColor.setHex(0x4a1912).lerp(new THREE.Color(0x16363a), sb);
+      this.hemiLight.intensity = 0.92;
       this.sunLight.position.set(anchorX + 24, anchorY + 34, anchorZ - 18);
       this.syncSunTarget(anchorX, anchorY, anchorZ);
       return;
@@ -452,34 +560,36 @@ export class SkySystem {
 
     if (dimension === 'end') {
       this.group.position.set(anchorX, anchorY, anchorZ);
-      this.stars.rotation.y += dt * 0.008;
+      this.stars.rotation.y += dt * 0.006;
       if (this.lastDimension !== 'end') {
         this.lastDimension = 'end';
         this.daylight = 0.72;
         this.twilight = 0;
         this.sunMesh.visible = false;
+        this.sunHaloMesh.visible = false;
         this.moonMesh.visible = false;
         this.cloudsGroup.visible = false;
         this.stars.visible = true;
-        this.shootingStarLines.visible = false;
-        (this.stars.material as THREE.PointsMaterial).opacity = 0.94;
+        (this.stars.material as THREE.PointsMaterial).opacity = 0.88;
 
-        this.uZenithColor.value.setRGB(0.03, 0.02, 0.07);
-        this.uHorizonColor.value.setRGB(0.14, 0.07, 0.24);
-        this.uSunGlowColor.value.setRGB(0.45, 0.16, 0.65);
-        this.uGlowStrength.value = 0.42;
+        this.uZenithColor.value.setRGB(0.024, 0.018, 0.052);
+        this.uHorizonColor.value.setRGB(0.11, 0.06, 0.19);
+        this.uSunGlowColor.value.setRGB(0.38, 0.16, 0.56);
+        this.uGlowStrength.value = 0.34;
+        this.uNightFactor.value = 0.6;
+        this.uTwilightFactor.value = 0;
         this.skyDome.visible = true;
 
-        this.bgColor.setRGB(0.06, 0.03, 0.12);
-        this.fog.color.setRGB(0.09, 0.05, 0.17);
+        this.bgColor.setRGB(0.048, 0.028, 0.095);
+        this.fog.color.setRGB(0.075, 0.045, 0.145);
         this.fog.near = 26;
         this.fog.far = Math.max(76, this.baseFogFar * 1.15);
 
-        this.sunLight.color.setHex(0xdcc6ff);
-        this.sunLight.intensity = 1.28;
-        this.hemiLight.color.setHex(0x9b7bd4);
-        this.hemiLight.groundColor.setHex(0x2c1f42);
-        this.hemiLight.intensity = 0.95;
+        this.sunLight.color.setHex(0xd8c6f8);
+        this.sunLight.intensity = 1.24;
+        this.hemiLight.color.setHex(0x8e72c4);
+        this.hemiLight.groundColor.setHex(0x281d3c);
+        this.hemiLight.intensity = 0.92;
       }
       this.sunLight.position.set(anchorX + 26, anchorY + 42, anchorZ - 22);
       this.syncSunTarget(anchorX, anchorY, anchorZ);
@@ -488,9 +598,9 @@ export class SkySystem {
 
     if (this.lastDimension !== 'overworld') {
       this.lastDimension = 'overworld';
-      this.cloudsGroup.visible = true;
-      this.hemiLight.color.setHex(0xbcdbff);
-      this.hemiLight.groundColor.setHex(0x5c5346);
+      this.cloudsGroup.visible = this.activeCloudCount > 0;
+      this.hemiLight.color.setHex(0x7ca6dc);
+      this.hemiLight.groundColor.setHex(0x5c5144);
     }
 
     if (weatherCycle) {
@@ -506,10 +616,14 @@ export class SkySystem {
 
     const isSnowMood =
       this.weather === 'snow' || (this.weather === 'rain' && (biome === 'Snowy Peaks' || biome === 'Taiga'));
+    // Arid Dry Rain (#100): global rain in Desert shifts atmosphere to dusty teal/peach without local drops
+    const isDryRain = this.weather === 'rain' && biome === 'Desert';
     const targetWeather = this.weather === 'clear' ? 0 : 1;
     const targetSnowMood = isSnowMood ? 1 : 0;
+    const targetDryRain = isDryRain ? 1 : 0;
     this.weatherBlend += (targetWeather - this.weatherBlend) * Math.min(1, dt * 2.2);
     this.snowMoodBlend += (targetSnowMood - this.snowMoodBlend) * Math.min(1, dt * 2.4);
+    this.dryRainBlend += (targetDryRain - this.dryRainBlend) * Math.min(1, dt * 2.4);
 
     const angle = this.timeOfDay * Math.PI * 2;
     const sunSin = Math.sin(angle);
@@ -520,15 +634,20 @@ export class SkySystem {
     const orbitR = 460;
     this.sunMesh.position.set(sunCos * orbitR, sunSin * orbitR, -112);
     this.sunMesh.lookAt(anchorX, anchorY, anchorZ);
-    this.sunMesh.visible = this.weatherBlend < 0.7 && !underwater;
+    const sunVisible = this.weatherBlend < 0.72 && !underwater && sunSin > -0.14;
+    this.sunMesh.visible = sunVisible;
+
+    this.sunHaloMesh.position.set(sunCos * (orbitR + 6), sunSin * (orbitR + 6), -114);
+    this.sunHaloMesh.lookAt(anchorX, anchorY, anchorZ);
+    this.sunHaloMesh.visible = sunVisible && this.shaderPackEnabled;
 
     this.moonMesh.position.set(-sunCos * orbitR, -sunSin * orbitR, 112);
     this.moonMesh.lookAt(anchorX, anchorY, anchorZ);
-    this.moonMesh.visible = this.weatherBlend < 0.7 && !underwater;
+    this.moonMesh.visible = this.weatherBlend < 0.72 && !underwater && sunSin < 0.14;
 
     const daylight = THREE.MathUtils.clamp((sunSin + 0.18) / 0.58, 0, 1);
     this.daylight = daylight;
-    const twilight = Math.exp(-Math.pow(sunSin * 4.8, 2));
+    const twilight = Math.exp(-Math.pow((sunSin - 0.04) * 3.4, 2));
     this.twilight = twilight;
 
     const sunMat = this.sunMesh.material as THREE.MeshBasicMaterial;
@@ -536,38 +655,39 @@ export class SkySystem {
     const hdrScale = this.shaderPackEnabled ? this.sunDiskHdrScale : 1.0;
     sunMat.color.setRGB(_tmpSunColor.r * hdrScale, _tmpSunColor.g * hdrScale, _tmpSunColor.b * hdrScale);
 
-    this.skyElapsedTime += dt;
-    const atmo = computeSkyAtmosphere(sunSin, this.weatherBlend, this.snowMoodBlend);
+    const atmo = computeSkyAtmosphere(sunSin, this.weatherBlend, this.snowMoodBlend, this.dryRainBlend);
     this.uZenithColor.value.setRGB(atmo.zenith.r, atmo.zenith.g, atmo.zenith.b);
     this.uHorizonColor.value.setRGB(atmo.horizon.r, atmo.horizon.g, atmo.horizon.b);
     this.uSunGlowColor.value.setRGB(atmo.sunGlow.r, atmo.sunGlow.g, atmo.sunGlow.b);
     _sunDir.set(sunCos * orbitR, sunSin * orbitR, -112).normalize();
     this.uSunDir.value.copy(_sunDir);
     this.uGlowStrength.value =
-      atmo.glowStrength * (this.shaderPackEnabled ? 1.08 + twilight * 0.24 + this.vibrantStrength * 0.1 : 1.0);
+      atmo.glowStrength * (this.shaderPackEnabled ? 1.08 + twilight * 0.24 + this.vibrantStrength * 0.08 : 1.0);
     this.uVibrantStrength.value = this.vibrantStrength;
-    this.uNightFactor.value = THREE.MathUtils.clamp(1 - daylight * 1.45, 0, 1) * (1 - this.weatherBlend);
-    this.uSkyTime.value = this.skyElapsedTime;
+    const nightAmt = THREE.MathUtils.clamp(1 - daylight * 1.45, 0, 1);
+    this.uNightFactor.value = nightAmt * (1 - this.weatherBlend * 0.5);
+    this.uTwilightFactor.value = twilight * (1 - this.weatherBlend * 0.75);
     this.skyDome.visible = !underwater;
 
     if (underwater) {
       const uwFog = this.shaderPackEnabled ? UNDERWATER_FOG_SHADERPACK : UNDERWATER_FOG;
       this.bgColor.copy(uwFog);
       this.fog.color.copy(uwFog);
-      this.fog.near = this.shaderPackEnabled ? 3.5 : 2;
-      this.fog.far = this.shaderPackEnabled ? 27 : 20;
+      this.fog.near = this.shaderPackEnabled ? 4.0 : 2.5;
+      this.fog.far = this.shaderPackEnabled ? 30 : 22;
     } else {
       this.bgColor.setRGB(atmo.fog.r, atmo.fog.g, atmo.fog.b);
       this.fog.color.setRGB(atmo.fog.r, atmo.fog.g, atmo.fog.b);
-      const weatherFogScale = 1 - this.weatherBlend * (0.24 + this.snowMoodBlend * 0.06);
-      this.fog.near = this.baseFogFar * (this.vibrantStrength > 0.5 ? 0.52 : 0.46) * weatherFogScale;
-      this.fog.far = this.baseFogFar * (this.vibrantStrength > 0.5 ? 1.08 : 1.0) * weatherFogScale;
+      const weatherFogScale = 1 - this.weatherBlend * (0.28 + this.snowMoodBlend * 0.14 - this.dryRainBlend * 0.1);
+      this.fog.near = this.baseFogFar * (this.vibrantStrength > 0.5 ? 0.54 : 0.48) * weatherFogScale;
+      this.fog.far = this.baseFogFar * (this.vibrantStrength > 0.5 ? 1.12 : 1.0) * weatherFogScale;
     }
 
     let targetX = anchorX;
     let targetY = anchorY;
     let targetZ = anchorZ;
     if (this.shadowsEnabled) {
+      // Texel-snapped orthographic shadow frustum eliminates swimming voxel shadow edges
       const texelSize = (this.shadowHalfExtent * 2) / this.shadowMapSize;
       const snapStep = texelSize * 2;
       targetX = Math.round(anchorX / snapStep) * snapStep;
@@ -575,90 +695,82 @@ export class SkySystem {
       targetZ = Math.round(anchorZ / snapStep) * snapStep;
     }
 
-    const weatherDim = 1 - this.weatherBlend * (0.36 - this.snowMoodBlend * 0.12);
+    // Overcast snowfall dims directional sun strongly (#095); rain softens it moderately
+    const weatherDim = 1 - this.weatherBlend * (0.48 + this.snowMoodBlend * 0.24 - this.dryRainBlend * 0.18);
     if (sunSin >= -0.05) {
       this.sunLight.position.set(targetX + sunCos * 65, targetY + Math.max(12, sunSin * 65), targetZ - 22);
-      _tmpSunColor.copy(DAY_SUN).lerp(SUNSET_SUN, twilight * (0.8 + this.vibrantStrength * 0.14));
+      _tmpSunColor.copy(DAY_SUN).lerp(SUNSET_SUN, twilight * (0.86 + this.vibrantStrength * 0.10));
       this.sunLight.color.copy(_tmpSunColor);
-      this.sunLight.intensity = (0.48 + daylight * (1.48 + this.vibrantStrength * 0.24)) * weatherDim;
+      this.sunLight.intensity = (0.38 + daylight * (1.64 + this.vibrantStrength * 0.24)) * weatherDim;
     } else {
       this.sunLight.position.set(targetX - sunCos * 65, targetY + Math.max(12, -sunSin * 65), targetZ + 22);
       this.sunLight.color.copy(MOON_LIGHT);
-      this.sunLight.intensity = (0.38 + this.vibrantStrength * 0.1) * weatherDim;
+      this.sunLight.intensity = (0.22 + this.vibrantStrength * 0.04) * weatherDim;
     }
     this.syncSunTarget(targetX, targetY, targetZ);
 
+    // Calibrated Warm Key / Cool Sky-Hemisphere Shadow Fill (true Linear RGB so nights stay moody & torches POP!)
+    const isSnowBiome = biome === 'Snowy Peaks' || this.snowMoodBlend > 0.5;
     if (this.vibrantStrength > 0.5) {
+      const snowCoolBoost = isSnowBiome ? 0.08 : 0;
       this.hemiLight.color.setRGB(
-        THREE.MathUtils.lerp(0.55, 0.72, daylight) + twilight * 0.18,
-        THREE.MathUtils.lerp(0.68, 0.85, daylight) - twilight * 0.04,
-        THREE.MathUtils.lerp(0.95, 1.0, daylight) - twilight * 0.12,
+        THREE.MathUtils.lerp(0.052, 0.36, daylight) + twilight * 0.24,
+        THREE.MathUtils.lerp(0.088, 0.58 + snowCoolBoost * 0.5, daylight) + twilight * 0.02,
+        THREE.MathUtils.lerp(0.22, 0.92 + snowCoolBoost, daylight) - twilight * 0.16,
       );
       this.hemiLight.groundColor.setRGB(
-        0.38 + twilight * 0.12,
-        0.34 + daylight * 0.06,
-        0.26 + (1 - daylight) * 0.08,
+        THREE.MathUtils.lerp(0.024, 0.26, daylight) + twilight * 0.14,
+        THREE.MathUtils.lerp(0.032, 0.23, daylight) + (isSnowBiome ? 0.05 : 0),
+        THREE.MathUtils.lerp(0.058, 0.18, daylight) + (isSnowBiome ? 0.12 : 0),
       );
     } else {
-      this.hemiLight.color.setHex(0xbcdbff);
-      this.hemiLight.groundColor.setHex(0x5c5346);
+      this.hemiLight.color.setHex(0x8bb6e8);
+      this.hemiLight.groundColor.setHex(0x554b3e);
     }
     this.hemiLight.intensity =
-      (0.36 + daylight * (0.58 + this.vibrantStrength * 0.1)) *
-      (1 - this.weatherBlend * (0.16 - this.snowMoodBlend * 0.08));
+      (0.18 + daylight * (0.68 + this.vibrantStrength * 0.14)) *
+      (1 - this.weatherBlend * (0.14 - this.snowMoodBlend * 0.08));
 
-    const cloudDayScale = 0.24 + daylight * 0.76;
-    this.cloudSunColorUniform.value
-      .copy(DAY_SUN)
-      .lerp(SUNSET_SUN, twilight * 0.65)
-      .multiplyScalar(cloudDayScale);
-    this.cloudUnderColorUniform.value
-      .setRGB(
-        (0.76 + twilight * 0.16) * cloudDayScale,
-        (0.84 - twilight * 0.1) * cloudDayScale,
-        (0.95 - twilight * 0.16) * cloudDayScale,
-      )
-      .lerp(CLOUD_RAIN, this.weatherBlend * 0.6);
+    // Directional-Lit 3D Blocky Clouds color calibration (#003, #006, #010, #064, #094, #098, #100)
+    const cloudDayScale = 0.16 + daylight * 0.84;
     _tmpWeatherCloud.copy(CLOUD_RAIN).lerp(CLOUD_SNOW, this.snowMoodBlend);
-    this.cloudBaseColorUniform.value.copy(CLOUD_CLEAR).lerp(_tmpWeatherCloud, this.weatherBlend * 0.75);
+    this.cloudTopColorUniform.value
+      .copy(CLOUD_CLEAR)
+      .lerp(CLOUD_SUNSET_RIM, twilight * 0.42)
+      .lerp(_tmpWeatherCloud, this.weatherBlend * (0.72 - this.dryRainBlend * 0.25))
+      .multiplyScalar(cloudDayScale);
 
+    this.cloudSideColorUniform.value
+      .setRGB(0.86, 0.91, 0.98)
+      .lerp(CLOUD_SUNSET_RIM, twilight * 0.58)
+      .lerp(CLOUD_DAWN_UNDER, nightAmt * 0.65)
+      .lerp(_tmpWeatherCloud, this.weatherBlend * 0.78)
+      .multiplyScalar(cloudDayScale);
+
+    this.cloudUnderColorUniform.value
+      .setRGB(0.66, 0.76, 0.90)
+      .lerp(CLOUD_DAWN_UNDER, Math.max(nightAmt * 0.75, twilight * 0.42))
+      .lerp(CLOUD_RAIN, this.weatherBlend * (0.85 - this.dryRainBlend * 0.45))
+      .lerp(CLOUD_DRY_RAIN_UNDER, this.dryRainBlend * this.weatherBlend * 0.78)
+      .multiplyScalar(0.22 + daylight * 0.78);
+
+    this.cloudSunRimColorUniform.value
+      .copy(DAY_SUN)
+      .lerp(CLOUD_SUNSET_RIM, twilight * 0.92)
+      .lerp(CLOUD_DRY_RAIN_UNDER, this.dryRainBlend * this.weatherBlend * 0.6)
+      .multiplyScalar(0.35 + daylight * 0.82);
+
+    this.cloudFogColorUniform.value.setRGB(atmo.fog.r, atmo.fog.g, atmo.fog.b);
+    this.cloudSunDirUniform.value.copy(_sunDir);
+    this.cloudRimStrengthUniform.value = (0.24 + twilight * 0.68) * (1 - this.weatherBlend * 0.55);
+
+    // Stars visibility (#097, #099)
     const starOpacity = underwater
       ? 0
-      : THREE.MathUtils.clamp((0.25 - daylight) * 4, 0, 0.92) * (1 - this.weatherBlend);
+      : THREE.MathUtils.clamp((0.26 - daylight) * 4.2, 0, 0.95) * (1 - this.weatherBlend * 0.9);
     this.stars.visible = starOpacity > 0.01;
     if (this.stars.visible) {
       (this.stars.material as THREE.PointsMaterial).opacity = starOpacity;
-    }
-
-    const nightClear = underwater ? 0 : Math.max(0, 1 - daylight * 1.45) * (1 - this.weatherBlend);
-    stepShootingStars(this.shootingStarPool, dt, nightClear);
-    let anyMeteor = false;
-    for (let i = 0; i < this.shootingStarPool.length; i++) {
-      const m = this.shootingStarPool[i];
-      const off = i * 6;
-      if (m.active && nightClear > 0.15) {
-        anyMeteor = true;
-        const speed = Math.hypot(m.vx, m.vy, m.vz) || 1;
-        const tailScale = m.tailLength / speed;
-        this.shootingStarPositions[off] = m.x;
-        this.shootingStarPositions[off + 1] = m.y;
-        this.shootingStarPositions[off + 2] = m.z;
-        this.shootingStarPositions[off + 3] = m.x - m.vx * tailScale;
-        this.shootingStarPositions[off + 4] = m.y - m.vy * tailScale;
-        this.shootingStarPositions[off + 5] = m.z - m.vz * tailScale;
-      } else {
-        this.shootingStarPositions[off] = 0;
-        this.shootingStarPositions[off + 1] = -9999;
-        this.shootingStarPositions[off + 2] = 0;
-        this.shootingStarPositions[off + 3] = 0;
-        this.shootingStarPositions[off + 4] = -9999;
-        this.shootingStarPositions[off + 5] = 0;
-      }
-    }
-    this.shootingStarLines.visible = anyMeteor;
-    if (anyMeteor) {
-      (this.shootingStarLines.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-      (this.shootingStarLines.material as THREE.LineBasicMaterial).opacity = Math.min(0.9, nightClear * 0.95);
     }
 
     this.cloudsGroup.visible = !underwater && this.activeCloudCount > 0;
@@ -668,17 +780,17 @@ export class SkySystem {
         const stepDt = this.cloudUploadAccum;
         this.cloudUploadAccum = 0;
         this.cloudsGroup.position.z = anchorZ;
-        const cloudStep = stepDt * (1.1 + this.weatherBlend * (1.6 - this.snowMoodBlend * 0.5));
+        const cloudStep = stepDt * (1.05 + this.weatherBlend * (1.5 - this.snowMoodBlend * 0.45));
         const matArr = this.cloudsInstanced.instanceMatrix.array as Float32Array;
         const count = this.activeCloudCount;
         for (let i = 0; i < count; i++) {
           const c = this.cloudData[i];
           c.x += cloudStep;
           const rel = c.x - anchorX;
-          if (rel > 110) {
-            c.x -= 220;
-          } else if (rel < -110) {
-            c.x += 220;
+          if (rel > 120) {
+            c.x -= 240;
+          } else if (rel < -120) {
+            c.x += 240;
           }
           matArr[(i << 4) + 12] = c.x;
         }
@@ -703,12 +815,14 @@ export class SkySystem {
     this.skyDomeMat.dispose();
     this.sunMesh.geometry.dispose();
     (this.sunMesh.material as THREE.Material).dispose();
+    this.sunTexture.dispose();
+    this.sunHaloMesh.geometry.dispose();
+    (this.sunHaloMesh.material as THREE.Material).dispose();
     this.moonMesh.geometry.dispose();
     (this.moonMesh.material as THREE.Material).dispose();
+    this.moonTexture.dispose();
     this.stars.geometry.dispose();
     (this.stars.material as THREE.Material).dispose();
-    this.shootingStarLines.geometry.dispose();
-    (this.shootingStarLines.material as THREE.Material).dispose();
     this.cloudsInstanced.geometry.dispose();
     this.cloudsInstanced.dispose();
     this.cloudMat.dispose();

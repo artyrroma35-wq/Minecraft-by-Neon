@@ -80,7 +80,7 @@ export function AnvilModal({
   return (
     <div
       className="fixed inset-0 z-30 flex items-center justify-center p-4"
-      style={{ backgroundColor: 'rgba(10, 12, 16, 0.76)' }}
+      style={{ backgroundColor: 'rgba(12, 12, 12, 0.78)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Наковальня: починка и переименование"
@@ -124,7 +124,7 @@ export function AnvilModal({
               onChange={(e) => setCustomName(e.target.value)}
               placeholder={primaryStack ? tItemName(primaryStack.id) : 'Выберите предмет...'}
               disabled={!primaryStack}
-              className="flex-1 px-2.5 py-1.5 bg-[#242429] text-[#f5f5f5] border-2 border-[#52525b] font-pixel text-xs outline-none focus:border-[#7dd3fc]"
+              className="flex-1 px-2.5 py-1.5 bg-[#202020] text-[#f5f5f5] border-2 border-[#4a4a4a] font-pixel text-xs outline-none focus:border-[#e6c24a]"
             />
           </div>
 
@@ -244,7 +244,7 @@ export function AnvilModal({
                     title={getRuName(stack)}
                     aria-label={`Основной: ${getRuName(stack)}`}
                     className={`mc-slot aspect-square flex items-center justify-center cursor-pointer ${
-                      selected ? 'ring-2 ring-[#2563eb]' : ''
+                      selected ? 'ring-2 ring-[#3f6d34]' : ''
                     }`}
                   >
                     <ItemIcon

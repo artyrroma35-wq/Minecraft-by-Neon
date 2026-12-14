@@ -80,8 +80,8 @@ export class BiomeAtmosphereSystem {
 
     const centered = uv().sub(vec2(0.5, 0.5));
     const d = length(centered);
-    const core = exp(d.mul(d).mul(-24.0));
-    const halo = smoothstep(0.5, 0.0, d).mul(0.48);
+    const core = exp(d.mul(d).mul(-68.0));
+    const halo = smoothstep(0.34, 0.0, d).mul(0.16);
     const mask = core.add(halo);
 
     this.material = new THREE.SpriteNodeMaterial({
@@ -90,8 +90,8 @@ export class BiomeAtmosphereSystem {
       blending: THREE.AdditiveBlending,
     });
     this.material.positionNode = aCenter;
-    this.material.scaleNode = aSize.mul(this.uScaleMult).mul(0.32);
-    this.material.colorNode = aColor.mul(core.mul(0.85).add(0.75));
+    this.material.scaleNode = aSize.mul(this.uScaleMult).mul(0.18);
+    this.material.colorNode = aColor.mul(core.mul(0.95).add(0.45));
     this.material.opacityNode = mask.mul(aAlpha).mul(nearFade).mul(farFade);
 
     this.mesh = new THREE.InstancedMesh(this.geometry, this.material, PARTICLE_COUNT);
@@ -148,14 +148,14 @@ export class BiomeAtmosphereSystem {
 
     this.uScaleMult.value =
       kind === 'fireflies'
-        ? 1.85
-        : kind === 'nether_ash'
-          ? 1.25
+        ? 0.42
+        : kind === 'nether_ash' || kind === 'soul_ash'
+          ? 0.72
           : kind === 'end_spores'
-            ? 1.3
+            ? 0.78
             : kind === 'underwater_motes'
-              ? 1.12
-              : 0.96;
+              ? 0.65
+              : 0.58;
 
     const count = this.activeCount;
     let maxAlpha = 0;

@@ -35,7 +35,7 @@ export function computeTileUVRect(tileIndex: number): TileUVRect {
 export function getTileBaseRoughness(tileIndex: number): number {
   switch (tileIndex) {
     case TILE.WATER:
-      return 0.14;
+      return 0.08;
     case TILE.ICE:
     case TILE.GLASS:
     case TILE.NETHER_PORTAL:
@@ -44,7 +44,7 @@ export function getTileBaseRoughness(tileIndex: number): number {
     case TILE.AMETHYST_CLUSTER:
     case TILE.CONDUIT:
     case TILE.SLIME_BLOCK:
-      return 0.18;
+      return 0.20;
     case TILE.LAVA:
     case TILE.EMERALD_BLOCK:
     case TILE.DIAMOND_BLOCK:
@@ -57,7 +57,7 @@ export function getTileBaseRoughness(tileIndex: number): number {
     case TILE.POWERED_RAIL:
     case TILE.HOPPER_TOP:
     case TILE.HOPPER_SIDE:
-      return 0.3;
+      return 0.28;
     case TILE.OBSIDIAN:
     case TILE.ENCHANT_TOP:
     case TILE.ENCHANT_SIDE:
@@ -78,20 +78,21 @@ export function getTileBaseRoughness(tileIndex: number): number {
     case TILE.END_PORTAL:
     case TILE.DRAGON_EGG:
       return 0.42;
+    case TILE.PRISMARINE:
+      return 0.56;
     case TILE.REDSTONE_LAMP_OFF:
     case TILE.NETHER_BRICKS:
     case TILE.REDSTONE_DUST:
     case TILE.REPEATER_OFF:
     case TILE.SCULK_BLOCK:
-    case TILE.PRISMARINE:
-      return 0.62;
+      return 0.64;
     case TILE.DIAMOND_ORE:
     case TILE.EMERALD_ORE:
     case TILE.GOLD_ORE:
     case TILE.IRON_ORE:
     case TILE.QUARTZ_ORE:
     case TILE.REDSTONE_ORE:
-      return 0.66;
+      return 0.68;
     case TILE.CHEST_FRONT:
     case TILE.CHEST_TOP:
     case TILE.CHEST_SIDE:
@@ -105,7 +106,7 @@ export function getTileBaseRoughness(tileIndex: number): number {
     case TILE.LEVER:
     case TILE.JUKEBOX_TOP:
     case TILE.JUKEBOX_SIDE:
-      return 0.76;
+      return 0.78;
     case TILE.STONE:
     case TILE.DEEPSLATE:
     case TILE.BLACKSTONE:
@@ -132,13 +133,16 @@ export function getTileBaseRoughness(tileIndex: number): number {
     case TILE.PURPUR:
     case TILE.END_PORTAL_FRAME_TOP:
     case TILE.END_PORTAL_FRAME_SIDE:
-      return 0.84;
+      return 0.87;
     case TILE.FARMLAND:
     case TILE.HAY_SIDE:
     case TILE.HAY_TOP:
     case TILE.SOUL_SAND:
     case TILE.MOSS_BLOCK:
-      return 0.89;
+    case TILE.SAND:
+    case TILE.DIRT:
+    case TILE.GRAVEL:
+      return 0.91;
     case TILE.WOOL_WHITE:
     case TILE.WOOL_RED:
     case TILE.WOOL_BLUE:
@@ -149,50 +153,49 @@ export function getTileBaseRoughness(tileIndex: number): number {
     case TILE.COBWEB:
       return 0.95;
     default:
-      return 0.9;
+      return 0.90;
   }
 }
 
 /**
  * Returns calibrated PBR base metalness (0..1) per atlas tile so metallic ores,
- * emerald blocks, lanterns, obsidian, and iron fittings gleam realistically
- * under RoomEnvironment reflections without darkening dielectric stone or wood.
+ * forged iron/gold/netherite blocks, lanterns, and anvils gleam realistically while
+ * dielectric ice, glass, stone, wood, sand, and snow stay strictly non-metallic.
  */
 export function getTileBaseMetalness(tileIndex: number): number {
   switch (tileIndex) {
     case TILE.IRON_BLOCK:
     case TILE.GOLD_BLOCK:
     case TILE.NETHERITE_BLOCK:
-      return 0.72;
+      return 0.84;
     case TILE.ANVIL:
     case TILE.HOPPER_TOP:
     case TILE.HOPPER_SIDE:
     case TILE.SMITHING_TOP:
-      return 0.64;
+      return 0.72;
     case TILE.RAIL:
     case TILE.POWERED_RAIL:
-      return 0.58;
     case TILE.LANTERN:
-      return 0.56;
+      return 0.64;
     case TILE.EMERALD_BLOCK:
     case TILE.DIAMOND_BLOCK:
     case TILE.AMETHYST_BLOCK:
-      return 0.48;
+      return 0.44;
     case TILE.BEACON:
     case TILE.CONDUIT:
     case TILE.SEA_LANTERN:
-      return 0.34;
+      return 0.26;
     case TILE.GOLD_ORE:
     case TILE.IRON_ORE:
     case TILE.GILDED_BLACKSTONE:
     case TILE.ANCIENT_DEBRIS_SIDE:
     case TILE.ANCIENT_DEBRIS_TOP:
-      return 0.24;
+      return 0.26;
     case TILE.DIAMOND_ORE:
     case TILE.EMERALD_ORE:
     case TILE.QUARTZ_ORE:
     case TILE.REDSTONE_ORE:
-      return 0.2;
+      return 0.22;
     case TILE.PISTON_SIDE:
     case TILE.PISTON_BOTTOM:
       return 0.28;
@@ -207,8 +210,8 @@ export function getTileBaseMetalness(tileIndex: number): number {
     case TILE.NETHER_BRICKS:
     case TILE.JUKEBOX_TOP:
     case TILE.STONE_BUTTON:
-      return 0.1;
+      return 0.08;
     default:
-      return 0.02;
+      return 0.0;
   }
 }

@@ -102,7 +102,7 @@ export class ChatCommandSystem {
     switch (parsed.type) {
       case 'help':
         ctx.pushSystemChat(
-          'Команды v2.1 Neo: /build (10 чертежей) | /fill | /sphere | /pyramid | /shader | /grade | /undo | /kit | /worldinfo | /effect | /xp | /gamerule | /difficulty | /gamemode | /tp | /give | /time | /weather | /dim | /waypoint | /locate | /heal | /seed | /spawn | /clear',
+          'Команды: /build (10 чертежей) | /fill | /sphere | /pyramid | /shader | /grade | /undo | /kit | /worldinfo | /effect | /xp | /gamerule | /difficulty | /gamemode | /tp | /give | /time | /weather | /dim | /waypoint | /locate | /heal | /seed | /spawn | /clear',
         );
         return true;
 

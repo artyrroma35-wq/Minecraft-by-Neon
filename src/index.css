@@ -108,15 +108,15 @@
   color: #2b2b2b;
 }
 
-/* Deep deepslate dark stone panel for high-contrast modals */
+/* Deep neutral obsidian-charcoal stone panel for high-contrast modals */
 .mc-panel-dark {
-  background-color: #1c2028;
-  border: 3px solid #0b0d12;
+  background-color: #242424;
+  border: 3px solid #0e0e0e;
   box-shadow:
-    inset 2px 2px 0px rgba(255, 255, 255, 0.14),
+    inset 2px 2px 0px rgba(255, 255, 255, 0.12),
     inset -2px -2px 0px rgba(0, 0, 0, 0.65),
-    0 16px 40px rgba(0, 0, 0, 0.72);
-  color: #f8fafc;
+    0 14px 34px rgba(0, 0, 0, 0.68);
+  color: #f0f0f0;
 }
 
 .mc-slot {
@@ -132,17 +132,17 @@
 }
 
 .mc-hotbar-slot {
-  background-color: rgba(28, 28, 30, 0.72);
-  border: 2px solid #3f3f44;
-  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.55), inset -1px -1px 0 rgba(255, 255, 255, 0.16);
+  background-color: rgba(24, 24, 24, 0.74);
+  border: 2px solid #3d3d3d;
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.55), inset -1px -1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .mc-hotbar-slot-active {
-  background-color: rgba(48, 48, 52, 0.85);
-  border: 3px solid #f4f4f0;
+  background-color: rgba(44, 44, 44, 0.86);
+  border: 3px solid #f0f0f0;
   box-shadow:
-    0 0 0 2px #1a1a1a,
-    inset 2px 2px 0 rgba(255, 255, 255, 0.3);
+    0 0 0 2px #141414,
+    inset 2px 2px 0 rgba(255, 255, 255, 0.28);
 }
 
 .mc-text-shadow {

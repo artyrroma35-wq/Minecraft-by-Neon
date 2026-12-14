@@ -8,13 +8,13 @@
 
 ```mermaid
 flowchart TB
-  subgraph Browser["Браузер (React 19 + Three.js WebGL2)"]
+  subgraph Browser["Браузер (React 19 + Three.js WebGPU / WebGL2 TSL)"]
     UI["src/App.tsx + ленивые модалки<br/>(HUD, Инвентарь, Карта, Чат, Google UI)"]
     Engine["src/engine/MinecraftEngine.ts<br/>Координатор сцены, ввода, физики и кадра"]
-    Subsystems["src/engine/systems/* (16 подсистем)<br/>terrainMaterials · dropSystem · mapSampler · tntSystem<br/>projectileSystem · vehicleSystem · horseSystem · beaconSystem<br/>campfireJukeboxSystem · endDimensionSystem · worldSimulationSystem<br/>explosionLightSystem · chatCommandSystem · geoMarkers · savePersistence · worldStorage"]
+    Subsystems["src/engine/systems/* (17 подсистем)<br/>terrainMaterials · ultraModels · dropSystem · mapSampler · tntSystem<br/>projectileSystem · vehicleSystem · horseSystem · beaconSystem<br/>campfireJukeboxSystem · endDimensionSystem · worldSimulationSystem<br/>explosionLightSystem · chatCommandSystem · geoMarkers · savePersistence · worldStorage"]
     DH["src/engine/distantHorizons.ts<br/>Многоуровневые LOD-кольца до 32 чанков"]
-    Post["src/engine/postProcessing.ts<br/>God Rays, Bloom, подводные эффекты"]
-    Workers["Пул Web Workers (ChunkWorkerManager)<br/>chunkWorker.ts → chunkMesherCore.ts + lighting.ts<br/>(0 КБ Three.js внутри воркера, приоритет по дистанции)"]
+    Post["src/engine/postProcessing.ts<br/>Bloom, солнечная корона, подводная оптика, 8-bit дизеринг"]
+    Workers["Пул Web Workers (ChunkWorkerManager)<br/>chunkWorker.ts → chunkMesherCore.ts + RGB lighting.ts<br/>(0 КБ Three.js внутри воркера, приоритет по дистанции)"]
   end
 
   subgraph Backend["Сервер (server.ts — Express + ws)"]
@@ -64,7 +64,7 @@ sequenceDiagram
 
 Ключевые гарантии:
 - **Zero-Copy передача**: `Float32Array` и `Uint32Array` передаются через `Transferable` без копирования памяти.
-- **Zero Three.js в воркере**: размер `chunkWorker.js` составляет ~87 КБ (защищено жёстким бюджетом `<= 130 КБ` в CI).
+- **Zero Three.js в воркере**: размер `chunkWorker.js` составляет ~90 КБ (защищено жёстким бюджетом `<= 130 КБ` в CI).
 - **Приоритезация и восстановление**: при пересечении границ чанков очередь пересортировывается от ближайших к игроку (`prioritizeNear`), а при ошибке воркера `activeKey` слота гарантированно освобождается без утечки ключей.
 - **Generation Fencing**: при смене измерения (`overworld` / `nether` / `end`) или сида мира инкрементируется счётчик поколения, отбрасывающий устаревшие ответы воркеров.
 - **Адаптивный бюджет кадра**: `AdaptivePerformanceController` динамически балансирует число обрабатываемых чанков и разрешение рендера под целевые 60 FPS.
@@ -75,8 +75,8 @@ sequenceDiagram
 
 | Слой | Каталог | Зависимость от Three.js / DOM | Назначение |
 | --- | --- | --- | --- |
-| **Чистая игровая логика** | `src/game/` | Нет | Генерация мира + 5 пресетов (`worldPresets.ts`), биомы, структуры, физика блоков (`physics.ts`: лёд, песок душ, паутина, сено, кровать, спринт-прыжок, плавание), ИИ-руление мобов (`mobAi.ts`), плавность камеры (`gameplayPolish.ts`), 4-соседнее Smooth Lighting (`lighting.ts`, `chunkMesherCore.ts`), каталоги 4K/GLB/FLAC (`ultraAssets.ts`), крафт, редстоун, рельсы, 4 уровня сложности, `/gamerule`, Командная палитра (40 действий), 3D-звук (`spatialAudio.ts`), протокол мультиплеера. Покрыта **203+ модульными и интеграционными тестами (`node:test`)**. |
-| **Подсистемы 3D-движка** | `src/engine/systems/` | Three.js / WebGPU TSL | Изолированные подсистемы: Графика V2 4K PBR+POM + оптика воды (`terrainMaterials.ts`), 26 Blender `.glb` ригов (`ultraModels.ts`), дропы (`dropSystem.ts`), TNT (`tntSystem.ts`), взрывы и динамический свет (`explosionLightSystem.ts`), чат и 30 слэш-команд (`chatCommandSystem.ts`), снаряды, лодки/вагонетки, лошади, костры/проигрыватель, битва в Краю, симуляция культур/жидкостей/редстоуна, маяки, гео-маркеры, миникарта, быстрые сохранения и менеджер миров IndexedDB + `.mcworld.json`. |
-| **Рендер и воркеры** | `src/engine/` | Three.js WebGPU / WebGL2 | Координатор `MinecraftEngine.ts`, пул воркеров (`ChunkWorkerManager.ts`, `chunkWorker.ts` ~88 КБ), `distantHorizons.ts`, `postProcessing.ts`, `textures.ts`, `sky.ts`, `mobs.ts`, Звуковой движок 2.0 (`audio.ts` — 44 FLAC + 3D-акустика). |
-| **Интерфейс и PWA** | `src/components/`, `public/` | React 19 | Аутентичный Minecraft HUD + WAILA и трекер меток, `DebugOverlay` v3.0.0 (`F3` с графиком фреймтайма), `CommandPaletteModal` (`K`), `PhotoModeOverlay` (`F4`), `GameOverModal`, `AdvancementsModal` (`L`), `WorldsModal`, `ControlsModal` (`H`), `PauseModal` и 17+ ленивых модалок через `React.lazy()`, плюс офлайн PWA (`public/sw.js` v3.0.0). |
-| **Сервер, тесты и CI** | `server.ts`, `server.test.ts`, `scripts/*`, `src/db/`, `src/middleware/` | Node.js | Фабрика `createMinecraftServer()`, живые E2E HTTP+WS тесты, CLI-бенчмарк (`scripts/bench.ts`), единый 6-этапный quality gate (`scripts/check-project.ts` со сверкой v3.0.0 и 30 слэш-команд), GitHub Actions (CI, CodeQL v4, Release v3), Drizzle ORM + PostgreSQL 16. |
+| **Чистая игровая логика** | `src/game/` | Нет | Генерация мира + 5 пресетов (`worldPresets.ts`), биомы, структуры, физика блоков (`physics.ts`), ИИ-руление мобов (`mobAi.ts`), плавность камеры (`gameplayPolish.ts`), 3-канальный цветной RGB-свет и 4-соседнее Smooth Lighting (`lighting.ts`, `chunkMesherCore.ts`), линейные палитры неба/Незера и оптика воды (`graphicsMath.ts`), каталоги 4K/GLB/FLAC (`ultraAssets.ts`), крафт, редстоун, рельсы, 4 уровня сложности, `/gamerule`, Командная палитра (40 действий), 3D-звук (`spatialAudio.ts`), протокол мультиплеера. Покрыта **208+ модульными и интеграционными тестами (`node:test`)**. |
+| **Подсистемы 3D-движка** | `src/engine/systems/` | Three.js / WebGPU TSL | Изолированные подсистемы: Графика Vibrant Visuals (V2) 4K PBR+POM + оптика воды (Beer-Lambert, Френель, окно Снелла, каустики) (`terrainMaterials.ts`), 26 Blender `.glb` ригов (`ultraModels.ts`), дропы (`dropSystem.ts`), TNT (`tntSystem.ts`), взрывы и цветной динамический свет блоков (`explosionLightSystem.ts`), чат и 30 слэш-команд (`chatCommandSystem.ts`), снаряды, лодки/вагонетки, лошади, костры/проигрыватель, битва в Краю, симуляция культур/жидкостей/редстоуна, маяки, гео-маркеры, миникарта, быстрые сохранения и менеджер миров IndexedDB + `.mcworld.json`. |
+| **Рендер и воркеры** | `src/engine/` | Three.js WebGPU / WebGL2 | Координатор `MinecraftEngine.ts`, пул воркеров (`ChunkWorkerManager.ts`, `chunkWorker.ts` ~90 КБ), `distantHorizons.ts`, `postProcessing.ts`, `textures.ts`, `sky.ts` (Рэлеевско-Ми купол, 3D-облака, солнце/луна, Долина душ, Dry Rain), `atmosphereParticles.ts`, `mobs.ts`, Звуковой движок 2.0 (`audio.ts` — 44 FLAC + 3D-акустика). |
+| **Интерфейс и PWA** | `src/components/`, `public/` | React 19 | Классический аутентичный Minecraft HUD + WAILA и трекер меток, `DebugOverlay` v3.1.0 (`F3` с графиком фреймтайма), `CommandPaletteModal` (`K`), `PhotoModeOverlay` (`F4`), `GameOverModal`, `AdvancementsModal` (`L`), `WorldsModal`, `ControlsModal` (`H`), `PauseModal` и 16+ ленивых модалок через `React.lazy()`, плюс офлайн PWA (`public/sw.js` v3.1.0). |
+| **Сервер, тесты и CI** | `server.ts`, `server.test.ts`, `scripts/*`, `src/db/`, `src/middleware/` | Node.js | Фабрика `createMinecraftServer()`, живые E2E HTTP+WS тесты, CLI-бенчмарк (`scripts/bench.ts`), единый 6-этапный quality gate (`scripts/check-project.ts` со сверкой v3.1.0 и 30 слэш-команд), GitHub Actions (CI, CodeQL v4, Release v3), Drizzle ORM + PostgreSQL 16. |

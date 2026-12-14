@@ -4,6 +4,7 @@ import {
   dot,
   exp,
   float,
+  fract,
   length,
   max,
   min,
@@ -84,22 +85,18 @@ export class ShaderPostPipeline {
 
       let col = scenePassColor.rgb.add(bloomPass.rgb);
 
-      // Graphics V2 Sun Atmospheric Scatter Halo + Radial Volumetric Rays + Anamorphic Sun Streak
+      // Authentic Vibrant Visuals Soft Mie Sun Atmospheric Corona + Subtle Crepuscular Sunbeams
       const sunDelta = sub(screenUV, this.uSunScreenPos);
       const sunDist = length(sunDelta);
-      const tightCorona = exp(sunDist.mul(-6.2)).mul(this.uVibrantStrength.mul(0.12).add(0.22));
-      const wideScatter = exp(sunDist.mul(-2.1)).mul(this.uVibrantStrength.mul(0.06).add(0.06));
-      const rayAngle = sin(sunDelta.x.mul(18.0).sub(sunDelta.y.mul(11.0)).add(this.uTime.mul(0.22)))
+      const tightCorona = exp(sunDist.mul(-5.8)).mul(this.uVibrantStrength.mul(0.10).add(0.18));
+      const wideScatter = exp(sunDist.mul(-1.95)).mul(this.uVibrantStrength.mul(0.06).add(0.06));
+      const rayAngle = sin(sunDelta.x.mul(16.0).sub(sunDelta.y.mul(10.0)).add(this.uTime.mul(0.18)))
         .mul(0.5)
         .add(0.5);
-      const rayShafts = exp(sunDist.mul(-2.9)).mul(pow(rayAngle, 2.4)).mul(this.uV2Strength).mul(0.22);
-      const anamorphicStreak = exp(sunDelta.y.mul(sunDelta.y).mul(-420.0))
-        .mul(exp(sunDelta.x.mul(sunDelta.x).mul(-12.0)))
-        .mul(this.uV2Strength)
-        .mul(0.24);
+      const rayShafts = exp(sunDist.mul(-2.8)).mul(pow(rayAngle, 2.5)).mul(this.uV2Strength).mul(0.16);
       col = col.add(
         this.uGodRaysColor
-          .mul(tightCorona.add(wideScatter).add(rayShafts).add(anamorphicStreak))
+          .mul(tightCorona.add(wideScatter).add(rayShafts))
           .mul(this.uGodRaysStrength),
       );
 
@@ -112,18 +109,18 @@ export class ShaderPostPipeline {
         .mul(0.5)
         .add(0.5);
       const curtains = pow(shaft1.mul(0.6).add(shaft2.mul(0.4)), 2.2).mul(smoothstep(0.05, 0.92, screenUV.y));
-      const shaftLight = vec3(0.16, 0.48, 0.58)
+      const shaftLight = vec3(0.14, 0.44, 0.56)
         .mul(curtains)
-        .mul(this.uVibrantStrength.mul(0.18).add(0.36));
-      const deepTint = mix(vec3(0.84, 1.04, 1.1), vec3(0.46, 0.84, 0.98), depthGrad.mul(0.68));
+        .mul(this.uVibrantStrength.mul(0.16).add(0.32));
+      const deepTint = mix(vec3(0.86, 1.03, 1.08), vec3(0.42, 0.80, 0.94), depthGrad.mul(0.65));
       col = mix(col, col.mul(deepTint).add(shaftLight), this.uUnderwater);
 
-      // Filmic split-toning
+      // Filmic split-toning (cool blue shadows / warm golden highlights)
       const lumaPre = dot(max(col, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
       const shadowW = smoothstep(0.55, 0.04, lumaPre);
       const highW = smoothstep(0.36, 0.96, lumaPre);
-      const splitTone = mix(vec3(1.0), this.uShadowTint, shadowW.mul(0.84)).mul(
-        mix(vec3(1.0), this.uHighlightTint, highW.mul(0.72)),
+      const splitTone = mix(vec3(1.0), this.uShadowTint, shadowW.mul(0.76)).mul(
+        mix(vec3(1.0), this.uHighlightTint, highW.mul(0.64)),
       );
       col = col.mul(mix(vec3(1.0), splitTone, this.uVibrantStrength));
 
@@ -135,13 +132,16 @@ export class ShaderPostPipeline {
       const vibFactor = float(1.0).add(this.uVibrance.mul(float(1.0).sub(clamp(sat.mul(1.25), 0.0, 1.0))));
       col = mix(vec3(lumaV), col, vibFactor);
 
-      // Contrast + warmth + soft optical vignette
+      // Contrast + warmth + subtle optical vignette + 8-bit triangular anti-banding dithering (#097)
       col = max(col, vec3(0.0));
       col = col.sub(vec3(0.38)).mul(this.uContrast).add(vec3(0.38));
       col = col.mul(this.uWarmthTint);
       const centered = screenUV.sub(vec2(0.5, 0.5));
-      const vig = clamp(float(1.0).sub(dot(centered, centered).mul(this.uUnderwater.mul(0.32).add(0.20))), 0.76, 1.0);
-      col = max(col.mul(vig), vec3(0.0));
+      const vig = clamp(float(1.0).sub(dot(centered, centered).mul(this.uUnderwater.mul(0.30).add(0.16))), 0.80, 1.0);
+      const d1 = sin(dot(screenUV.mul(1024.0), vec2(12.9898, 78.233))).mul(43758.5453);
+      const d2 = sin(dot(screenUV.mul(1024.0), vec2(39.346, 11.135))).mul(28461.7321);
+      const dither = fract(d1).sub(fract(d2)).mul(0.75 / 255.0);
+      col = max(col.mul(vig).add(vec3(dither)), vec3(0.0));
 
       const pipeline = new THREE.RenderPipeline(this.renderer);
       pipeline.outputNode = vec4(col, scenePassColor.a);

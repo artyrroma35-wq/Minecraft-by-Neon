@@ -263,7 +263,7 @@ export function WorldsModal({
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   maxLength={36}
-                  placeholder="Например: Долина Неона"
+                  placeholder="Например: Новый мир"
                   className="bg-white/95 border-2 border-[#5a5a5a] px-2 py-1 text-xs text-[#1a1a1a] outline-none"
                 />
               </label>

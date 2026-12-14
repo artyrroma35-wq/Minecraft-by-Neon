@@ -34,7 +34,6 @@ import {
   uv,
   vec2,
   vec3,
-  vec4,
   vertexColor,
 } from 'three/tsl';
 import type { AtlasBundle } from '../textures';
@@ -71,14 +70,18 @@ export interface TerrainMaterialBundle {
 }
 
 /**
- * Builds WebGPU/WebGL2 TSL Graphics V2 (LabPBR + 4K POM + Aerial Scattering + 4-Octave Water)
- * voxel terrain, foliage cutout, animated water/portal, and shared dropped-item materials.
+ * Builds WebGPU/WebGL2 TSL Vibrant Visuals PBR materials:
+ * - Opaque terrain: zero-bleed textureGrad, 2-step POM, MER roughness/metalness, Ice/Glass Fresnel,
+ *   Snow SSS wrap tinting, Sky-Bounce GI, Mie Aerial Perspective, and Sun-Projected Beer-Lambert Caustics
+ * - Cutout foliage: wind sway, cavity AO, rain wetness, and backlit Subsurface Scattering (SSS)
+ * - Water: Texel-snapped 16x16 pixelated wave normals, Schlick Fresnel (F0=0.02), Beer-Lambert RGB depth
+ *   absorption (0.35, 0.14, 0.08), dual sun/moon pixelated glints, and underwater Snell's Window (48.6° cone)
  */
 export function createTerrainMaterials(
   atlas: AtlasBundle,
   uniforms: TerrainShaderUniforms,
 ): TerrainMaterialBundle {
-  // 1. OPAQUE TERRAIN MATERIAL (Greedy-meshed zero-bleed textureGrad + 4K POM + ORM + Normal + V2 GI)
+  // 1. OPAQUE TERRAIN MATERIAL
   const opaqueMaterial = new THREE.MeshStandardNodeMaterial({
     vertexColors: false,
     roughness: 1.0,
@@ -99,7 +102,7 @@ export function createTerrainMaterials(
   const voxelViewDir = voxelViewVec.div(max(camDist, 0.001));
   const worldUp = normalWorldGeometry.y;
 
-  // Graphics V2 4K Parallax Occlusion Mapping (2-step tangent-projected height displacement, zero tile bleed)
+  // 2-step tangent-projected Parallax Occlusion Mapping (zero tile bleed)
   const pomDistFade = float(1.0).sub(smoothstep(10.0, 26.0, camDist));
   const pomScale = uniforms.uPomDepth.mul(pomDistFade);
   const absN = abs(normalWorldGeometry);
@@ -127,15 +130,15 @@ export function createTerrainMaterials(
   const normalSample = texture(atlas.normalTexture, atlasTileUv).grad(atlasDdx, atlasDdy);
   const heightFinal = hSample2;
 
-  // Macro anti-tiling + subtle cavity AO + Graphics V2 POM crevice self-shadowing
+  // Macro anti-tiling + cavity AO + POM crevice self-shadowing
   const macroWave = sin(positionWorld.x.mul(0.21).add(cos(positionWorld.z.mul(0.19)))).mul(
     cos(positionWorld.z.mul(0.24).sub(sin(positionWorld.y.mul(0.17)))),
   );
-  const macroShade = macroWave.mul(0.022).add(1.0);
-  const cavityShade = mix(0.95, 1.01, ormSample.r);
+  const macroShade = macroWave.mul(0.018).add(1.0);
+  const cavityShade = mix(0.94, 1.02, ormSample.r);
   const pomCreviceAo = mix(
     float(1.0),
-    clamp(heightFinal.mul(0.32).add(0.76), 0.72, 1.06),
+    clamp(heightFinal.mul(0.30).add(0.78), 0.74, 1.06),
     uniforms.uV2Strength.mul(pomDistFade),
   );
 
@@ -145,19 +148,23 @@ export function createTerrainMaterials(
   const wetMask = uniforms.uWetness.mul(porosity).mul(upExposure.mul(0.58).add(0.42));
   const pNoise = sin(positionWorld.x.mul(0.55).add(cos(positionWorld.z.mul(0.48)))).mul(0.5).add(0.5);
   const pNoise2 = cos(positionWorld.x.mul(1.12).sub(positionWorld.z.mul(0.96))).mul(0.5).add(0.5);
-  const puddleMask = smoothstep(0.46, 0.72, pNoise.mul(0.65).add(pNoise2.mul(0.35)))
+  const puddleMask = smoothstep(0.48, 0.74, pNoise.mul(0.65).add(pNoise2.mul(0.35)))
     .mul(upExposure)
     .mul(uniforms.uWetness)
     .mul(smoothstep(0.15, 0.5, porosity));
 
-  // Subtle close-range voxel block seam micro-bevel (fades out beyond 18m for zero distant aliasing)
+  // Subtle close-range voxel block seam micro-bevel (fades out cleanly past 18m)
   const edgeDistU = min(baseTileUv0.x, float(1.0).sub(baseTileUv0.x));
   const edgeDistV = min(baseTileUv0.y, float(1.0).sub(baseTileUv0.y));
   const edgeDist = min(edgeDistU, edgeDistV);
-  const seamFade = float(1.0).sub(smoothstep(7.0, 18.0, camDist));
-  const blockSeamShade = mix(float(1.0), mix(float(0.955), float(1.01), smoothstep(0.0, 0.045, edgeDist)), seamFade.mul(uniforms.uV2Strength));
+  const seamFade = float(1.0).sub(smoothstep(6.0, 17.0, camDist));
+  const blockSeamShade = mix(
+    float(1.0),
+    mix(float(0.955), float(1.01), smoothstep(0.0, 0.042, edgeDist)),
+    seamFade.mul(uniforms.uV2Strength),
+  );
 
-  const wetDarken = mix(1.0, 0.67, wetMask.mul(0.85));
+  const wetDarken = mix(1.0, 0.68, wetMask.mul(0.85));
   let albedoRgb = colorSample.rgb
     .mul(vertexColor().rgb)
     .mul(macroShade)
@@ -166,20 +173,25 @@ export function createTerrainMaterials(
     .mul(blockSeamShade)
     .mul(wetDarken);
 
-  // Subtle natural grounding pass: prevents bright lime-green grass/foliage from looking cartoonish
+  // Gentle natural botanical grounding (tames extreme neon-green without muddying stone/sand/snow)
   const albedoLuma = dot(albedoRgb, vec3(0.2126, 0.7152, 0.0722));
   const excessGreen = max(float(0.0), albedoRgb.g.sub(max(albedoRgb.r, albedoRgb.b)));
-  const grassTame = clamp(excessGreen.mul(1.8), 0.0, 0.34);
-  albedoRgb = mix(albedoRgb, vec3(albedoLuma.mul(0.92), albedoLuma.mul(0.97), albedoLuma.mul(0.84)), grassTame).mul(0.93);
+  const grassTame = clamp(excessGreen.mul(1.25), 0.0, 0.22);
+  albedoRgb = mix(albedoRgb, vec3(albedoLuma.mul(0.92), albedoLuma.mul(0.98), albedoLuma.mul(0.84)), grassTame);
 
-  // Underwater turquoise depth tint on submerged terrain
+  // Physical Beer-Lambert spectral depth attenuation on submerged terrain (#008, #012, #067)
+  // Red absorbs fastest (0.28/m) -> shallow sand stays golden-sage, deep beds shift lush turquoise-navy
   const wDepth = max(float(0.0), uniforms.uWaterLevel.sub(positionWorld.y));
   const submergedMask = select(positionWorld.y.lessThan(uniforms.uWaterLevel), float(1.0), float(0.0));
-  const depthFade = exp(wDepth.mul(-0.13)).mul(smoothstep(0.0, 0.12, wDepth)).mul(submergedMask);
+  const depthFade = exp(wDepth.mul(-0.14)).mul(smoothstep(0.0, 0.14, wDepth)).mul(submergedMask);
+  const blR = exp(wDepth.mul(-0.24));
+  const blG = exp(wDepth.mul(-0.10));
+  const blB = exp(wDepth.mul(-0.06));
+  const submergedBeer = vec3(blR, blG, blB);
   albedoRgb = mix(
     albedoRgb,
-    albedoRgb.mul(vec3(0.76, 0.98, 1.08)),
-    uniforms.uUnderwater.mul(depthFade).mul(0.45),
+    albedoRgb.mul(mix(vec3(1.0), submergedBeer, float(0.45).add(uniforms.uUnderwater.mul(0.25)))),
+    submergedMask.mul(smoothstep(0.0, 0.35, wDepth)),
   );
 
   // End Portal void albedo override (matSample.g >= 0.88)
@@ -187,32 +199,32 @@ export function createTerrainMaterials(
   const isLava = animFlag.greaterThan(0.2).and(animFlag.lessThan(0.48));
   const isFlicker = animFlag.greaterThanEqual(0.55).and(animFlag.lessThan(0.84));
   const isEndPortal = animFlag.greaterThanEqual(0.88);
-  const finalAlbedoRgb = select(isEndPortal, vec3(0.015, 0.025, 0.045), albedoRgb);
+  const finalAlbedoRgb = select(isEndPortal, vec3(0.012, 0.022, 0.042), albedoRgb);
 
-  // Roughness & Metalness with rain puddles & V2 micro-gloss contrast
+  // MER Roughness & Metalness calibration (strict matte snow/sand/stone vs wet puddles & glossy ice/metals)
   const baseRough = ormSample.g;
-  const wetRough = mix(baseRough, max(float(0.22), baseRough.mul(0.50)), wetMask);
-  const finalRough = mix(wetRough, float(0.08), puddleMask);
+  const wetRough = mix(baseRough, max(float(0.20), baseRough.mul(0.48)), wetMask);
+  const finalRough = mix(wetRough, float(0.07), puddleMask);
   const finalMetal = max(matSample.b, puddleMask.mul(0.18));
 
   // Emissive base + animated lava / flicker / End portal
-  let totalEmissive = emissiveSample.rgb.mul(uniforms.uV2Strength.mul(0.28).add(1.15));
+  let totalEmissive = emissiveSample.rgb.mul(uniforms.uV2Strength.mul(0.26).add(1.12));
 
-  // Lava pulse
+  // Lava convection pulse (#025)
   const lp = positionWorld.xz.mul(1.15).add(vec2(uniforms.uWaterTime.mul(0.32), uniforms.uWaterTime.mul(-0.24)));
   const magma1 = sin(lp.x.mul(2.4).add(cos(lp.y.mul(2.1).add(uniforms.uWaterTime.mul(0.9)))));
   const magma2 = cos(lp.x.mul(1.8).sub(lp.y.mul(2.7)).sub(uniforms.uWaterTime.mul(1.15)));
-  const lavaPulse = sin(magma1.add(magma2)).mul(0.5).add(0.5).mul(0.42).add(0.78);
+  const lavaPulse = sin(magma1.add(magma2)).mul(0.5).add(0.5).mul(0.40).add(0.80);
   const lavaEmissive = totalEmissive
     .mul(lavaPulse)
-    .add(vec3(0.45, 0.14, 0.01).mul(max(float(0.0), magma1.mul(magma2))));
+    .add(vec3(0.44, 0.14, 0.01).mul(max(float(0.0), magma1.mul(magma2))));
 
-  // Torch/Lantern subtle flicker
+  // Torch/Lantern/Campfire warm subtle flicker
   const blkSeed = floor(positionWorld);
   const bPhase = fract(sin(dot(blkSeed, vec3(19.19, 47.31, 83.17))).mul(43758.5453)).mul(6.2831);
-  const flicker = float(0.88)
-    .add(sin(uniforms.uWaterTime.mul(5.2).add(bPhase)).mul(0.16))
-    .add(sin(uniforms.uWaterTime.mul(11.7).add(bPhase.mul(2.1))).mul(0.08));
+  const flicker = float(0.90)
+    .add(sin(uniforms.uWaterTime.mul(5.2).add(bPhase)).mul(0.12))
+    .add(sin(uniforms.uWaterTime.mul(11.7).add(bPhase.mul(2.1))).mul(0.06));
   const flickerEmissive = totalEmissive.mul(flicker);
 
   // End Portal parallax starfield
@@ -237,9 +249,17 @@ export function createTerrainMaterials(
   totalEmissive = select(isFlicker, flickerEmissive, totalEmissive);
   totalEmissive = select(isEndPortal, portalEmissive, totalEmissive);
 
-  // Gem/Mineral Fresnel glint
+  // Ice / Glass / Wet Puddle Dielectric Fresnel Sapphire Sheen (#055, #064) + Gem/Metal Fresnel Glint
   const nDotV = max(dot(normalWorld, voxelViewDir), 0.0);
-  const fresnelGem = pow(float(1.0).sub(nDotV), 3.6);
+  const fresnelPow = pow(float(1.0).sub(nDotV), 4.0);
+  const glossyDielectricMask = smoothstep(0.34, 0.14, finalRough)
+    .mul(float(1.0).sub(smoothstep(0.25, 0.55, finalMetal)))
+    .mul(smoothstep(0.4, 0.6, uniforms.uShaderPack));
+  const dielectricReflCol = mix(uniforms.uSkyHorizonColor, uniforms.uSkyZenithColor.rgb.mul(vec3(0.85, 0.96, 1.18)), 0.45);
+  totalEmissive = totalEmissive.add(
+    dielectricReflCol.mul(fresnelPow).mul(glossyDielectricMask).mul(0.28),
+  );
+
   const gemDistFade = float(1.0).sub(smoothstep(14.0, 36.0, camDist));
   const facetGlint = pow(
     max(
@@ -256,71 +276,87 @@ export function createTerrainMaterials(
   );
   const gemMask = smoothstep(0.4, 0.5, finalMetal).mul(smoothstep(0.4, 0.6, uniforms.uShaderPack));
   totalEmissive = totalEmissive.add(
-    finalAlbedoRgb.mul(fresnelGem.mul(0.11).add(facetGlint.mul(0.16).mul(gemDistFade))).mul(finalMetal).mul(gemMask),
+    finalAlbedoRgb.mul(fresnelPow.mul(0.11).add(facetGlint.mul(0.15).mul(gemDistFade))).mul(finalMetal).mul(gemMask),
   );
 
-  // Graphics V2 Sky-Bounce GI + Warm Sunlit Bounce
+  // Vibrant Visuals Sky-Bounce GI + Warm Sunlit Bounce + Snow SSS Translucency (#005, #007, #014, #055, #064)
   const aboveWater = select(uniforms.uUnderwater.lessThan(0.5), float(1.0), float(0.0));
   const sunFaceDot = dot(normalWorld, uniforms.uSunDir);
   const shadowZone = clamp(float(1.0).sub(max(sunFaceDot, 0.0)), 0.0, 1.0);
   const skyUpMask = smoothstep(-0.35, 0.85, worldUp);
   const groundBounceMask = smoothstep(0.15, -0.85, worldUp);
-  const skyBounceCol = uniforms.uSkyZenithColor.mul(skyUpMask).mul(shadowZone).mul(0.105).mul(uniforms.uSkyBounce);
-  const earthBounceCol = mix(uniforms.uSunGlowColor, vec3(0.46, 0.39, 0.28), 0.52)
+  const sunElevClamp = max(float(0.08), uniforms.uSunDir.y.add(0.10));
+  const nightBounceDim = smoothstep(-0.22, 0.18, uniforms.uSunDir.y).mul(0.84).add(0.16);
+  const skyBounceCol = mix(uniforms.uSkyZenithColor.rgb, uniforms.uSkyHorizonColor.rgb, 0.35)
+    .mul(skyUpMask)
+    .mul(shadowZone)
+    .mul(0.13)
+    .mul(uniforms.uSkyBounce)
+    .mul(nightBounceDim);
+  const earthBounceCol = mix(uniforms.uSunGlowColor.rgb, vec3(0.48, 0.40, 0.30), 0.50)
     .mul(groundBounceMask)
-    .mul(max(float(0.18), uniforms.uSunDir.y.add(0.14)))
+    .mul(sunElevClamp)
     .mul(0.075)
     .mul(uniforms.uSkyBounce);
+  // Snow subsurface wrap scatter: cool sapphire interior in shadows + warm cream glow near sun edges (#055)
+  const isSnowLike = smoothstep(0.68, 0.84, albedoLuma).mul(smoothstep(0.84, 0.93, finalRough));
+  const snowSss = mix(vec3(0.18, 0.30, 0.52), uniforms.uSunGlowColor.rgb.mul(0.45), smoothstep(-0.25, 0.55, sunFaceDot))
+    .mul(isSnowLike)
+    .mul(0.09)
+    .mul(uniforms.uSkyBounce)
+    .mul(sunElevClamp);
   totalEmissive = totalEmissive.add(
-    finalAlbedoRgb.mul(skyBounceCol.add(earthBounceCol)).mul(ormSample.r.mul(0.55).add(0.45)).mul(aboveWater),
+    finalAlbedoRgb.mul(skyBounceCol.add(earthBounceCol)).mul(ormSample.r.mul(0.55).add(0.45)).add(snowSss).mul(aboveWater),
   );
 
-  // Graphics V2 Atmospheric Rayleigh + Mie Forward Scattering (Aerial Perspective on distant ridges)
+  // Sky-Direction-Matched Rayleigh + Henyey-Greenstein Mie Aerial Perspective (#011, #003, #064)
   const viewRayDir = voxelViewDir.negate();
   const sunAlign = max(dot(viewRayDir, uniforms.uSunDir), 0.0);
-  const mieLobe = pow(sunAlign, 5.5).mul(0.62);
-  const aerialDist = smoothstep(26.0, 118.0, camDist).mul(uniforms.uAerialScatter).mul(aboveWater);
-  const scatterColor = mix(uniforms.uSkyHorizonColor, uniforms.uSunGlowColor, clamp(mieLobe, 0.0, 0.85));
-  totalEmissive = totalEmissive.add(scatterColor.mul(aerialDist).mul(uniforms.uV2Strength.mul(0.16).add(0.08)));
+  const mieLobe = pow(sunAlign, 5.0).mul(0.68);
+  const aerialDist = smoothstep(28.0, 124.0, camDist).mul(uniforms.uAerialScatter).mul(aboveWater);
+  const scatterColor = mix(uniforms.uSkyHorizonColor.rgb, uniforms.uSunGlowColor.rgb, clamp(mieLobe, 0.0, 0.85));
+  totalEmissive = totalEmissive.add(scatterColor.mul(aerialDist).mul(uniforms.uV2Strength.mul(0.15).add(0.08)));
 
-  // Pixel-Locked & Micro-Facet Specular Highlights
+  // Texel-Snapped 16x16 Pixel-Locked Specular Highlights (#003, #007, #014)
   const pxGloss = clamp(float(1.0).sub(finalRough), 0.0, 1.0);
-  const pxSpecMask = max(finalMetal.mul(0.94), max(puddleMask.mul(0.98), smoothstep(0.30, 0.86, pxGloss).mul(0.52)));
+  const pxSpecMask = max(finalMetal.mul(0.94), max(puddleMask.mul(0.98), smoothstep(0.32, 0.86, pxGloss).mul(0.52)));
   const pxWorldPos = floor(positionWorld.mul(16.0)).add(0.5).div(16.0);
   const pxViewDir = normalize(sub(cameraPosition, pxWorldPos));
   const pxHalf = normalize(uniforms.uSunDir.add(pxViewDir));
-  const pxSpecPow = mix(22.0, 78.0, pxGloss);
+  const pxSpecPow = mix(24.0, 82.0, pxGloss);
   const pxSpec = pow(max(dot(normalWorld, pxHalf), 0.0), pxSpecPow);
   const pxSunElev = smoothstep(-0.02, 0.24, uniforms.uSunDir.y).mul(smoothstep(0.0, 0.08, sunFaceDot));
   const pxDistFade = float(1.0).sub(smoothstep(22.0, 56.0, camDist));
-  const pxSpecTint = mix(uniforms.uSunGlowColor, finalAlbedoRgb.mul(1.12), finalMetal.mul(0.6));
+  const pxSpecTint = mix(uniforms.uSunGlowColor.rgb, finalAlbedoRgb.mul(1.12), finalMetal.mul(0.6));
   totalEmissive = totalEmissive.add(
-    pxSpecTint.mul(pxSpec).mul(pxSpecMask).mul(uniforms.uPixelSpecular).mul(pxSunElev).mul(pxDistFade).mul(0.45),
+    pxSpecTint.mul(pxSpec).mul(pxSpecMask).mul(uniforms.uPixelSpecular).mul(pxSunElev).mul(pxDistFade).mul(0.44),
   );
 
-  // Shimmering Underwater RGB Caustics
-  const caustUpMask = smoothstep(-0.15, 0.55, worldUp);
-  const cp = positionWorld.xz.mul(0.72).add(vec2(wDepth.mul(0.11), wDepth.mul(-0.09)));
-  const ct = uniforms.uWaterTime.mul(1.45);
+  // Sun-Projected Dual-Layer Animated Underwater Caustics (#008, #096)
+  // Projected along sunDir onto upward-facing underwater terrain, warm sunlit golden-aqua tint (#C8DE9F)
+  const caustUpMask = smoothstep(0.18, 0.65, worldUp);
+  const sunInvY = float(1.0).div(max(uniforms.uSunDir.y, float(0.38)));
+  const sunProjXZ = uniforms.uSunDir.xz.mul(wDepth.mul(sunInvY).mul(0.45));
+  const cpRaw = positionWorld.xz.sub(sunProjXZ);
+  // Subtle texel-stepped caustic sharpness matching Vibrant Visuals (#008, #096)
+  const cp = mix(cpRaw, floor(cpRaw.mul(12.0)).div(12.0), float(0.45)).mul(0.76);
+  const ct = uniforms.uWaterTime.mul(1.38);
   const cw1 = sin(cp.x.mul(2.15).add(ct).add(cos(cp.y.mul(1.95).sub(ct.mul(0.82)))));
   const cw2 = cos(cp.x.mul(1.75).sub(ct.mul(0.92)).add(sin(cp.y.mul(2.35).add(ct.mul(1.12)))));
-  const cw3 = sin(cp.x.sub(cp.y).mul(1.55).add(ct.mul(0.76)));
-  const netR = pow(clamp(float(1.0).sub(abs(cw1.add(cw2.mul(0.96))).mul(0.54)), 0.0, 1.0), 3.0);
-  const netG = pow(clamp(float(1.0).sub(abs(cw1.add(cw2)).mul(0.54)), 0.0, 1.0), 3.0);
-  const netB = pow(clamp(float(1.0).sub(abs(cw1.mul(0.96).add(cw2)).mul(0.54)), 0.0, 1.0), 3.0);
-  const net2 = pow(clamp(float(1.0).sub(abs(cw2.sub(cw3)).mul(0.58)), 0.0, 1.0), 4.0).mul(0.65);
-  const causticRgb = vec3(netR, netG, netB)
-    .add(vec3(net2))
-    .mul(caustUpMask)
-    .mul(depthFade)
-    .mul(uniforms.uCausticsIntensity);
-  const causticTint = mix(vec3(0.32, 0.78, 0.96), vec3(0.5, 0.96, 1.1), uniforms.uUnderwater);
-  totalEmissive = totalEmissive.add(causticTint.mul(causticRgb).mul(uniforms.uUnderwater.mul(0.34).add(0.46)));
+  const cw3 = sin(cp.x.sub(cp.y).mul(1.65).add(ct.mul(0.76)));
+  const cellA = pow(clamp(float(1.0).sub(abs(cw1.add(cw2)).mul(0.56)), 0.0, 1.0), 3.4);
+  const cellB = pow(clamp(float(1.0).sub(abs(cw2.sub(cw3)).mul(0.58)), 0.0, 1.0), 4.0).mul(0.72);
+  const causticPattern = cellA.add(cellB).mul(caustUpMask).mul(depthFade).mul(uniforms.uCausticsIntensity);
+  // Shallow sunlit water casts warm golden-sage caustics (#C8DE9F); deeper underwater shifts clean sunlit cyan
+  const shallowCausticCol = mix(vec3(0.78, 0.87, 0.62), uniforms.uSunGlowColor.rgb.mul(vec3(0.86, 0.94, 0.72)), 0.45);
+  const deepCausticCol = vec3(0.42, 0.86, 0.96);
+  const causticTint = mix(shallowCausticCol, deepCausticCol, clamp(wDepth.mul(0.14).add(uniforms.uUnderwater.mul(0.32)), 0.0, 1.0));
+  totalEmissive = totalEmissive.add(causticTint.mul(causticPattern).mul(uniforms.uUnderwater.mul(0.32).add(0.48)));
 
-  // Distance-faded tangent-space normal map (crisper micro-relief in Graphics V2!)
+  // Distance-faded tangent-space normal map
   const distNormalFade = float(1.0).sub(smoothstep(28.0, 62.0, camDist).mul(0.62));
-  const puddleFlat = float(1.0).sub(puddleMask.mul(0.72));
-  const baseNormalAmt = mix(float(0.20), float(0.44), uniforms.uV2Strength);
+  const puddleFlat = float(1.0).sub(puddleMask.mul(0.74));
+  const baseNormalAmt = mix(float(0.22), float(0.44), uniforms.uV2Strength);
   const normalStrength = distNormalFade.mul(puddleFlat).mul(baseNormalAmt);
 
   opaqueMaterial.colorNode = finalAlbedoRgb;
@@ -329,7 +365,7 @@ export function createTerrainMaterials(
   opaqueMaterial.emissiveNode = totalEmissive;
   opaqueMaterial.normalNode = normalMap(normalSample, vec2(normalStrength, normalStrength));
 
-  // 2. CUTOUT FOLIAGE MATERIAL (Wind Sway + Cavity AO + Wetness + Backlit Subsurface)
+  // 2. CUTOUT FOLIAGE MATERIAL (Wind Sway + Cavity AO + Wetness + Backlit Subsurface Scattering #005, #007)
   const cutoutMaterial = new THREE.MeshStandardNodeMaterial({
     vertexColors: false,
     alphaTest: 0.45,
@@ -360,21 +396,26 @@ export function createTerrainMaterials(
     .mul(mix(1.0, 0.84, uniforms.uWetness.mul(0.55)));
   const cLuma = dot(cAlbedoRaw, vec3(0.2126, 0.7152, 0.0722));
   const cExcessGreen = max(float(0.0), cAlbedoRaw.g.sub(max(cAlbedoRaw.r, cAlbedoRaw.b)));
-  const cAlbedo = mix(cAlbedoRaw, vec3(cLuma.mul(0.9), cLuma.mul(0.96), cLuma.mul(0.82)), clamp(cExcessGreen.mul(1.5), 0.0, 0.28)).mul(0.92);
+  const cAlbedo = mix(
+    cAlbedoRaw,
+    vec3(cLuma.mul(0.92), cLuma.mul(0.98), cLuma.mul(0.84)),
+    clamp(cExcessGreen.mul(1.1), 0.0, 0.2),
+  );
   const cRough = mix(cOrm.g, max(float(0.24), cOrm.g.mul(0.56)), uniforms.uWetness.mul(0.72));
 
+  // Translucent foliage Subsurface Scattering (golden backlit glow through leaves & tall grass)
   const cViewDir = normalize(sub(positionWorld, cameraPosition));
-  const sunBacklit = pow(clamp(dot(cViewDir, uniforms.uSunDir), 0.0, 1.0), 2.3);
-  const cSunElev = smoothstep(-0.05, 0.32, uniforms.uSunDir.y);
-  const vibrantBoost = uniforms.uVibrantStrength.mul(0.58).add(uniforms.uV2Strength.mul(0.28)).add(1.0);
+  const sunBacklit = pow(clamp(dot(cViewDir, uniforms.uSunDir), 0.0, 1.0), 2.4);
+  const cSunElev = smoothstep(-0.04, 0.30, uniforms.uSunDir.y);
+  const vibrantBoost = uniforms.uVibrantStrength.mul(0.62).add(uniforms.uV2Strength.mul(0.28)).add(1.0);
   const sssAmt = cMat.r
     .mul(cSunElev)
-    .mul(sunBacklit.mul(0.52).add(0.12))
+    .mul(sunBacklit.mul(0.58).add(0.14))
     .mul(vibrantBoost)
     .mul(smoothstep(0.4, 0.6, uniforms.uShaderPack));
   const sssTint = mix(
     vec3(1.12, 1.24, 0.72),
-    vec3(1.25, 1.35, 0.64).mul(mix(vec3(1.0), uniforms.uSunGlowColor, 0.48)),
+    vec3(1.24, 1.32, 0.66).mul(mix(vec3(1.0), uniforms.uSunGlowColor.rgb, 0.55)),
     uniforms.uVibrantStrength,
   );
 
@@ -382,24 +423,30 @@ export function createTerrainMaterials(
   cutoutMaterial.opacityNode = cColor.a;
   cutoutMaterial.roughnessNode = cRough;
   cutoutMaterial.metalnessNode = cMat.b;
-  cutoutMaterial.emissiveNode = cEmissive.rgb.mul(1.08).add(cAlbedo.mul(sssTint).mul(sssAmt));
+  cutoutMaterial.emissiveNode = cEmissive.rgb.mul(1.12).add(cAlbedo.mul(sssTint).mul(sssAmt));
   cutoutMaterial.normalNode = normalMap(cNormal, vec2(0.18, 0.18));
 
-  // 3. GRAPHICS V2 WATER & NETHER PORTAL MATERIAL (4-Octave Gerstner Waves + Fresnel Sky/Cloud Reflection + RGB Sun Glints)
+  // 3. VIBRANT VISUALS WATER & NETHER PORTAL MATERIAL
+  // Texel-snapped 16x16 pixelated wave normals + Schlick Fresnel (F0=0.02) + Beer-Lambert RGB Absorption
+  // + Dual Sun/Moon Pixel Glint Path + Underwater Snell's Window (48.6° critical cone #012)
   const waterMaterial = new THREE.MeshStandardNodeMaterial({
     vertexColors: false,
     transparent: true,
     opacity: 0.82,
-    roughness: 0.06,
-    metalness: 0.28,
+    roughness: 0.08,
+    metalness: 0.08,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
 
-  const wRipple = sin(positionLocal.x.mul(1.45).add(uniforms.uWaterTime.mul(2.2)))
-    .mul(0.036)
-    .add(cos(positionLocal.z.mul(1.65).sub(uniforms.uWaterTime.mul(1.8))).mul(0.030))
-    .add(sin(positionLocal.x.add(positionLocal.z).mul(2.6).add(uniforms.uWaterTime.mul(2.9))).mul(0.014).mul(uniforms.uV2Strength));
+  const wRipple = sin(positionLocal.x.mul(1.45).add(uniforms.uWaterTime.mul(2.1)))
+    .mul(0.032)
+    .add(cos(positionLocal.z.mul(1.65).sub(uniforms.uWaterTime.mul(1.7))).mul(0.028))
+    .add(
+      sin(positionLocal.x.add(positionLocal.z).mul(2.5).add(uniforms.uWaterTime.mul(2.8)))
+        .mul(0.012)
+        .mul(uniforms.uV2Strength),
+    );
   const isTopWater = select(normalLocal.y.greaterThan(0.5), float(1.0), float(0.0));
   waterMaterial.positionNode = positionLocal.add(vec3(0.0, wRipple.mul(isTopWater), 0.0));
 
@@ -407,78 +454,132 @@ export function createTerrainMaterials(
   const wBaseCol = wTex.rgb.mul(vertexColor().rgb);
   const isPortalSurf = wBaseCol.r.greaterThan(0.32).and(wBaseCol.b.greaterThan(0.42)).and(wBaseCol.g.lessThan(0.42));
 
-  // 4-octave animated Gerstner-inspired wave normals
+  // Texel-snapped 1/16-block water coordinates create authentic Vibrant Visuals pixelated waves & glints (#006, #012, #014)
+  const pxWaterXZ = floor(positionWorld.xz.mul(16.0)).div(16.0);
+  const waveSampleXZ = mix(positionWorld.xz, pxWaterXZ, mix(float(0.62), float(0.84), uniforms.uVibrantStrength));
+
   const wx1 = cos(
-    positionWorld.x
-      .mul(2.8)
-      .add(uniforms.uWaterTime.mul(2.4))
-      .add(sin(positionWorld.z.mul(1.9).sub(uniforms.uWaterTime.mul(1.5)))),
-  ).mul(0.11);
+    waveSampleXZ.x
+      .mul(2.9)
+      .add(uniforms.uWaterTime.mul(2.2))
+      .add(sin(waveSampleXZ.y.mul(2.1).sub(uniforms.uWaterTime.mul(1.4)))),
+  ).mul(0.115);
   const wz1 = sin(
-    positionWorld.z
-      .mul(3.1)
-      .sub(uniforms.uWaterTime.mul(2.1))
-      .add(cos(positionWorld.x.mul(2.2).add(uniforms.uWaterTime.mul(1.7)))),
-  ).mul(0.11);
-  const wx2 = cos(positionWorld.x.mul(6.2).sub(positionWorld.z.mul(5.4)).add(uniforms.uWaterTime.mul(3.6))).mul(0.048);
-  const wz2 = sin(positionWorld.x.mul(5.4).add(positionWorld.z.mul(6.0)).sub(uniforms.uWaterTime.mul(3.2))).mul(-0.048);
-  const wx3 = sin(positionWorld.x.mul(12.4).add(positionWorld.z.mul(9.2)).sub(uniforms.uWaterTime.mul(4.8))).mul(0.024).mul(uniforms.uV2Strength);
-  const wz3 = cos(positionWorld.x.mul(10.8).sub(positionWorld.z.mul(11.6)).add(uniforms.uWaterTime.mul(4.4))).mul(0.024).mul(uniforms.uV2Strength);
+    waveSampleXZ.y
+      .mul(3.2)
+      .sub(uniforms.uWaterTime.mul(1.9))
+      .add(cos(waveSampleXZ.x.mul(2.3).add(uniforms.uWaterTime.mul(1.6)))),
+  ).mul(0.115);
+  const wx2 = cos(waveSampleXZ.x.mul(6.4).sub(waveSampleXZ.y.mul(5.6)).add(uniforms.uWaterTime.mul(3.4))).mul(0.052);
+  const wz2 = sin(waveSampleXZ.x.mul(5.6).add(waveSampleXZ.y.mul(6.2)).sub(uniforms.uWaterTime.mul(3.0))).mul(-0.052);
+  const wx3 = sin(waveSampleXZ.x.mul(12.0).add(waveSampleXZ.y.mul(9.6)).sub(uniforms.uWaterTime.mul(4.5)))
+    .mul(0.028)
+    .mul(uniforms.uV2Strength);
+  const wz3 = cos(waveSampleXZ.x.mul(10.4).sub(waveSampleXZ.y.mul(11.8)).add(uniforms.uWaterTime.mul(4.1)))
+    .mul(0.028)
+    .mul(uniforms.uV2Strength);
   const waveWorldN = normalize(vec3(wx1.add(wx2).add(wx3).mul(isTopWater), 1.0, wz1.add(wz2).add(wz3).mul(isTopWater)));
 
-  const wc1 = sin(positionWorld.x.mul(2.6).add(uniforms.uWaterTime.mul(2.15))).mul(
-    cos(positionWorld.z.mul(2.4).sub(uniforms.uWaterTime.mul(1.75))),
-  );
-  const wc2 = sin(
-    positionWorld.x.mul(4.4).sub(uniforms.uWaterTime.mul(1.65)).add(positionWorld.z.mul(3.6)),
-  ).mul(0.55);
-  const wCaustic = max(float(0.0), wc1.add(wc2.mul(0.52)));
-  const wSparkle = pow(
-    max(
-      float(0.0),
-      sin(positionWorld.x.mul(7.1).add(uniforms.uWaterTime.mul(3.4))).mul(
-        cos(positionWorld.z.mul(6.8).sub(uniforms.uWaterTime.mul(2.9))),
-      ),
-    ),
-    5.0,
-  );
   const wViewDir = normalize(sub(cameraPosition, positionWorld));
   const wNDotV = max(abs(dot(waveWorldN, wViewDir)), 0.0);
-  const wFresnel = pow(float(1.0).sub(wNDotV), 3.0);
-  const spBoost = float(1.0).add(uniforms.uShaderPack.mul(0.38)).add(uniforms.uVibrantStrength.mul(0.18)).add(uniforms.uV2Strength.mul(0.16));
 
-  // Subtle shoreline micro-foam on wave crests & realistic natural river/ocean blue-teal water
-  const crestFoam = smoothstep(0.78, 0.96, wCaustic).mul(uniforms.uV2Strength).mul(0.12);
-  const naturalWaterMult = mix(vec3(0.76, 0.94, 1.08), vec3(0.54, 0.82, 1.08), uniforms.uVibrantStrength);
-  const waterBody = mix(wBaseCol, wBaseCol.mul(naturalWaterMult), mix(0.28, 0.56, uniforms.uVibrantStrength))
-    .add(vec3(0.03, 0.09, 0.15).mul(wCaustic).mul(spBoost))
-    .add(vec3(0.15, 0.22, 0.28).mul(wSparkle).mul(spBoost))
-    .add(vec3(0.86, 0.94, 1.0).mul(crestFoam));
+  // Physical Beer-Lambert optical path absorption (R=0.35, G=0.14, B=0.08):
+  // Steep view (shallow optical path) -> warm sage-turquoise (#84B188 / #5DA29B), grazing -> deep oceanic indigo (#0D243C)
+  const opticalDepthM = clamp(float(1.15).div(max(wNDotV, float(0.22))).sub(0.65), 0.25, 7.5);
+  const beerTrans = vec3(
+    exp(opticalDepthM.mul(-0.35)),
+    exp(opticalDepthM.mul(-0.14)),
+    exp(opticalDepthM.mul(-0.08)),
+  );
+  const shallowBody = vec3(0.045, 0.34, 0.44); // crystal turquoise shallows (linear RGB)
+  const deepBody = vec3(0.008, 0.048, 0.145); // deep ocean indigo (linear RGB)
+  const beerBodyCol = mix(deepBody, shallowBody, clamp(beerTrans.g.mul(0.85).add(beerTrans.r.mul(0.25)), 0.0, 1.0));
 
+  const wc1 = sin(waveSampleXZ.x.mul(2.8).add(uniforms.uWaterTime.mul(2.0))).mul(
+    cos(waveSampleXZ.y.mul(2.6).sub(uniforms.uWaterTime.mul(1.6))),
+  );
+  const wc2 = sin(waveSampleXZ.x.mul(4.8).sub(uniforms.uWaterTime.mul(1.5)).add(waveSampleXZ.y.mul(3.8))).mul(0.5);
+  const wWaveCrest = max(float(0.0), wc1.add(wc2.mul(0.5)));
+  const spBoost = float(1.0).add(uniforms.uShaderPack.mul(0.28)).add(uniforms.uVibrantStrength.mul(0.14));
+
+  const waterBody = mix(wBaseCol.mul(vec3(0.52, 0.84, 0.96)), beerBodyCol, mix(0.45, 0.76, uniforms.uVibrantStrength))
+    .add(vec3(0.018, 0.055, 0.075).mul(wWaveCrest).mul(spBoost));
+
+  // Physical Schlick Fresnel (F0 = 0.02, power 5) sky + cloud + horizon reflection (#006, #014, #100)
   const wRefl = reflect(wViewDir.negate(), waveWorldN);
   const reflUp = clamp(wRefl.y, 0.0, 1.0);
   const reflSkyBase = mix(
-    uniforms.uSkyHorizonColor,
-    uniforms.uSkyZenithColor.rgb.mul(vec3(0.74, 0.92, 1.18)),
-    pow(reflUp, 0.52),
+    uniforms.uSkyHorizonColor.rgb,
+    uniforms.uSkyZenithColor.rgb,
+    pow(reflUp, 0.56),
   );
-  const cloudUv = positionWorld.xz
+  const reflSunFwd = pow(max(dot(normalize(wRefl), uniforms.uSunDir), 0.0), 8.0).mul(
+    smoothstep(-0.04, 0.25, uniforms.uSunDir.y),
+  );
+  const cloudUv = waveSampleXZ
     .mul(0.036)
-    .add(wRefl.xz.div(max(wRefl.y.add(0.28), 0.28)).mul(0.26))
-    .add(vec2(uniforms.uWaterTime.mul(0.018), 0.0));
-  const cWisp = smoothstep(0.38, 0.84, sin(cloudUv.x.mul(2.1).add(cos(cloudUv.y.mul(1.8)))).mul(0.5).add(0.5));
+    .add(wRefl.xz.div(max(wRefl.y.add(0.28), 0.28)).mul(0.24))
+    .add(vec2(uniforms.uWaterTime.mul(0.016), 0.0));
+  const cWisp = smoothstep(0.42, 0.84, sin(cloudUv.x.mul(2.0).add(cos(cloudUv.y.mul(1.7)))).mul(0.5).add(0.5));
   const reflSky = min(
-    mix(reflSkyBase, mix(uniforms.uSunGlowColor, vec3(0.96), 0.55), cWisp.mul(0.26).mul(smoothstep(0.05, 0.45, reflUp))),
-    vec3(0.95),
+    mix(
+      reflSkyBase.add(uniforms.uSunGlowColor.rgb.mul(reflSunFwd).mul(0.45)),
+      mix(uniforms.uSunGlowColor.rgb, vec3(0.95), 0.58),
+      cWisp.mul(0.24).mul(smoothstep(0.05, 0.45, reflUp)),
+    ),
+    vec3(1.15),
   );
-  const wSchlick = clamp(
-    float(0.07).add(pow(float(1.0).sub(wNDotV), 3.2).mul(0.93)).mul(uniforms.uWaterReflection),
-    0.0,
-    0.78,
-  ).mul(isTopWater);
-  const waterColor = mix(waterBody, reflSky, wSchlick);
 
-  // Portal swirl
+  const schlickExact = float(0.02).add(float(0.98).mul(pow(float(1.0).sub(wNDotV), 5.0)));
+  const wFresnelMix = clamp(
+    schlickExact.mul(float(1.05).add(uniforms.uWaterReflection.mul(0.24))).add(float(0.03).mul(uniforms.uWaterReflection)),
+    0.03,
+    0.82,
+  ).mul(isTopWater);
+  const surfaceWaterColor = mix(waterBody, reflSky, wFresnelMix);
+
+  // Underwater Snell's Window (#012): critical angle 48.6° (cos ≈ 0.661) when looking up from beneath water
+  const lookingFromBelow = uniforms.uUnderwater.mul(select(cameraPosition.y.lessThan(positionWorld.y), float(1.0), float(0.0))).mul(isTopWater);
+  const upRayToSurf = normalize(sub(positionWorld, cameraPosition));
+  const snellCos = clamp(dot(upRayToSurf, waveWorldN), 0.0, 1.0);
+  const snellWindowMask = smoothstep(0.58, 0.70, snellCos);
+  const snellSkyCol = mix(vec3(0.11, 0.35, 0.48), uniforms.uSkyHorizonColor.rgb.mul(vec3(0.72, 0.94, 1.06)), 0.55);
+  const snellSunCore = pow(max(dot(upRayToSurf, uniforms.uSunDir), 0.0), 18.0)
+    .mul(smoothstep(-0.02, 0.25, uniforms.uSunDir.y));
+  const snellRefracted = snellSkyCol.add(uniforms.uSunGlowColor.rgb.mul(snellSunCore).mul(0.85));
+  const snellTirDark = vec3(0.035, 0.133, 0.208).add(vec3(0.015, 0.045, 0.07).mul(wWaveCrest)); // #092235 TIR
+  const snellFinalCol = mix(snellTirDark, snellRefracted, snellWindowMask);
+  const waterFinalColor = mix(surfaceWaterColor, snellFinalCol, lookingFromBelow);
+
+  // Dual Pixel-Locked Sun & Moon Specular Glint Path (#006, #014, #099)
+  const sunVis = smoothstep(-0.02, 0.18, uniforms.uSunDir.y);
+  const moonDir = uniforms.uSunDir.negate();
+  const moonVis = smoothstep(-0.02, 0.22, moonDir.y);
+  const wHSun = normalize(uniforms.uSunDir.add(wViewDir));
+  const wHMoon = normalize(moonDir.add(wViewDir));
+  const sunGlint = pow(max(dot(waveWorldN, wHSun), 0.0), mix(58.0, 148.0, uniforms.uVibrantStrength));
+  const moonGlint = pow(max(dot(waveWorldN, wHMoon), 0.0), 96.0);
+  const pxShimmer = sin(pxWaterXZ.x.mul(7.2).add(uniforms.uWaterTime.mul(2.8)))
+    .mul(cos(pxWaterXZ.y.mul(6.8).sub(uniforms.uWaterTime.mul(2.4))))
+    .mul(0.52)
+    .add(0.48);
+  const sunGlintCol = mix(vec3(1.0, 0.90, 0.60), uniforms.uSunGlowColor.rgb, 0.55)
+    .mul(sunGlint)
+    .mul(pxShimmer)
+    .mul(mix(0.42, 0.92, uniforms.uVibrantStrength))
+    .mul(sunVis);
+  const moonGlintCol = vec3(0.82, 0.89, 1.0)
+    .mul(moonGlint)
+    .mul(pxShimmer)
+    .mul(0.42)
+    .mul(moonVis);
+  const waterGlintEmissive = sunGlintCol
+    .add(moonGlintCol)
+    .mul(float(1.0).sub(lookingFromBelow))
+    .mul(smoothstep(0.4, 0.6, uniforms.uShaderPack))
+    .add(snellRefracted.mul(snellWindowMask).mul(lookingFromBelow).mul(0.45));
+
+  // Nether Portal swirl
   const swirl = sin(
     positionWorld.y
       .mul(5.2)
@@ -488,45 +589,22 @@ export function createTerrainMaterials(
     .mul(0.5)
     .add(0.5);
   const portalColor = wBaseCol.add(vec3(0.28, 0.05, 0.42).mul(swirl));
-
-  // Sun specular glint on water + portal emissive
-  const sunVis = smoothstep(-0.02, 0.18, uniforms.uSunDir.y);
-  const wH = normalize(uniforms.uSunDir.add(wViewDir));
-  const wGlint = pow(max(dot(waveWorldN, wH), 0.0), mix(52.0, 136.0, uniforms.uVibrantStrength));
-  const wWaveMask = sin(positionWorld.x.mul(5.6).add(uniforms.uWaterTime.mul(3.1)))
-    .mul(cos(positionWorld.z.mul(5.3).sub(uniforms.uWaterTime.mul(2.7))))
-    .mul(0.55)
-    .add(0.45);
-  const waterGlintEmissive = uniforms.uSunGlowColor
-    .mul(wGlint)
-    .mul(wWaveMask)
-    .mul(mix(0.32, 0.72, uniforms.uVibrantStrength))
-    .mul(sunVis)
-    .mul(smoothstep(0.4, 0.6, uniforms.uShaderPack));
-
   const pSwirl = sin(positionWorld.y.mul(4.8).sub(uniforms.uWaterTime.mul(3.8)).add(positionWorld.x.mul(3.0)))
     .mul(0.45)
     .add(0.55);
   const portalEmissiveCol = vec3(0.92, 0.22, 1.48).mul(pSwirl).mul(smoothstep(0.4, 0.6, uniforms.uShaderPack));
 
-  // Beer-Lambert optical thickness: clear sunlit riverbed when looking down, rich deep blue at grazing angles
-  const waterOpticalDepth = clamp(float(1.0).sub(wNDotV), 0.0, 1.0);
-  const shallowTint = vec3(0.56, 0.86, 0.96);
-  const deepTint = vec3(0.16, 0.36, 0.58);
-  const beerLambertCol = mix(shallowTint, deepTint, smoothstep(0.08, 0.82, waterOpticalDepth));
-  const waterDepthBlended = mix(waterColor, waterColor.mul(beerLambertCol.mul(1.25)), float(0.26).mul(isTopWater));
-  const beerLambertOpacity = clamp(
-    wTex.a.mul(mix(0.64, 0.90, smoothstep(0.05, 0.78, waterOpticalDepth))).add(wFresnel.mul(0.18)),
-    0.58,
+  // Physical angle-dependent opacity: crystal-clear sunlit riverbeds from above, rich reflective ocean at grazing angles
+  const surfaceOpacity = clamp(
+    wTex.a.mul(mix(0.42, 0.90, smoothstep(0.08, 0.84, float(1.0).sub(wNDotV)))).add(schlickExact.mul(0.28)),
+    0.42,
     0.94,
   );
+  const snellOpacity = mix(float(0.94), float(0.68), snellWindowMask);
+  const finalWaterOpacity = mix(surfaceOpacity, snellOpacity, lookingFromBelow);
 
-  waterMaterial.colorNode = select(isPortalSurf, portalColor, waterDepthBlended);
-  waterMaterial.opacityNode = select(
-    isPortalSurf,
-    wTex.a.mul(0.82),
-    beerLambertOpacity,
-  );
+  waterMaterial.colorNode = select(isPortalSurf, portalColor, waterFinalColor);
+  waterMaterial.opacityNode = select(isPortalSurf, wTex.a.mul(0.82), finalWaterOpacity);
   waterMaterial.emissiveNode = select(isPortalSurf, portalEmissiveCol, waterGlintEmissive);
 
   // Soft radial contact shadow shared by dropped items

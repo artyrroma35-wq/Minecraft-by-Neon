@@ -174,65 +174,144 @@ function lerpRgb(a: RGBTuple, b: RGBTuple, t: number): RGBTuple {
   };
 }
 
-const ZENITH_DAY: RGBTuple = { r: 0.085, g: 0.255, b: 0.86 };
-const HORIZON_DAY: RGBTuple = { r: 0.36, g: 0.585, b: 0.94 };
-const ZENITH_SUNSET: RGBTuple = { r: 0.16, g: 0.18, b: 0.44 };
-const HORIZON_SUNSET: RGBTuple = { r: 0.92, g: 0.42, b: 0.2 };
-const ZENITH_NIGHT: RGBTuple = { r: 0.015, g: 0.035, b: 0.1 };
-const HORIZON_NIGHT: RGBTuple = { r: 0.045, g: 0.085, b: 0.19 };
-const RAIN_ZENITH: RGBTuple = { r: 0.18, g: 0.24, b: 0.34 };
-const RAIN_HORIZON: RGBTuple = { r: 0.32, g: 0.4, b: 0.5 };
-const SNOW_ZENITH: RGBTuple = { r: 0.38, g: 0.5, b: 0.66 };
-const SNOW_HORIZON: RGBTuple = { r: 0.6, g: 0.72, b: 0.84 };
-const SUN_GLOW_DAY: RGBTuple = { r: 1.0, g: 0.96, b: 0.84 };
-const SUN_GLOW_SUNSET: RGBTuple = { r: 1.0, g: 0.54, b: 0.22 };
+// 100-Reference Calibrated Modern Minecraft / Vibrant Visuals Sky Palettes (true Linear RGB for WebGPURenderer sRGB output)
+// Clear Midday (#003, #006, #064): sRGB #4B76CE zenith -> #A2CBF8 horizon
+const ZENITH_DAY: RGBTuple = { r: 0.072, g: 0.185, b: 0.625 };
+const HORIZON_DAY: RGBTuple = { r: 0.355, g: 0.585, b: 0.935 };
+// Sunset (#011, #014, #094): sRGB slate-teal zenith #3E788C -> glowing apricot-orange horizon #EE7A38
+const ZENITH_SUNSET: RGBTuple = { r: 0.052, g: 0.195, b: 0.278 };
+const HORIZON_SUNSET: RGBTuple = { r: 0.855, g: 0.195, b: 0.042 };
+// Clear Midnight (#097, #099): sRGB deep #02040A zenith -> subtle navy #0B1324 horizon
+const ZENITH_NIGHT: RGBTuple = { r: 0.001, g: 0.002, b: 0.006 };
+const HORIZON_NIGHT: RGBTuple = { r: 0.005, g: 0.010, b: 0.026 };
+// Overcast Rain / Storm (#094): sRGB lavender-slate #4B5066 -> #6E748B
+const RAIN_ZENITH: RGBTuple = { r: 0.070, g: 0.082, b: 0.132 };
+const RAIN_HORIZON: RGBTuple = { r: 0.162, g: 0.182, b: 0.260 };
+// Overcast Snowfall (#095): sRGB silver-slate #687285 -> #8892A6
+const SNOW_ZENITH: RGBTuple = { r: 0.140, g: 0.172, b: 0.238 };
+const SNOW_HORIZON: RGBTuple = { r: 0.245, g: 0.285, b: 0.375 };
+// Arid Dry Rain (#100): sRGB dusty teal #6B9B98 -> misty sand-horizon #B4B09C
+const DRY_RAIN_ZENITH: RGBTuple = { r: 0.150, g: 0.335, b: 0.320 };
+const DRY_RAIN_HORIZON: RGBTuple = { r: 0.455, g: 0.435, b: 0.335 };
+const DRY_RAIN_GLOW: RGBTuple = { r: 0.68, g: 0.44, b: 0.24 };
+// Sun Halo Glow (#006, #094): linear warm cream -> fiery sunset gold-apricot
+const SUN_GLOW_DAY: RGBTuple = { r: 1.0, g: 0.90, b: 0.64 };
+const SUN_GLOW_SUNSET: RGBTuple = { r: 1.0, g: 0.30, b: 0.038 };
 
 /**
- * Computes atmospheric Rayleigh zenith/horizon/fog colors and Mie sun halo
- * intensity for the procedural Sky Dome shader across time of day and weather.
+ * Computes physically grounded Rayleigh zenith/horizon/fog colors and Mie sun halo
+ * intensity for the procedural Sky Dome shader across time of day, weather, snowfall,
+ * and arid Dry Rain (#100).
  */
 export function computeSkyAtmosphere(
   sunSin: number,
   weatherBlend: number,
   snowMoodBlend: number,
+  dryRainBlend = 0,
 ): SkyAtmospherePalette {
   const daylight = Math.max(0, Math.min(1, (sunSin + 0.18) / 0.58));
-  const twilight = Math.exp(-Math.pow(sunSin * 5.0, 2));
-  const clearFactor = 1 - Math.max(0, Math.min(1, weatherBlend));
+  const twilight = Math.exp(-Math.pow((sunSin - 0.04) * 3.4, 2));
+  const weather = Math.max(0, Math.min(1, weatherBlend));
+  const snow = Math.max(0, Math.min(1, snowMoodBlend));
+  const dryRain = Math.max(0, Math.min(1, dryRainBlend));
+  const clearFactor = 1 - weather;
 
   let zenith = lerpRgb(ZENITH_NIGHT, ZENITH_DAY, daylight);
   let horizon = lerpRgb(HORIZON_NIGHT, HORIZON_DAY, daylight);
 
-  const twilightWeight = twilight * 0.82 * (0.25 + 0.75 * clearFactor);
-  zenith = lerpRgb(zenith, ZENITH_SUNSET, twilightWeight * 0.74);
+  // Authentic sunset/dawn teal-to-apricot Rayleigh/Mie atmospheric scatter
+  const twilightWeight = twilight * 0.92 * (0.28 + 0.72 * clearFactor);
+  zenith = lerpRgb(zenith, ZENITH_SUNSET, twilightWeight * 0.84);
   horizon = lerpRgb(horizon, HORIZON_SUNSET, twilightWeight);
 
-  if (weatherBlend > 0.001) {
-    const wZenith = lerpRgb(RAIN_ZENITH, SNOW_ZENITH, snowMoodBlend);
-    const wHorizon = lerpRgb(RAIN_HORIZON, SNOW_HORIZON, snowMoodBlend);
-    const wAmt = Math.min(1, weatherBlend * (0.42 + daylight * 0.48));
-    zenith = lerpRgb(zenith, wZenith, wAmt);
-    horizon = lerpRgb(horizon, wHorizon, wAmt);
+  if (weather > 0.001) {
+    let wZenith = lerpRgb(RAIN_ZENITH, SNOW_ZENITH, snow);
+    let wHorizon = lerpRgb(RAIN_HORIZON, SNOW_HORIZON, snow);
+    if (dryRain > 0.001) {
+      wZenith = lerpRgb(wZenith, DRY_RAIN_ZENITH, dryRain);
+      wHorizon = lerpRgb(wHorizon, DRY_RAIN_HORIZON, dryRain);
+    }
+    // Scale overcast brightness gently with daylight so stormy nights stay dark and moody
+    const dayScale = 0.14 + daylight * 0.86;
+    const scaledWZenith = { r: wZenith.r * dayScale, g: wZenith.g * dayScale, b: wZenith.b * dayScale };
+    const scaledWHorizon = { r: wHorizon.r * dayScale, g: wHorizon.g * dayScale, b: wHorizon.b * dayScale };
+    const wAmt = Math.min(1, weather * (0.64 + daylight * 0.30));
+    zenith = lerpRgb(zenith, scaledWZenith, wAmt);
+    horizon = lerpRgb(horizon, scaledWHorizon, wAmt);
   }
 
-  const sunGlow = lerpRgb(SUN_GLOW_DAY, SUN_GLOW_SUNSET, twilight);
-  const glowStrength = Math.max(0, (0.26 + twilight * 0.52) * daylight * clearFactor);
+  let sunGlow = lerpRgb(SUN_GLOW_DAY, SUN_GLOW_SUNSET, twilight);
+  if (dryRain > 0.001 && weather > 0.001) {
+    sunGlow = lerpRgb(sunGlow, DRY_RAIN_GLOW, dryRain * weather * 0.75);
+  }
+  const glowStrength = Math.max(
+    0,
+    (0.32 + twilight * 0.64) * daylight * (clearFactor + dryRain * weather * 0.35),
+  );
 
-  // Fog matches lower horizon with slight zenith influence for natural depth fade
+  // Aerial perspective fog matches the lower horizon seamlessly with subtle zenith lift
   const fog = lerpRgb(horizon, zenith, 0.14);
 
   return { zenith, horizon, sunGlow, fog, glowStrength };
 }
 
 /**
- * Computes the volcanic crimson underworld atmosphere for The Nether dimension.
+ * Computes biome-specific Nether underworld atmospheres:
+ * - Soul Valley (#027): eerie cyan-teal fog (#1E4B4B) & pale cyan horizon glow
+ * - Nether Wastes / Fortress (#025): deep volcanic crimson-ochre haze (#4A090F)
  */
-export function computeNetherAtmosphere(): SkyAtmospherePalette {
+export function computeNetherAtmosphere(biome?: string): SkyAtmospherePalette {
+  if (biome === 'Soul Valley') {
+    return {
+      zenith: { r: 0.045, g: 0.145, b: 0.165 },
+      horizon: { r: 0.118, g: 0.295, b: 0.305 },
+      sunGlow: { r: 0.42, g: 0.88, b: 0.94 },
+      fog: { r: 0.105, g: 0.275, b: 0.285 },
+      glowStrength: 0.22,
+    };
+  }
   return {
-    zenith: { r: 0.14, g: 0.03, b: 0.03 },
-    horizon: { r: 0.36, g: 0.09, b: 0.06 },
-    sunGlow: { r: 0.95, g: 0.32, b: 0.1 },
-    fog: { r: 0.28, g: 0.07, b: 0.05 },
+    zenith: { r: 0.13, g: 0.028, b: 0.032 },
+    horizon: { r: 0.34, g: 0.075, b: 0.055 },
+    sunGlow: { r: 0.96, g: 0.34, b: 0.11 },
+    fog: { r: 0.27, g: 0.058, b: 0.048 },
     glowStrength: 0.18,
   };
 }
+
+/**
+ * Physical Beer-Lambert spectral depth transmittance for Minecraft Vibrant Visuals water
+ * (#008, #012, #067, #096): red absorbs fastest (0.35/m), green medium (0.14/m), blue slowest (0.08/m).
+ * Produces golden-sage shallows, turquoise mid-depths, and deep oceanic indigo.
+ */
+export function computeBeerLambertTransmittance(depthMeters: number): RGBTuple {
+  const d = Math.max(0, depthMeters);
+  return {
+    r: Math.exp(-d * 0.35),
+    g: Math.exp(-d * 0.14),
+    b: Math.exp(-d * 0.08),
+  };
+}
+
+/**
+ * Computes Snell's Window refraction factor for underwater upward viewing (#012).
+ * Critical angle for water (n1 = 1.333) -> air (n2 = 1.0) is asin(1 / 1.333) ≈ 48.6°,
+ * so cos(theta_c) ≈ 0.661. Returns 1 inside the clear sky window, 0 in Total Internal Reflection.
+ */
+export function computeSnellsWindowFactor(cosTheta: number): number {
+  const edge0 = 0.61;
+  const edge1 = 0.71;
+  const t = Math.max(0, Math.min(1, (cosTheta - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Physical Schlick Fresnel reflectance for dielectric water surface (F0 = 0.02).
+ */
+export function computeWaterSchlickFresnel(cosTheta: number, f0 = 0.02): number {
+  const c = Math.max(0, Math.min(1, cosTheta));
+  const inv = 1 - c;
+  const inv5 = inv * inv * inv * inv * inv;
+  return f0 + (1 - f0) * inv5;
+}
+

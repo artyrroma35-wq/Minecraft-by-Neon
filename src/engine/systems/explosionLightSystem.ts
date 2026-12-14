@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { BlockId } from '../../game/blocks';
-import { getBlockEmission } from '../../game/lighting';
+import { getBlockEmission, getBlockLightColorHex } from '../../game/lighting';
 import { computeHandheldLightSpec } from '../../game/neoRemaster';
 import type { VoxelWorld } from '../../game/world';
 
@@ -42,17 +42,19 @@ export interface DynamicLightUpdateContext {
 
 /**
  * Handles TNT/Creeper explosion cratering, chain-reaction TNT ignition, blast damage,
- * and dynamic held/nearby warm point-light tracking (torches, glowstone, campfires)
- * with allocation-free vector reuse.
+ * and dynamic held/nearby RGB colored point-light tracking (torches, lanterns, sea lanterns,
+ * beacons, portals, amethyst, redstone, campfires) with allocation-free vector reuse.
  */
 export class ExplosionLightSystem {
   private torchScanTimer = 0;
   private hasNearbyLight = false;
+  private nearbyLightBlockId: BlockId = BlockId.Torch;
   private readonly nearbyLightPos = new THREE.Vector3();
 
   resetLightCache(): void {
     this.torchScanTimer = 0;
     this.hasNearbyLight = false;
+    this.nearbyLightBlockId = BlockId.Torch;
   }
 
   detonate<TMob extends BlastMobLike>(ctx: ExplosionDetonateContext<TMob>): number {
@@ -116,7 +118,7 @@ export class ExplosionLightSystem {
     const { dt, nowMs, activePlay, heldMainId, heldOffhandId, player, world, torchLight } = ctx;
     const heldSpec = computeHandheldLightSpec(heldMainId, heldOffhandId, nowMs * 0.001);
 
-    // Periodically scan for the nearest placed Torch / Glowstone / Campfire within 7 blocks
+    // Periodically scan for the nearest placed emissive block within 6 blocks
     this.torchScanTimer -= dt;
     if (this.torchScanTimer <= 0) {
       this.torchScanTimer = 0.32;
@@ -128,18 +130,20 @@ export class ExplosionLightSystem {
       let bestX = 0;
       let bestY = 0;
       let bestZ = 0;
+      let bestId: BlockId = BlockId.Torch;
 
       for (let dy = -3; dy <= 3; dy++) {
         for (let dz = -6; dz <= 6; dz++) {
           for (let dx = -6; dx <= 6; dx++) {
             const id = world.getBlock(px + dx, py + dy, pz + dz);
-            if (getBlockEmission(id) >= 12) {
+            if (getBlockEmission(id) >= 7) {
               const d2 = dx * dx + dy * dy + dz * dz;
               if (d2 < bestDistSq) {
                 bestDistSq = d2;
                 bestX = px + dx + 0.5;
                 bestY = py + dy + 0.72;
                 bestZ = pz + dz + 0.5;
+                bestId = id;
                 found = true;
               }
             }
@@ -150,10 +154,16 @@ export class ExplosionLightSystem {
       this.hasNearbyLight = found;
       if (found) {
         this.nearbyLightPos.set(bestX, bestY, bestZ);
+        this.nearbyLightBlockId = bestId;
       }
     }
 
-    const flicker = 1 + Math.sin(nowMs * 0.014) * 0.08;
+    const isFlameSource =
+      this.nearbyLightBlockId === BlockId.Torch ||
+      this.nearbyLightBlockId === BlockId.Campfire ||
+      this.nearbyLightBlockId === BlockId.Lava;
+    const flicker = isFlameSource ? 1 + Math.sin(nowMs * 0.014) * 0.08 : 1 + Math.sin(nowMs * 0.005) * 0.03;
+
     if (heldSpec.active && activePlay) {
       torchLight.position.set(player.x, player.y + 1.55, player.z);
       torchLight.color.setHex(heldSpec.colorHex);
@@ -161,11 +171,13 @@ export class ExplosionLightSystem {
       torchLight.intensity = heldSpec.intensity;
       return heldSpec.labelRu;
     } else if (this.hasNearbyLight) {
+      const lightHex = getBlockLightColorHex(this.nearbyLightBlockId);
+      const em = getBlockEmission(this.nearbyLightBlockId);
       torchLight.position.copy(this.nearbyLightPos);
-      torchLight.color.setHex(0xffb454);
-      torchLight.distance = 15;
-      torchLight.intensity = 2.8 * flicker;
-      if (Math.random() < dt * 4.5) {
+      torchLight.color.setHex(lightHex);
+      torchLight.distance = Math.max(9, em * 1.12);
+      torchLight.intensity = (1.6 + (em / 15) * 1.45) * flicker;
+      if (isFlameSource && Math.random() < dt * 4.5) {
         ctx.onSpawnParticles(
           this.nearbyLightPos.x,
           this.nearbyLightPos.y + 0.08,

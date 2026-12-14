@@ -6,7 +6,7 @@
 
 [🇷🇺 Русский](README.md) · **🇬🇧 English**
 
-[![Version](https://img.shields.io/badge/Version-v3.0.0-0ea5e9.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v3.1.0-0ea5e9.svg)](CHANGELOG.md)
 [![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
@@ -20,17 +20,20 @@
 
 ---
 
-An authentic, serious Minecraft Java Edition clone in the browser featuring **Graphics V2** on **Three.js WebGPU / WebGL2 TSL** with **4K PBR + POM** textures, **26 articulated cubic Blender `.glb` models**, **Sound Engine 2.0** (44 lossless FLAC tracks, 3D HRTF spatial audio, cave reverb & underwater filtering), true **4-neighbor Smooth Lighting** with anisotropy-free AO diagonal flipping, **authentic block physics** (Ice glide, Soul Sand slow, Cobweb fall-negate, Hay Bale 80% / Bed 50% fall cushion, sprint-jump & sprint-swim), **upgraded Mob AI**, three playable dimensions (**Overworld**, **The Nether**, **The End** with the Ender Dragon), **5 World Generation Presets**, up to **32-chunk Distant Horizons LOD**, multi-threaded **Web Worker** Greedy Meshing, **30 slash commands**, offline PWA, WebSocket multiplayer, PostgreSQL, and Google Maps Geo-Worlds.
+An authentic, serious Minecraft Java Edition clone in the browser featuring **Vibrant Visuals (V2)** on **Three.js WebGPU / WebGL2 TSL** with **linear-calibrated Rayleigh/Mie sky, Beer-Lambert + Fresnel + Snell's Window water optics, 3-channel RGB colored block lighting**, **4K PBR + POM** textures, **26 articulated cubic Blender `.glb` models**, **Sound Engine 2.0** (44 lossless FLAC tracks, 3D HRTF spatial audio, cave reverb & underwater filtering), true **4-neighbor Smooth Lighting** with anisotropy-free AO diagonal flipping, **authentic block physics**, **upgraded Mob AI**, three playable dimensions (**Overworld**, **The Nether** with Soul Sand Valley, **The End** with the Ender Dragon), **5 World Generation Presets**, up to **32-chunk Distant Horizons LOD**, multi-threaded **Web Worker** Greedy Meshing, **30 slash commands**, offline PWA, WebSocket multiplayer, PostgreSQL, and Google Maps Geo-Worlds.
 
 ---
 
 ## Screenshots
 
-### Title Screen & Live 3D Panorama (v3.0.0)
+### Title Screen & Live 3D Panorama (v3.1.0)
 ![Minecraft by Neon Title Screen](docs/screenshots/title-screen.png)
 
-### Overworld — Graphics V2, Smooth Lighting, 4K PBR & Blender `.glb` Mobs
-![Overworld Graphics V2 & Smooth Lighting](docs/screenshots/overworld-vibrant.png)
+### Overworld — Vibrant Visuals, 4K PBR, Water Optics & Blender `.glb` Mobs
+![Overworld Vibrant Visuals & Smooth Lighting](docs/screenshots/overworld-vibrant.png)
+
+### Golden Sunset — Rayleigh/Mie Scattering, 3D Clouds & Fresnel Water Reflections
+![Vibrant Visuals Sunset & Water Reflections](docs/screenshots/overworld-sunset.png)
 
 ### Interactive World Map, Click-to-Pin & Live Waypoint Navigation
 ![Interactive World Map](docs/screenshots/world-map.png)
@@ -39,13 +42,13 @@ An authentic, serious Minecraft Java Edition clone in the browser featuring **Gr
 
 ## Key Features
 
-### Rendering V2, Sound Engine 2.0 & Performance
-- **WebGPU / WebGL2 TSL Graphics V2 (`terrainMaterials.ts`)**: 4K PBR + Parallax Occlusion Mapping (POM), subtle close-range voxel edge micro-bevels, Beer-Lambert optical water clarity & depth absorption, sky/cloud reflections, underwater caustics, volumetric god rays, and rain wetness/puddles.
+### Vibrant Visuals Rendering (V2), RGB Colored Lighting & Sound Engine 2.0
+- **WebGPU / WebGL2 TSL Vibrant Visuals (`terrainMaterials.ts`, `sky.ts`, `graphicsMath.ts`)**: Linear-RGB calibrated Rayleigh + Henyey-Greenstein Mie sky dome with 8-bit anti-banding dithering (day, golden sunset, starry midnight, storm rain, snowfall, arid Dry Rain, and Soul Sand Valley cyan fog), directional-lit 3D blocky clouds, square Sun + corona, cratered pixel Moon; **4K PBR + POM**, Snow SSS, Beer-Lambert depth absorption, exact Schlick Fresnel (`F0 = 0.02`), underwater **Snell's Window (`48.6°`)**, sun-projected underwater caustics, and dual Sun/Moon water glints.
+- **3-Channel RGB Colored Block Lighting + 4-Neighbor Smooth Lighting (`lighting.ts`, `chunkMesherCore.ts`, `Web Workers`)**: Zero-GC 3D RGB BFS propagation (amber torches/lava, oceanic cyan sea lanterns/beacons/sculk, violet portals/amethyst, crimson redstone) with smooth 4-corner RGB interpolation and anisotropy-free diagonal flipping (`shouldFlipQuadDiagonal`), running in a zero-Three.js worker pool (**~90 KB** worker bundle, **~22 KB** gzip) with zero-copy `Transferable ArrayBuffers`.
 - **26 Articulated Blender `.glb` Voxel Models (`ultraModels.ts`, `mobs.ts`)**: Cubic Minecraft-authentic `.glb` models with independent skeletal limb and head animation.
-- **True 4-Neighbor Smooth Lighting + Multi-Threaded Greedy Mesher (`Web Workers`)**: Authentic smooth skylight & torchlight interpolation with luminance-aware anisotropy-free diagonal flipping (`shouldFlipQuadDiagonal`), running in a dedicated zero-Three.js worker pool (**~88 KB** worker bundle, **~21 KB** gzip) with zero-copy `Transferable ArrayBuffers` and generation fencing.
-- **Sound Engine 2.0 (Lossless FLAC + 3D Acoustics)**: 44 lossless `.flac` tracks with layered footstep/impact playback, 3D spatial attenuation, stereo/HRTF panning, cave reverb, and underwater low-pass filtering.
-- **Distant Horizons (Up to 32 Chunks)**: Multi-ring distant LOD terrain (`distantHorizons.ts`) with seamless atmospheric horizon blending and an `AdaptivePerformanceController` targeting smooth 60 FPS.
-- **Strict Bundle Discipline & Offline-Ready PWA**: Vite 8 / Rolldown code splitting keeps `vendor-firebase`, `vendor-maps`, multiplayer, and all modals strictly lazy-loaded on demand, while `public/sw.js` (`v3.0.0`) caches static assets for offline play.
+- **Sound Engine 2.0 (Lossless FLAC + 3D Acoustics)**: 44 lossless `.flac` tracks, authentic UI/advancement audio, 3D spatial attenuation, stereo/HRTF panning, cave reverb, and underwater low-pass filtering.
+- **Distant Horizons (Up to 32 Chunks)**: Multi-ring distant LOD terrain (`distantHorizons.ts`) with sky-matched Mie atmospheric blending and an `AdaptivePerformanceController` targeting smooth 60 FPS.
+- **Strict Bundle Discipline & Offline-Ready PWA**: Vite 8 / Rolldown code splitting keeps `vendor-firebase`, `vendor-maps`, multiplayer, and all modals strictly lazy-loaded on demand, while `public/sw.js` (`v3.1.0`) caches static assets for offline play.
 
 ### Gameplay, Physics, Mob AI & Full-Stack
 - **Authentic Minecraft Block Physics (`physics.ts`)**: Low-friction Ice gliding, Soul Sand slowdown, Cobweb snare & MLG fall negation, Hay Bale (`-80%`) and Bed (`-50%` + bounce) fall cushioning, sprint-jump forward impulse, pitch-directed underwater sprint-swimming, and smooth exact slab/stair step-up.
@@ -83,7 +86,7 @@ An authentic, serious Minecraft Java Edition clone in the browser featuring **Gr
 | Photo Mode (Sun, Weather, FOV, LUTs, Shaders) | `F4` |
 | Cinematic Mode (Hide HUD) | `F1` |
 | Instant PNG Screenshot | `F2` |
-| Debug Overlay v3.0.0 (FPS, sparkline, chunks, workers, WebGPU/WebGL2) | `F3` |
+| Debug Overlay v3.1.0 (FPS, sparkline, chunks, workers, WebGPU/WebGL2) | `F3` |
 | Camera (1st / 3rd Person) | `F5` |
 | Zoom | `Z` or `C` |
 | Mute Audio | `N` |
@@ -141,9 +144,9 @@ docker compose up --build
 
 ### Verification & Benchmarks
 ```bash
-npm run check:all   # Full quality gate: TypeScript, 203+ tests, Firestore rules, benchmark, build, bundle budgets, PWA/SEO & version/command parity
+npm run check:all   # Full quality gate: TypeScript, 208+ tests, Firestore rules, benchmark, build, bundle budgets, PWA/SEO & version/command parity
 npm run check       # CI gate: TypeScript, Firestore rules, all unit & HTTP/WS tests, production build
-npm test            # Run all 203+ unit & live HTTP/WebSocket integration tests (node:test via tsx)
+npm test            # Run all 208+ unit & live HTTP/WebSocket integration tests (node:test via tsx)
 npm run bench       # Run deterministic Voxel World, Greedy Mesher & Minimap throughput benchmarks
 npm run typecheck   # TypeScript type checking (tsc --noEmit)
 npm run lint:rules  # Firestore security rules audit (ESLint)

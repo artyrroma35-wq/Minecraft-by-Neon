@@ -41,7 +41,7 @@ export const Minimap = memo(function Minimap({ getMinimapData }: MinimapProps) {
         const cell = CANVAS_PX / data.gridSize;
         for (let gz = 0; gz < data.gridSize; gz++) {
           for (let gx = 0; gx < data.gridSize; gx++) {
-            ctx.fillStyle = data.colors[gz * data.gridSize + gx] || '#1d2733';
+            ctx.fillStyle = data.colors[gz * data.gridSize + gx] || '#242424';
             ctx.fillRect(gx * cell, gz * cell, Math.ceil(cell), Math.ceil(cell));
           }
         }
@@ -58,13 +58,13 @@ export const Minimap = memo(function Minimap({ getMinimapData }: MinimapProps) {
         const m = data.mobs[i];
         const mx = Math.round(halfPx + m.dx * (halfPx - 5));
         const my = Math.round(halfPx + m.dz * (halfPx - 5));
-        ctx.fillStyle = '#0f172a';
+        ctx.fillStyle = '#141414';
         ctx.fillRect(mx - 2, my - 2, 5, 5);
-        ctx.fillStyle = m.hostile ? '#ef4444' : '#86efac';
+        ctx.fillStyle = m.hostile ? '#d44545' : '#7ec850';
         ctx.fillRect(mx - 1, my - 1, 3, 3);
       }
 
-      // Draw online multiplayer friends as bright colored diamonds with white border
+      // Draw online multiplayer friends as colored diamonds with white border
       if (data.players && data.players.length > 0) {
         for (let i = 0; i < data.players.length; i++) {
           const p = data.players[i];
@@ -77,7 +77,7 @@ export const Minimap = memo(function Minimap({ getMinimapData }: MinimapProps) {
           ctx.rotate(Math.PI / 4);
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(-3.5, -3.5, 7, 7);
-          ctx.fillStyle = p.color || '#38bdf8';
+          ctx.fillStyle = p.color || '#d4d4d4';
           ctx.fillRect(-2.2, -2.2, 4.4, 4.4);
           ctx.restore();
         }
@@ -120,9 +120,9 @@ export const Minimap = memo(function Minimap({ getMinimapData }: MinimapProps) {
       <div
         className="relative p-1"
         style={{
-          backgroundColor: 'rgba(20, 22, 28, 0.88)',
-          border: '2px solid #121215',
-          boxShadow: 'inset 1px 1px 0 rgba(255,255,255,0.18), 0 4px 12px rgba(0,0,0,0.45)',
+          backgroundColor: 'rgba(20, 20, 20, 0.88)',
+          border: '2px solid #0e0e0e',
+          boxShadow: 'inset 1px 1px 0 rgba(255,255,255,0.16), 0 4px 12px rgba(0,0,0,0.45)',
         }}
       >
         <canvas
@@ -133,8 +133,8 @@ export const Minimap = memo(function Minimap({ getMinimapData }: MinimapProps) {
           style={{ width: CANVAS_PX, height: CANVAS_PX, imageRendering: 'pixelated' }}
         />
         <span
-          className="absolute top-0.5 left-1/2 -translate-x-1/2 px-1 font-pixel text-[9px] leading-tight text-[#ffe48a] mc-text-shadow"
-          style={{ backgroundColor: 'rgba(18, 22, 28, 0.72)' }}
+          className="absolute top-0.5 left-1/2 -translate-x-1/2 px-1 font-pixel text-[9px] leading-tight text-[#ffdf6b] mc-text-shadow"
+          style={{ backgroundColor: 'rgba(18, 18, 18, 0.78)' }}
           aria-hidden="true"
         >
           С

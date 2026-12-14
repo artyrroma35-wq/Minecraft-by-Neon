@@ -6,6 +6,7 @@ export type ShaderMode = 'off' | 'standard' | 'vibrant' | 'neo' | 'v2';
 export type BiomeAtmosphereKind =
   | 'fireflies'
   | 'nether_ash'
+  | 'soul_ash'
   | 'sun_motes'
   | 'end_spores'
   | 'underwater_motes'
@@ -410,7 +411,9 @@ export function selectBiomeAtmosphere(
   weatherBlend: number,
   underwater: boolean,
 ): BiomeAtmosphereKind {
-  if (dimension === 'nether') return 'nether_ash';
+  if (dimension === 'nether') {
+    return biome === 'Soul Valley' ? 'soul_ash' : 'nether_ash';
+  }
   if (dimension === 'end') return 'end_spores';
   if (underwater) return 'underwater_motes';
   if (weatherBlend >= 0.65) return 'none';
@@ -498,15 +501,30 @@ export function stepAtmosphereParticles(
       p.y += p.vy * stepDt;
       p.z += p.vz * stepDt;
 
-      // HDR color (> 1.0) triggers silky UnrealBloom halos around each firefly!
-      const pulse = 0.22 + 0.78 * Math.pow(0.5 + 0.5 * Math.sin(p.phase * 1.65), 1.6);
-      const warmShift = p.variant > 0.45 ? 1 : 0;
-      p.r = warmShift ? 1.55 : 1.18;
-      p.g = warmShift ? 1.48 : 1.65;
-      p.b = warmShift ? 0.38 : 0.42;
-      p.alpha = lerp(p.alpha, pulse * 0.95, Math.min(1, stepDt * 6));
+      // Soft pulsing warm cream-chartreuse fireflies (#031: #FFFDE6 / #E6FA8A)
+      const pulse = 0.16 + 0.84 * Math.pow(0.5 + 0.5 * Math.sin(p.phase * 1.55), 1.8);
+      const warmShift = p.variant > 0.48 ? 1 : 0;
+      p.r = warmShift ? 1.42 : 1.18;
+      p.g = warmShift ? 1.38 : 1.44;
+      p.b = warmShift ? 0.82 : 0.62;
+      p.alpha = lerp(p.alpha, pulse * 0.9, Math.min(1, stepDt * 6));
+    } else if (kind === 'soul_ash') {
+      // Soul Sand Valley drifting cyan-white soul ash (#027: #BCEEF2)
+      p.vx = Math.sin(p.phase * 0.55 + p.variant * 8.0) * 0.42 + 0.18;
+      p.vy = -0.18 + Math.sin(p.phase * 0.85) * 0.14;
+      p.vz = Math.cos(p.phase * 0.52 + p.variant * 5.5) * 0.42;
+      p.x += p.vx * stepDt;
+      p.y += p.vy * stepDt;
+      p.z += p.vz * stepDt;
+
+      const shimmer = 0.65 + 0.35 * Math.sin(p.phase * 1.9);
+      const isCyan = p.variant > 0.42;
+      p.r = (isCyan ? 0.74 : 0.82) * shimmer;
+      p.g = (isCyan ? 1.24 : 0.96) * shimmer;
+      p.b = (isCyan ? 1.32 : 1.02) * shimmer;
+      p.alpha = lerp(p.alpha, 0.74, Math.min(1, stepDt * 5));
     } else if (kind === 'nether_ash') {
-      // Rising thermal embers & swirling hot volcanic ash cinders
+      // Rising thermal embers & swirling hot volcanic ash cinders (#025)
       const isEmber = p.variant > 0.38;
       p.vx = Math.sin(p.phase * 0.7 + p.variant * 8.0) * 0.65 + 0.25;
       p.vy = isEmber ? 0.95 + p.speed * 0.65 : 0.32 + p.speed * 0.25;
@@ -517,15 +535,15 @@ export function stepAtmosphereParticles(
 
       if (isEmber) {
         const flicker = 0.65 + 0.35 * Math.sin(p.phase * 3.1);
-        p.r = 1.95 * flicker;
-        p.g = (0.72 + p.variant * 0.38) * flicker;
-        p.b = 0.18 * flicker;
-        p.alpha = lerp(p.alpha, 0.92, Math.min(1, stepDt * 6));
+        p.r = 1.85 * flicker;
+        p.g = (0.68 + p.variant * 0.34) * flicker;
+        p.b = 0.16 * flicker;
+        p.alpha = lerp(p.alpha, 0.9, Math.min(1, stepDt * 6));
       } else {
-        p.r = 0.62;
-        p.g = 0.48;
-        p.b = 0.44;
-        p.alpha = lerp(p.alpha, 0.58, Math.min(1, stepDt * 5));
+        p.r = 0.58;
+        p.g = 0.46;
+        p.b = 0.42;
+        p.alpha = lerp(p.alpha, 0.54, Math.min(1, stepDt * 5));
       }
     } else if (kind === 'sun_motes') {
       // Lazy golden dust motes floating through sunbeams (warmer & brighter at dawn/sunset)

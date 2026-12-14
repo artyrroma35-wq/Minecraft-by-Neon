@@ -37,12 +37,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render(): ReactNode {
     if (this.state.hasError) {
       return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#14171d] p-4 text-white">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#181818] p-4 text-white">
           <div className="mc-panel-dark w-full max-w-[460px] p-5 flex flex-col gap-4">
-            <h1 className="font-pixel text-base text-[#f87171] mc-text-shadow">
+            <h1 className="font-pixel text-base text-[#e06c6c] mc-text-shadow">
               Произошла ошибка
             </h1>
-            <p className="text-xs text-[#e2e8f0] leading-relaxed break-words">
+            <p className="text-xs text-[#d4d4d4] leading-relaxed break-words">
               {this.state.message}
             </p>
             <button

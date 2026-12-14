@@ -71,9 +71,9 @@ export function SmithingModal({ inventory, mode, onUpgrade, onClose }: SmithingM
         </div>
 
         {/* Forge formula visual */}
-        <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-2 bg-[#23262e] border-2 border-black/70 p-3 mb-4">
+        <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-2 bg-[#1c1c1c] border-2 border-[#0e0e0e] p-3 mb-4">
           <div className="flex flex-col items-center gap-1">
-            <span className="text-[10px] uppercase tracking-wider text-[#94a3b8]">Алмазный</span>
+            <span className="text-[10px] uppercase tracking-wider text-[#a8a8a8]">Алмазный</span>
             <div className="mc-slot w-14 h-14 flex items-center justify-center">
               {selectedSlot ? (
                 <ItemIcon
@@ -87,28 +87,28 @@ export function SmithingModal({ inventory, mode, onUpgrade, onClose }: SmithingM
                 <span className="text-xs text-white/30">—</span>
               )}
             </div>
-            <span className="text-[11px] text-center text-[#e2e8f0] line-clamp-1">
+            <span className="text-[11px] text-center text-[#e6e6e6] line-clamp-1">
               {selectedSlot ? selectedSlot.customName ?? tItemName(selectedSlot.id) : 'Не выбран'}
             </span>
           </div>
 
-          <span className="font-pixel text-lg text-[#94a3b8]">+</span>
+          <span className="font-pixel text-lg text-[#a8a8a8]">+</span>
 
           <div className="flex flex-col items-center gap-1">
-            <span className="text-[10px] uppercase tracking-wider text-[#94a3b8]">Слиток</span>
+            <span className="text-[10px] uppercase tracking-wider text-[#a8a8a8]">Слиток</span>
             <div className={`mc-slot w-14 h-14 flex items-center justify-center ${hasIngot ? '' : 'opacity-45'}`}>
               <ItemIcon id={BlockId.NetheriteIngot} count={ingotCount} size={40} showCount={mode !== 'creative'} />
             </div>
-            <span className="text-[11px] text-center text-[#e2e8f0]">
+            <span className="text-[11px] text-center text-[#e6e6e6]">
               {mode === 'creative' ? 'Творч. (∞)' : `В наличии: ${ingotCount}`}
             </span>
           </div>
 
-          <span className="font-pixel text-lg text-[#a855f7]">→</span>
+          <span className="font-pixel text-lg text-[#b59e8c]">→</span>
 
           <div className="flex flex-col items-center gap-1">
-            <span className="text-[10px] uppercase tracking-wider text-[#c084fc]">Незерит</span>
-            <div className="mc-slot w-14 h-14 flex items-center justify-center border-[#a855f7]">
+            <span className="text-[10px] uppercase tracking-wider text-[#d4c0b0]">Незерит</span>
+            <div className="mc-slot w-14 h-14 flex items-center justify-center">
               {preview ? (
                 <ItemIcon
                   id={preview.id}
@@ -120,7 +120,7 @@ export function SmithingModal({ inventory, mode, onUpgrade, onClose }: SmithingM
                 <span className="text-xs text-white/30">?</span>
               )}
             </div>
-            <span className="text-[11px] text-center text-[#d8b4fe] line-clamp-1">
+            <span className="text-[11px] text-center text-[#f0e4d8] line-clamp-1">
               {preview ? preview.customName ?? tItemName(preview.id) : 'Результат'}
             </span>
           </div>
@@ -128,7 +128,7 @@ export function SmithingModal({ inventory, mode, onUpgrade, onClose }: SmithingM
 
         {/* Preserved enchants preview */}
         {preview?.enchants && Object.keys(preview.enchants).length > 0 && (
-          <div className="mb-3 bg-[#1e1b2e] border border-[#7e22ce]/60 px-3 py-2 text-xs text-[#e9d5ff]">
+          <div className="mb-3 bg-[#1c1c1c] border border-[#5a4e68] px-3 py-2 text-xs text-[#d8c4f0]">
             Сохраняемые чары:{' '}
             {Object.entries(preview.enchants)
               .map(([k, lvl]) => `${tEnchant(k as EnchantmentId)} ${lvl}`)
@@ -138,11 +138,11 @@ export function SmithingModal({ inventory, mode, onUpgrade, onClose }: SmithingM
 
         {/* Selectable diamond items from inventory */}
         <div className="mb-4">
-          <div className="text-[11px] uppercase tracking-wider text-[#cbd5e1] mb-2">
+          <div className="text-[11px] uppercase tracking-wider text-[#c6c6c6] mb-2">
             Алмазные предметы в инвентаре ({upgradeableSlots.length})
           </div>
           {upgradeableSlots.length === 0 ? (
-            <div className="bg-black/30 border border-white/10 p-3 text-xs text-[#cbd5e1]">
+            <div className="bg-black/30 border border-white/10 p-3 text-xs text-[#c6c6c6]">
               В инвентаре нет алмазных инструментов или брони. Скрафтите алмазный меч, кирку или броню и возвращайтесь!
             </div>
           ) : (
@@ -155,8 +155,8 @@ export function SmithingModal({ inventory, mode, onUpgrade, onClose }: SmithingM
                     type="button"
                     onClick={() => setSelectedIdx(idx)}
                     title={slot.customName ?? tItemName(slot.id)}
-                    className={`mc-slot w-12 h-12 flex items-center justify-center ${
-                      isSel ? 'ring-2 ring-[#c084fc] bg-[#3b2956]' : ''
+                    className={`mc-slot w-12 h-12 flex items-center justify-center cursor-pointer ${
+                      isSel ? 'ring-2 ring-[#ffdf6b]' : ''
                     }`}
                   >
                     <ItemIcon

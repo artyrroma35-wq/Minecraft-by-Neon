@@ -15,12 +15,16 @@ import {
 import { computeVoxelVertexTintInto } from './graphicsMath';
 import {
   applyBlockLightTintInto,
+  applyColoredBlockLightTintInto,
   type ChunkLightGrid,
   type ChunkLightNeighborMeta,
   computeChunkBlockLight,
   computeChunkBlockLightFromNeighbors,
   computeSmoothCornerLight,
+  sampleLightBFromGrid,
   sampleLightFromGrid,
+  sampleLightGFromGrid,
+  sampleLightRFromGrid,
   sampleSkyFromGrid,
   shouldFlipQuadDiagonal,
 } from './lighting';
@@ -467,6 +471,10 @@ function buildChunkMeshBuffersInternal(
         ? 0.24
         : 0;
 
+    const faceR = isEmissive ? 15 : sampleLightRFromGrid(lightGrid, nlx, nly, nlz);
+    const faceG = isEmissive ? 15 : sampleLightGFromGrid(lightGrid, nlx, nly, nlz);
+    const faceB = isEmissive ? 15 : sampleLightBFromGrid(lightGrid, nlx, nly, nlz);
+
     for (let ci = 0; ci < 4; ci++) {
       const c = face.corners[ci];
       const py = isLiquid && c[1] === 1 ? y + liquidTopY : y + c[1];
@@ -477,6 +485,9 @@ function buildChunkMeshBuffersInternal(
       let ao = 1.0;
       let cornerSky = faceSky;
       let cornerLight = faceLight;
+      let cornerR = faceR;
+      let cornerG = faceG;
+      let cornerB = faceB;
       if (!isLiquid && !isEmissive) {
         const sign = CORNER_UV_SIGNS[ci];
         const su = sign[0];
@@ -496,7 +507,7 @@ function buildChunkMeshBuffersInternal(
         const cr = BLOCK_OPAQUE_LUT[sampleLocal(crx, cry, crz)];
         ao = AO_CURVE[vertexAOIndex(s1, s2, cr)];
 
-        // True Minecraft Java 4-neighbor smooth vertex sky & block lighting!
+        // True Minecraft Java 4-neighbor smooth vertex sky & RGB colored block lighting!
         cornerSky = computeSmoothCornerLight(
           faceSky,
           s1 === 0 ? sampleSkyFromGrid(lightGrid, s1x, s1y, s1z) : 0,
@@ -506,15 +517,39 @@ function buildChunkMeshBuffersInternal(
           s2,
           cr,
         );
-        cornerLight = computeSmoothCornerLight(
-          faceLight,
-          s1 === 0 ? sampleLightFromGrid(lightGrid, s1x, s1y, s1z) : 0,
-          s2 === 0 ? sampleLightFromGrid(lightGrid, s2x, s2y, s2z) : 0,
-          cr === 0 ? sampleLightFromGrid(lightGrid, crx, cry, crz) : 0,
-          s1,
-          s2,
-          cr,
-        );
+        const l1 = s1 === 0 ? sampleLightFromGrid(lightGrid, s1x, s1y, s1z) : 0;
+        const l2 = s2 === 0 ? sampleLightFromGrid(lightGrid, s2x, s2y, s2z) : 0;
+        const lc = cr === 0 ? sampleLightFromGrid(lightGrid, crx, cry, crz) : 0;
+        cornerLight = computeSmoothCornerLight(faceLight, l1, l2, lc, s1, s2, cr);
+        if (faceLight > 0 || l1 > 0 || l2 > 0 || lc > 0) {
+          cornerR = computeSmoothCornerLight(
+            faceR,
+            s1 === 0 ? sampleLightRFromGrid(lightGrid, s1x, s1y, s1z) : 0,
+            s2 === 0 ? sampleLightRFromGrid(lightGrid, s2x, s2y, s2z) : 0,
+            cr === 0 ? sampleLightRFromGrid(lightGrid, crx, cry, crz) : 0,
+            s1,
+            s2,
+            cr,
+          );
+          cornerG = computeSmoothCornerLight(
+            faceG,
+            s1 === 0 ? sampleLightGFromGrid(lightGrid, s1x, s1y, s1z) : 0,
+            s2 === 0 ? sampleLightGFromGrid(lightGrid, s2x, s2y, s2z) : 0,
+            cr === 0 ? sampleLightGFromGrid(lightGrid, crx, cry, crz) : 0,
+            s1,
+            s2,
+            cr,
+          );
+          cornerB = computeSmoothCornerLight(
+            faceB,
+            s1 === 0 ? sampleLightBFromGrid(lightGrid, s1x, s1y, s1z) : 0,
+            s2 === 0 ? sampleLightBFromGrid(lightGrid, s2x, s2y, s2z) : 0,
+            cr === 0 ? sampleLightBFromGrid(lightGrid, crx, cry, crz) : 0,
+            s1,
+            s2,
+            cr,
+          );
+        }
       }
       // Track combined corner luminance (AO + smooth sky/block light) for anisotropy-free diagonal split
       const maxCornerLight = cornerSky > cornerLight ? cornerSky : cornerLight;
@@ -534,7 +569,7 @@ function buildChunkMeshBuffersInternal(
         isNether,
       );
       if (!isEmissive && cornerLight > 0.01) {
-        applyBlockLightTintInto(TINT_RGB, cornerLight);
+        applyColoredBlockLightTintInto(TINT_RGB, cornerR, cornerG, cornerB);
       }
 
       target.pushVertex(
@@ -986,7 +1021,8 @@ function buildChunkMeshBuffersInternal(
           const foliageTint = isTop && id === BlockId.Grass;
 
           let uniformAoIdx = 3;
-          let isUniformSurface = true;
+          // Any face illuminated by block light routes through smooth 4-corner RGB interpolation
+          let isUniformSurface = faceLight === 0;
           if (!isEmissive) {
             for (let ci = 0; ci < 4; ci++) {
               const sign = CORNER_UV_SIGNS[ci];
@@ -1295,7 +1331,10 @@ function buildChunkMeshBuffersInternal(
             isNether,
           );
           if (faceLight > 0) {
-            applyBlockLightTintInto(TINT_RGB, faceLight);
+            const wr = sampleLightRFromGrid(lightGrid, lx, y + 1, lz);
+            const wg = sampleLightGFromGrid(lightGrid, lx, y + 1, lz);
+            const wb = sampleLightBFromGrid(lightGrid, lx, y + 1, lz);
+            applyColoredBlockLightTintInto(TINT_RGB, wr, wg, wb);
           }
           const cr = TINT_RGB[0];
           const cg = TINT_RGB[1];

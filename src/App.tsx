@@ -265,6 +265,10 @@ const INITIAL_HUD: HudSnapshot = {
 };
 
 export default function App() {
+  return <MinecraftGameApp />;
+}
+
+function MinecraftGameApp() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<MinecraftEngine | null>(null);
   const manualTouchPrefRef = useRef<boolean>(false);
