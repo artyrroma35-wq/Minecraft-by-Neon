@@ -673,6 +673,7 @@ export function parseChatCommand(raw: string): ParsedCommand | null {
       if (arg === 'standard' || arg === 'bsl' || arg === '1') return { type: 'shader', mode: 'standard' };
       if (arg === 'vibrant' || arg === 'v' || arg === '2') return { type: 'shader', mode: 'vibrant' };
       if (arg === 'neo' || arg === 'нео' || arg === '3') return { type: 'shader', mode: 'neo' };
+      if (arg === 'v2' || arg === 'ultra' || arg === '4') return { type: 'shader', mode: 'v2' };
       return { type: 'error', message: 'Использование: /shader <off|standard|vibrant|neo>' };
     }
 

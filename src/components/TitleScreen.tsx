@@ -1,7 +1,6 @@
 import { memo, useState } from 'react';
 import { GameMode } from '../engine/MinecraftEngine';
 import { cycleDifficulty, type DifficultyId, getDifficultyConfig } from '../game/difficulty';
-import { pickTitleSplash } from '../game/gameplayPolish';
 import { cycleWorldPreset, getWorldPresetConfig, type WorldPresetId } from '../game/worldPresets';
 
 interface TitleScreenProps {
@@ -19,7 +18,13 @@ interface TitleScreenProps {
   onOpenIntegrations?: () => void;
 }
 
-const PRESET_SEEDS = ['MINECRAFT-42', 'EMERALD-VALLEY', 'FROST-PEAKS', 'DESERT-OASIS', 'CRIMSON-CLIFFS'];
+const PRESET_SEEDS = [
+  '482917304',
+  '-719402815',
+  '1904827361',
+  '-305819244',
+  '847261905',
+];
 
 export const TitleScreen = memo(function TitleScreen({
   initialMode,
@@ -29,18 +34,15 @@ export const TitleScreen = memo(function TitleScreen({
   hasSave,
   onStart,
   onContinue,
-  onStartGeoDemo,
   onOpenWorlds,
   onOpenMultiplayer,
-  onOpenGoogleDrive,
-  onOpenIntegrations,
 }: TitleScreenProps) {
   const [mode, setMode] = useState<GameMode>(initialMode);
   const [seed, setSeed] = useState(initialSeed);
   const [difficulty, setDifficulty] = useState<DifficultyId>(initialDifficulty);
   const [worldPreset, setWorldPreset] = useState<WorldPresetId>(initialWorldPreset);
   const [seedIdx, setSeedIdx] = useState(0);
-  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
 
   const diffCfg = getDifficultyConfig(difficulty);
   const presetCfg = getWorldPresetConfig(worldPreset);
@@ -51,310 +53,240 @@ export const TitleScreen = memo(function TitleScreen({
     setSeed(PRESET_SEEDS[nextIdx]);
   };
 
-  const normalizedSeed = seed.trim().slice(0, 28) || 'MINECRAFT-42';
+  const normalizedSeed = seed.trim().slice(0, 28) || '482917304';
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col items-center justify-between px-4 sm:px-6 py-4 sm:py-8 pointer-events-none overflow-y-auto">
-      {/* Subtle dark top/bottom scrims for crisp readability without blurring the live 3D voxel world */}
+    <div className="fixed inset-0 z-20 flex flex-col items-center justify-between px-4 sm:px-8 py-5 sm:py-8 pointer-events-none overflow-y-auto">
+      {/* Subtle bottom-weighted vignette so the crisp sky and voxel panorama stay natural */}
       <div
         className="fixed inset-0 pointer-events-none"
         style={{
           background:
-            'linear-gradient(180deg, rgba(12,18,28,0.42) 0%, rgba(12,18,28,0.08) 45%, rgba(12,18,28,0.52) 100%)',
+            'linear-gradient(180deg, rgba(8,12,18,0.18) 0%, rgba(8,12,18,0.04) 48%, rgba(8,12,18,0.42) 100%)',
         }}
       />
 
-      {/* Upper negative-space title lockup */}
-      <div className="relative z-10 flex flex-col items-center mt-2 sm:mt-4 md:mt-8 shrink-0">
-        <div className="relative">
-          {/* Custom inline SVG 3D-extruded blocky stone & grass title emblem */}
-          <svg
-            viewBox="0 0 640 128"
-            className="w-[290px] max-w-[90vw] sm:w-[480px] md:w-[600px] h-auto drop-shadow-[0_10px_0_rgba(0,0,0,0.48)]"
-            role="img"
-            aria-label="Minecraft"
-          >
-            <defs>
-              <pattern id="stoneTile" width="16" height="16" patternUnits="userSpaceOnUse">
-                <rect width="16" height="16" fill="#9a9a9a" />
-                <rect x="0" y="0" width="8" height="4" fill="#a8a8a8" />
-                <rect x="8" y="4" width="8" height="4" fill="#8b8b8b" />
-                <rect x="2" y="8" width="6" height="4" fill="#7d7d7d" />
-                <rect x="10" y="12" width="6" height="4" fill="#b4b4b4" />
-              </pattern>
-              <pattern id="grassTopCap" width="16" height="16" patternUnits="userSpaceOnUse">
-                <rect width="16" height="16" fill="#5da13c" />
-                <rect x="0" y="0" width="8" height="6" fill="#6fb848" />
-                <rect x="8" y="6" width="8" height="6" fill="#4c872f" />
-              </pattern>
-            </defs>
+      {/* Classic chiseled stone MINECRAFT monolith emblem */}
+      <div className="relative z-10 flex flex-col items-center mt-4 sm:mt-8 md:mt-12 shrink-0">
+        <svg
+          viewBox="0 0 640 124"
+          className="w-[290px] max-w-[90vw] sm:w-[490px] md:w-[590px] h-auto drop-shadow-[0_10px_0_rgba(0,0,0,0.52)]"
+          role="img"
+          aria-label="Minecraft"
+        >
+          <defs>
+            <pattern id="mcStoneFace" width="16" height="16" patternUnits="userSpaceOnUse">
+              <rect width="16" height="16" fill="#9c9c9c" />
+              <rect x="0" y="0" width="8" height="4" fill="#b0b0b0" />
+              <rect x="8" y="4" width="8" height="4" fill="#898989" />
+              <rect x="2" y="8" width="6" height="4" fill="#7c7c7c" />
+              <rect x="10" y="12" width="6" height="4" fill="#a8a8a8" />
+              <rect x="0" y="12" width="4" height="4" fill="#6f6f6f" />
+              <rect x="12" y="0" width="4" height="4" fill="#bebebe" />
+            </pattern>
+            <linearGradient id="mcStoneShade" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.24" />
+              <stop offset="45%" stopColor="#ffffff" stopOpacity="0.0" />
+              <stop offset="100%" stopColor="#000000" stopOpacity="0.34" />
+            </linearGradient>
+          </defs>
 
-            <text
-              x="320"
-              y="98"
-              textAnchor="middle"
-              fontFamily="Silkscreen, monospace"
-              fontWeight="700"
-              fontSize="76"
-              letterSpacing="5"
-              fill="#2b2b2b"
-              stroke="#141414"
-              strokeWidth="12"
-              strokeLinejoin="miter"
-            >
-              MINECRAFT
-            </text>
-            <text
-              x="320"
-              y="92"
-              textAnchor="middle"
-              fontFamily="Silkscreen, monospace"
-              fontWeight="700"
-              fontSize="76"
-              letterSpacing="5"
-              fill="#4d4d4d"
-              stroke="#1b1b1b"
-              strokeWidth="9"
-              strokeLinejoin="miter"
-            >
-              MINECRAFT
-            </text>
-            <text
-              x="320"
-              y="84"
-              textAnchor="middle"
-              fontFamily="Silkscreen, monospace"
-              fontWeight="700"
-              fontSize="76"
-              letterSpacing="5"
-              fill="url(#stoneTile)"
-              stroke="#1c1c1c"
-              strokeWidth="4"
-              strokeLinejoin="miter"
-            >
-              MINECRAFT
-            </text>
-            <clipPath id="topGrassClip">
-              <rect x="0" y="18" width="640" height="25" />
-            </clipPath>
-            <text
-              x="320"
-              y="84"
-              textAnchor="middle"
-              fontFamily="Silkscreen, monospace"
-              fontWeight="700"
-              fontSize="76"
-              letterSpacing="5"
-              fill="url(#grassTopCap)"
-              clipPath="url(#topGrassClip)"
-            >
-              MINECRAFT
-            </text>
-          </svg>
-
-          <span
-            className="mc-splash font-pixel text-[10px] sm:text-sm md:text-base text-[#ffff44] mc-text-shadow absolute right-1 sm:-right-8 -bottom-5 whitespace-nowrap"
-            aria-hidden="true"
+          {/* Deep carved 3D block extrusion */}
+          <text
+            x="320"
+            y="98"
+            textAnchor="middle"
+            fontFamily="Silkscreen, monospace"
+            fontWeight="700"
+            fontSize="74"
+            letterSpacing="4"
+            fill="#1f1f1f"
+            stroke="#0e0e0e"
+            strokeWidth="12"
+            strokeLinejoin="miter"
           >
-            {pickTitleSplash(seedIdx)}
-          </span>
-          <span
-            data-testid="title-v2-badge"
-            className="font-pixel text-[10px] sm:text-xs text-[#bae6fd] px-2 py-0.5 border border-[#38bdf8] mc-text-shadow absolute left-1 sm:left-0 -bottom-5 whitespace-nowrap"
-            style={{ backgroundColor: 'rgba(12, 20, 32, 0.88)' }}
+            MINECRAFT
+          </text>
+          <text
+            x="320"
+            y="91"
+            textAnchor="middle"
+            fontFamily="Silkscreen, monospace"
+            fontWeight="700"
+            fontSize="74"
+            letterSpacing="4"
+            fill="#474747"
+            stroke="#161616"
+            strokeWidth="9"
+            strokeLinejoin="miter"
           >
-            BY NEON · WEBGPU
-          </span>
-        </div>
+            MINECRAFT
+          </text>
+          {/* Chiseled weathered stone face */}
+          <text
+            x="320"
+            y="83"
+            textAnchor="middle"
+            fontFamily="Silkscreen, monospace"
+            fontWeight="700"
+            fontSize="74"
+            letterSpacing="4"
+            fill="url(#mcStoneFace)"
+            stroke="#181818"
+            strokeWidth="4"
+            strokeLinejoin="miter"
+          >
+            MINECRAFT
+          </text>
+          <text
+            x="320"
+            y="83"
+            textAnchor="middle"
+            fontFamily="Silkscreen, monospace"
+            fontWeight="700"
+            fontSize="74"
+            letterSpacing="4"
+            fill="url(#mcStoneShade)"
+          >
+            MINECRAFT
+          </text>
+        </svg>
       </div>
 
-      {/* Center-lower classic Minecraft stone button stack */}
-      <div className="relative z-10 flex flex-col items-center gap-2 sm:gap-2.5 w-full max-w-[440px] pointer-events-auto my-auto pt-6">
+      {/* Authentic Java Edition stone button column */}
+      <div className="relative z-10 flex flex-col items-center gap-2.5 w-full max-w-[400px] pointer-events-auto my-auto pt-4">
         <button
           type="button"
           data-start="true"
           onClick={() => onStart(mode, normalizedSeed, difficulty, worldPreset)}
-          className="mc-btn-primary w-full py-3 sm:py-3.5 px-6 font-pixel text-base sm:text-lg tracking-wide cursor-pointer whitespace-nowrap"
+          className="mc-btn w-full py-3 sm:py-3.5 px-6 font-pixel text-sm sm:text-base tracking-wide cursor-pointer whitespace-nowrap"
         >
-          Играть в мир
+          Одиночная игра
         </button>
 
         {hasSave && (
           <button
             type="button"
             onClick={onContinue}
-            className="mc-btn w-full py-2.5 px-6 font-pixel text-sm sm:text-base tracking-wide cursor-pointer whitespace-nowrap"
+            className="mc-btn w-full py-2.5 sm:py-3 px-6 font-pixel text-sm sm:text-base tracking-wide cursor-pointer whitespace-nowrap"
           >
-            Продолжить сохранённый мир
+            Продолжить игру
           </button>
         )}
 
-        {onStartGeoDemo && (
+        {onOpenMultiplayer && (
           <button
             type="button"
-            data-testid="title-geodemo-btn"
-            onClick={onStartGeoDemo}
-            className="mc-btn w-full py-2.5 px-4 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
+            data-testid="title-multiplayer-btn"
+            onClick={onOpenMultiplayer}
+            className="mc-btn w-full py-2.5 sm:py-3 px-6 font-pixel text-sm sm:text-base tracking-wide cursor-pointer whitespace-nowrap"
           >
-            3D-мир по реальному месту (Париж)
+            Сетевая игра
           </button>
         )}
 
-        <div className="grid grid-cols-3 gap-2 w-full">
-          <button
-            type="button"
-            onClick={() => setMode((m) => (m === 'survival' ? 'creative' : 'survival'))}
-            className="mc-btn py-2 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
-            aria-label={`Режим игры: ${mode === 'survival' ? 'Выживание' : 'Творческий'}`}
-          >
-            {mode === 'survival' ? 'Выживание' : 'Творческий'}
-          </button>
-
-          <button
-            type="button"
-            data-testid="title-difficulty-btn"
-            onClick={() => setDifficulty((d) => cycleDifficulty(d))}
-            className="mc-btn py-2 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
-            aria-label={`Сложность: ${diffCfg.labelRu}`}
-            title={diffCfg.descriptionRu}
-          >
-            <span
-              className="w-2 h-2 shrink-0 border border-black/70"
-              style={{ backgroundColor: diffCfg.accentColor }}
-              aria-hidden="true"
-            />
-            <span>{diffCfg.shortRu}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="title-preset-btn"
-            onClick={() => setWorldPreset((p) => cycleWorldPreset(p))}
-            className="mc-btn py-2 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
-            aria-label={`Тип мира: ${presetCfg.labelRu}`}
-            title={`${presetCfg.labelRu}: ${presetCfg.descriptionRu}`}
-          >
-            <span
-              className="w-2 h-2 shrink-0 border border-black/70"
-              style={{ backgroundColor: presetCfg.accentColor }}
-              aria-hidden="true"
-            />
-            <span>{presetCfg.shortRu}</span>
-          </button>
-        </div>
-
-        {/* Mobile compact toggle to keep phone title screen uncluttered */}
-        <button
-          type="button"
-          onClick={() => setMobileMoreOpen((v) => !v)}
-          className="sm:hidden mc-btn w-full py-2 px-3 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
-          aria-expanded={mobileMoreOpen}
-          data-testid="title-mobile-more-btn"
-        >
-          {mobileMoreOpen ? 'Скрыть миры, сеть и сид ▴' : 'Миры, сеть, облако и сид ▾'}
-        </button>
-
-        {/* Secondary Actions & Seed (always visible on desktop sm+, collapsible on narrow mobile) */}
-        <div
-          className={`${
-            mobileMoreOpen ? 'flex' : 'hidden sm:flex'
-          } flex-col items-center gap-2 w-full`}
-        >
-          {(onOpenWorlds || onOpenMultiplayer) && (
-            <div className="grid grid-cols-2 gap-2 w-full">
-              {onOpenWorlds && (
-                <button
-                  type="button"
-                  data-testid="title-worlds-btn"
-                  onClick={onOpenWorlds}
-                  className="mc-btn py-2 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
-                >
-                  Мои миры
-                </button>
-              )}
-              {onOpenMultiplayer && (
-                <button
-                  type="button"
-                  data-testid="title-multiplayer-btn"
-                  onClick={onOpenMultiplayer}
-                  className="mc-btn py-2 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
-                >
-                  Сетевая игра
-                </button>
-              )}
-            </div>
-          )}
-
-          {(onOpenGoogleDrive || onOpenIntegrations) && (
-            <div className="grid grid-cols-2 gap-2 w-full">
-              {onOpenGoogleDrive && (
-                <button
-                  type="button"
-                  data-testid="title-gdrive-btn"
-                  onClick={onOpenGoogleDrive}
-                  className="mc-btn py-2 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
-                >
-                  Google Диск
-                </button>
-              )}
-              {onOpenIntegrations && (
-                <button
-                  type="button"
-                  data-testid="title-integrations-btn"
-                  onClick={onOpenIntegrations}
-                  className="mc-btn py-2 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
-                >
-                  Интеграции
-                </button>
-              )}
-            </div>
-          )}
-
-          <p
-            data-testid="title-preset-desc"
-            className="text-[11px] text-white/90 text-center mc-text-shadow leading-tight px-2"
-          >
-            {presetCfg.labelRu}: {presetCfg.descriptionRu}
-          </p>
-
-          <div className="flex items-stretch gap-2 w-full">
-            <label htmlFor="title-seed-input" className="sr-only">
-              Сид мира
-            </label>
-            <input
-              id="title-seed-input"
-              data-testid="title-seed-input"
-              type="text"
-              maxLength={28}
-              value={seed}
-              onChange={(e) => setSeed(e.target.value)}
-              placeholder="Сид мира (напр. MINECRAFT-42)"
-              className="flex-1 min-w-0 px-3 py-2 font-mono text-xs text-white border-2 border-[#1c1c1c] outline-none focus:border-[#70b84c]"
-              style={{ backgroundColor: 'rgba(18, 22, 28, 0.86)' }}
-            />
+        <div className="grid grid-cols-2 gap-2.5 w-full">
+          {onOpenWorlds && (
             <button
               type="button"
-              data-testid="title-seed-cycle-btn"
-              onClick={cycleSeed}
-              className="mc-btn px-3 py-2 font-pixel text-xs cursor-pointer whitespace-nowrap shrink-0"
-              aria-label="Выбрать готовый сид"
-              title="Переключить готовый сид мира"
+              data-testid="title-worlds-btn"
+              onClick={onOpenWorlds}
+              className="mc-btn py-2.5 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap"
             >
-              Сид ↻
+              Мои миры
             </button>
-          </div>
+          )}
+          <button
+            type="button"
+            data-testid="title-options-btn"
+            aria-expanded={optionsOpen}
+            onClick={() => setOptionsOpen((v) => !v)}
+            className={`mc-btn py-2.5 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap ${
+              onOpenWorlds ? '' : 'col-span-2'
+            }`}
+          >
+            Настройки мира…
+          </button>
         </div>
+
+        {/* Collapsible world generation parameters (cleanly tucked away by default like Java Edition) */}
+        {optionsOpen && (
+          <div
+            className="w-full flex flex-col gap-2 p-2.5 border-2 border-[#1a1a1a]"
+            style={{ backgroundColor: 'rgba(18, 20, 24, 0.84)' }}
+            data-testid="title-world-options"
+          >
+            <div className="grid grid-cols-3 gap-1.5 w-full">
+              <button
+                type="button"
+                onClick={() => setMode((m) => (m === 'survival' ? 'creative' : 'survival'))}
+                className="mc-btn py-2 px-1.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap"
+                aria-label={`Режим игры: ${mode === 'survival' ? 'Выживание' : 'Творческий'}`}
+              >
+                {mode === 'survival' ? 'Выживание' : 'Творческий'}
+              </button>
+
+              <button
+                type="button"
+                data-testid="title-difficulty-btn"
+                onClick={() => setDifficulty((d) => cycleDifficulty(d))}
+                className="mc-btn py-2 px-1.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap"
+                aria-label={`Сложность: ${diffCfg.labelRu}`}
+                title={diffCfg.descriptionRu}
+              >
+                {diffCfg.shortRu}
+              </button>
+
+              <button
+                type="button"
+                data-testid="title-preset-btn"
+                onClick={() => setWorldPreset((p) => cycleWorldPreset(p))}
+                className="mc-btn py-2 px-1.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap"
+                aria-label={`Тип мира: ${presetCfg.labelRu}`}
+                title={`${presetCfg.labelRu}: ${presetCfg.descriptionRu}`}
+              >
+                {presetCfg.shortRu}
+              </button>
+            </div>
+
+            <div className="flex items-stretch gap-1.5 w-full">
+              <label htmlFor="title-seed-input" className="sr-only">
+                Ключ генерации мира
+              </label>
+              <input
+                id="title-seed-input"
+                data-testid="title-seed-input"
+                type="text"
+                maxLength={28}
+                value={seed}
+                onChange={(e) => setSeed(e.target.value)}
+                placeholder="Ключ генерации"
+                className="flex-1 min-w-0 px-2.5 py-1.5 font-mono text-xs text-white border-2 border-[#121212] outline-none focus:border-[#a8a8a8]"
+                style={{ backgroundColor: 'rgba(10, 12, 16, 0.9)' }}
+              />
+              <button
+                type="button"
+                data-testid="title-seed-cycle-btn"
+                onClick={cycleSeed}
+                className="mc-btn px-2.5 py-1.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap shrink-0"
+                aria-label="Случайный ключ генерации"
+                title="Выбрать другой ключ генерации"
+              >
+                Сид ↻
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Flat, borderless control hint in bottom safe margin */}
-      <p className="relative z-10 text-[11px] sm:text-sm text-white font-semibold tracking-wide text-center mc-text-shadow shrink-0 pt-2">
-        <span className="sm:hidden">
-          Крестовина — ходьба · Свайп — обзор · Копать / Ставить
+      {/* Classic Minecraft Java Edition bottom corners */}
+      <div className="relative z-10 w-full flex items-center justify-between text-[11px] sm:text-xs text-white/90 font-mono-num mc-text-shadow shrink-0 pt-2">
+        <span>Minecraft 1.21</span>
+        <span className="hidden sm:inline text-white/80">
+          WASD Ходьба · Пробел Прыжок · E Инвентарь · F3 Отладка · Esc Пауза
         </span>
-        <span className="hidden sm:inline">
-          WASD Ходьба · Пробел Прыжок · E Инвентарь · M Карта · F3 Отладка · Esc Пауза
-        </span>
-      </p>
+        <span className="sm:hidden text-white/80">Сенсорное управление</span>
+      </div>
     </div>
   );
 });

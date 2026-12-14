@@ -501,9 +501,9 @@ test('doors, loot chests, bow/arrow crafting, and starter explorer cabin structu
   assert.equal(doorMatch?.output.id, BlockId.DoorClosed);
   assert.equal(doorMatch?.output.count, 3);
 
-  // 4. Starter Explorer Cabin generates in chunk (-1, -1) with Chest, Door, Furnace, Bed
+  // 4. Explorer Cabin generates in chunk (-3, 2) with Chest, Door, Furnace, Bed
   const world = new VoxelWorld('BLOCKCRAFT-42');
-  const chunk = world.getChunk(-1, -1);
+  const chunk = world.getChunk(-3, 2);
   let hasChest = false;
   let hasDoor = false;
   let hasFurnace = false;
@@ -1471,9 +1471,9 @@ test('Ultimate Upgrade: Greedy Meshing, 3D Skylight, Nether Dimension, Portals, 
   assert.equal(hasNetherBricks, true, 'Nether Fortress in chunk (1,0) uses Nether Bricks');
   assert.equal(hasLava, true, 'Nether has Lava ocean');
 
-  // 4. Overworld Village Trading Post (chunk 1,-1) and Ruined Nether Portal (chunk 0,-2)
+  // 4. Overworld Village Trading Post (chunk 3,-2) and Ruined Nether Portal (chunk -2,-4)
   const ow = new VoxelWorld('BLOCKCRAFT-42', 'overworld');
-  const villageChunk = ow.getChunk(1, -1);
+  const villageChunk = ow.getChunk(3, -2);
   let hasHay = false;
   let hasLantern = false;
   for (let i = 0; i < villageChunk.blocks.length; i++) {
@@ -1484,7 +1484,7 @@ test('Ultimate Upgrade: Greedy Meshing, 3D Skylight, Nether Dimension, Portals, 
   assert.equal(hasHay, true, 'Village Trading Post contains Hay Bales');
   assert.equal(hasLantern, true, 'Village Trading Post contains warm Lanterns');
 
-  const portalChunk = ow.getChunk(0, -2);
+  const portalChunk = ow.getChunk(-2, -4);
   let hasObsidian = false;
   for (let i = 0; i < portalChunk.blocks.length; i++) {
     if ((portalChunk.blocks[i] as BlockId) === BlockId.Obsidian) {
@@ -1492,7 +1492,7 @@ test('Ultimate Upgrade: Greedy Meshing, 3D Skylight, Nether Dimension, Portals, 
       break;
     }
   }
-  assert.equal(hasObsidian, true, 'Ruined Nether Portal generates Obsidian frame in chunk (0,-2)');
+  assert.equal(hasObsidian, true, 'Ruined Nether Portal generates Obsidian frame in chunk (-2,-4)');
 
   // 5. Flint & Steel Nether Portal ignition & Safe Arrival Portal builder
   const pWorld = new VoxelWorld('portal-test', 'overworld');
@@ -2179,7 +2179,7 @@ test('BSL Shaderpack mode calibrates bloom, dawn/sunset god rays, underwater cau
   assert.equal(selectBiomeAtmosphere('overworld', 'Oak Forest', 0.1, 0, false), 'fireflies');
   assert.equal(selectBiomeAtmosphere('overworld', 'Swamp', 0.2, 0, false), 'fireflies');
   assert.equal(selectBiomeAtmosphere('overworld', 'Desert', 0.1, 0, false), 'none');
-  assert.equal(selectBiomeAtmosphere('overworld', 'Plains', 0.85, 0, false), 'sun_motes');
+  assert.equal(selectBiomeAtmosphere('overworld', 'Plains', 0.85, 0, false), 'none');
   assert.equal(selectBiomeAtmosphere('overworld', 'Plains', 0.85, 0.85, false), 'none');
   assert.equal(selectBiomeAtmosphere('overworld', 'Plains', 0.85, 0, true), 'underwater_motes');
   assert.equal(selectBiomeAtmosphere('nether', 'Nether Wastes', 0.65, 0, false), 'nether_ash');

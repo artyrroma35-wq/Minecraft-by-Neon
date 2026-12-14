@@ -39,11 +39,12 @@ test('ultra_lite graphics preset minimizes DPR, disables shadows/clouds/shaders/
   assert.equal(shaderParams.bloomStrength, 0);
 });
 
-test('Шейдеры Neo 2.0 и Vibrant Visuals обеспечивают 4-уровневую калибровку поверх BSL и ВЫКЛ', () => {
+test('Шейдеры Графика V2, Neo 2.0 и Vibrant Visuals обеспечивают 5-уровневую калибровку поверх BSL и ВЫКЛ', () => {
   assert.equal(cycleShaderMode('off'), 'standard');
   assert.equal(cycleShaderMode('standard'), 'vibrant');
   assert.equal(cycleShaderMode('vibrant'), 'neo');
-  assert.equal(cycleShaderMode('neo'), 'off');
+  assert.equal(cycleShaderMode('neo'), 'v2');
+  assert.equal(cycleShaderMode('v2'), 'off');
 
   const baseInput = {
     enabled: true,
@@ -59,12 +60,20 @@ test('Шейдеры Neo 2.0 и Vibrant Visuals обеспечивают 4-ур�
   const bsl = computeShaderPackParams({ ...baseInput, mode: 'standard' });
   const vibrant = computeShaderPackParams({ ...baseInput, mode: 'vibrant' });
   const neo = computeShaderPackParams({ ...baseInput, mode: 'neo' });
+  const v2 = computeShaderPackParams({ ...baseInput, mode: 'v2' });
 
   assert.equal(off.mode, 'off');
   assert.equal(off.vibrantStrength, 0);
   assert.equal(off.neoStrength, 0);
+  assert.equal(off.v2Strength, 0);
+  assert.equal(off.pomDepth, 0);
   assert.equal(off.waterReflectionStrength, 0);
   assert.equal(off.pixelSpecularStrength, 0);
+
+  assert.equal(v2.mode, 'v2');
+  assert.equal(v2.v2Strength, 1);
+  assert.ok(v2.pomDepth >= 0.03, 'Graphics V2 should enable 4K Parallax Occlusion Mapping depth');
+  assert.ok(v2.godRaysBaseStrength >= neo.godRaysBaseStrength, 'Graphics V2 should boost volumetric sun shafts');
 
   assert.equal(bsl.mode, 'standard');
   assert.equal(bsl.vibrantStrength, 0);

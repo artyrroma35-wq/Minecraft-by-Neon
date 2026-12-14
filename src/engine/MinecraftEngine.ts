@@ -13,6 +13,12 @@ import {
   toggleDoorBlock,
 } from '../game/blocks';
 import {
+  collectUnsupportedColumnBlocks,
+  createInitialLavaBurnState,
+  type LavaBurnState,
+  stepLavaBurnDamage,
+} from '../game/blockSupport';
+import {
   addItemToInventory,
   consumeSlotItem,
   countItemInInventory,
@@ -52,6 +58,13 @@ import {
 import type { GeoExplorerLocationInfo } from '../components/GeoExplorerModal';
 import { AdaptivePerformanceController } from '../game/perfOptimizer';
 import { AudioChannel, AudioSettings, getMovementSfxKind } from '../game/audioMixer';
+import {
+  ACOUSTIC_ZONE_LABELS_RU,
+  probeVoxelAcoustics,
+  scanNearbyWorldEmitters,
+  type AcousticProfile,
+  type NearbyWorldEmitters,
+} from '../game/acoustics';
 import {
   computeEffectiveBaseFov,
   computeMouseLookStep,
@@ -196,6 +209,7 @@ import { DropSystem } from './systems/dropSystem';
 import { EndDimensionSystem } from './systems/endDimensionSystem';
 import { ExplosionLightSystem } from './systems/explosionLightSystem';
 import { GeoPlaceMarkerSystem } from './systems/geoMarkers';
+import { UltraModelSystem } from './systems/ultraModels';
 import { HorseRidingSystem } from './systems/horseSystem';
 import { type MinimapData, MinimapSampler, sampleWorldMapGrid } from './systems/mapSampler';
 import { ProjectileSystem } from './systems/projectileSystem';
@@ -241,6 +255,7 @@ import {
   registerForwardTap,
   releaseForwardKey,
   stepCameraFeel,
+  triggerDamageTilt,
   triggerEquipDip,
   type DoubleTapState,
   type TargetMobInfo,
@@ -255,7 +270,21 @@ import { VoxelParticleSystem } from './particles';
 import { createPlayerAvatarRig, PlayerAvatarRig } from './playerAvatar';
 import { ShaderPostPipeline } from './postProcessing';
 import { SkySystem, WeatherType } from './sky';
-import { createBlockAtlasTextures, createCrackTextures, getItemIconUrl, getTileUVRect } from './textures';
+import {
+  applyAtlas4KPbrMode,
+  type AtlasBundle,
+  createBlockAtlasTextures,
+  createCrackTextures,
+  getItemIconUrl,
+  getTileUVRect,
+} from './textures';
+import {
+  parseUltraAssetPrefs,
+  serializeUltraAssetPrefs,
+  ULTRA_ASSETS_PREFS_KEY,
+  type UltraAssetPrefs,
+  type UltraAssetStatus,
+} from '../game/ultraAssets';
 import { WeatherSystem } from './weather';
 import {
   advanceRaidOnMobKilled,
@@ -415,6 +444,8 @@ export interface HudSnapshot {
   hasCustomSpawn: boolean;
   muted: boolean;
   audioSettings: AudioSettings;
+  sound2Enabled: boolean;
+  acousticZoneLabel: string;
   playerSettings: PlayerSettings;
   renderDistance: number;
   toastMessage: string | null;
@@ -438,6 +469,7 @@ export interface HudSnapshot {
   renderBackend: RenderBackendKind;
   renderBackendLabel: string;
   isSoftwareRenderer: boolean;
+  ultraAssets: UltraAssetStatus;
   geoLocation: (GeoExplorerLocationInfo & {
     realElevationM: number;
     minElevationM: number;
@@ -467,6 +499,7 @@ interface RenderedChunk {
 
 // Reusable scratch math objects (zero GC in render loop)
 const _camDir = new THREE.Vector3();
+const _eyeOriginScratch = new THREE.Vector3();
 const _sunDirScratch = new THREE.Vector3();
 const _sunProjScratch = new THREE.Vector3();
 
@@ -502,6 +535,27 @@ export class MinecraftEngine {
   private readonly sound = new AudioManager();
   private readonly mobs: MobManager;
 
+  // Sound 2.0 real-time voxel acoustics & living 3D mob voice scheduler
+  private acousticProbeAccum = 0.25;
+  private cachedAcousticProfile: AcousticProfile = {
+    zone: 'outdoor',
+    labelRu: ACOUSTIC_ZONE_LABELS_RU.outdoor,
+    enclosure: 0,
+    avgReflectDist: 14,
+    stoneRatio: 0,
+    woodRatio: 0,
+    foliageRatio: 0,
+    outdoorReverbSend: 0.14,
+    roomReverbSend: 0.03,
+    caveReverbSend: 0.02,
+    masterLpfHz: 20000,
+    caveAmbienceGain: 0,
+    dimensionDroneGain: 0,
+  };
+  private cachedWorldEmitters: NearbyWorldEmitters = { campfire: null, water: null, lava: null };
+  private mobVoiceTimer = 3.6;
+  private lastPlayerSheltered = false;
+
   // Materials & animated water/foliage uniforms (TSL uniform nodes for WebGPU + WebGL2)
   private readonly atlasColorTexture: THREE.CanvasTexture;
   private readonly atlasBumpTexture: THREE.CanvasTexture;
@@ -519,6 +573,8 @@ export class MinecraftEngine {
   private readonly underwaterUniform = uniform(0.0);
   private readonly shaderPackUniform = uniform(1.0);
   private readonly vibrantStrengthUniform = uniform(1.0);
+  private readonly v2StrengthUniform = uniform(1.0);
+  private readonly pomDepthUniform = uniform(0.036);
   private readonly skyBounceUniform = uniform(0.48);
   private readonly aerialScatterUniform = uniform(0.62);
   private readonly pixelSpecularUniform = uniform(0.88);
@@ -531,7 +587,7 @@ export class MinecraftEngine {
   private readonly postPipeline: ShaderPostPipeline;
   private readonly atmosphereParticles: BiomeAtmosphereSystem;
   private readonly distantHorizons: DistantHorizonsSystem;
-  private shaderMode: ShaderMode = 'neo';
+  private shaderMode: ShaderMode = 'v2';
   private colorGrade: ColorGradeId = 'neo';
   private shaderPackEnabled = true;
   private handheldLightLabel = '';
@@ -608,6 +664,11 @@ export class MinecraftEngine {
   // 7-Expansion State: Deep Caves/Warden, Aquatic Conduit, Raids/Totem, Chat/Commands, Waypoints, Multiplayer
   private readonly chunkWorkers = new ChunkWorkerManager();
   private readonly geoMarkers: GeoPlaceMarkerSystem;
+  private readonly ultraModels: UltraModelSystem;
+  private readonly atlasBundle: AtlasBundle;
+  private ultraAssetPrefs: UltraAssetPrefs;
+  private textures4kReady = false;
+  private textures4kResolution = '512×512';
   private readonly beaconSystem: BeaconSystem;
   private multiplayer: MultiplayerClient | null = null;
   private remoteBlockApplying = false;
@@ -626,16 +687,7 @@ export class MinecraftEngine {
   private gmailOpenedFromTitle = false;
   private gmapsOpenedFromTitle = false;
   private workspaceOpenedFromTitle = false;
-  private chatMessages: ChatMessage[] = [
-    {
-      id: 'welcome-sys',
-      sender: 'Система',
-      color: '#4ade80',
-      text: 'Добро пожаловать в Minecraft! Нажмите T для чата/команд (/help), M — карта мира.',
-      kind: 'system',
-      ts: Date.now(),
-    },
-  ];
+  private chatMessages: ChatMessage[] = [];
   private waypoints: WorldWaypoint[] = [];
   private geoProfile: GeoWorldProfile | null = null;
   private readonly geoDiscoveredIds = new Set<string>();
@@ -750,7 +802,7 @@ export class MinecraftEngine {
   private activeChestKey: string | null = null;
   private activeEnchantBookshelves = 0;
   private statusEffects: ActiveStatusEffect[] = [];
-  private lavaDamageAccum = 0;
+  private lavaBurnState: LavaBurnState = createInitialLavaBurnState();
   private regenEffectAccum = 0;
   private blockingWithShield = false;
   private bowCharging = false;
@@ -881,13 +933,29 @@ export class MinecraftEngine {
     });
 
     this.geoMarkers = new GeoPlaceMarkerSystem(this.scene);
+    this.ultraModels = new UltraModelSystem(
+      this.scene,
+      (x, z) => this.overworldWorld.getSurfaceHeightAt(x, z),
+      () => {
+        if (this.mobs) this.mobs.syncVoxelModels();
+        if (this.player) this.emitHud(true);
+      },
+    );
+    this.ultraAssetPrefs = parseUltraAssetPrefs(
+      typeof localStorage !== 'undefined' ? localStorage.getItem(ULTRA_ASSETS_PREFS_KEY) : null,
+    );
+    this.sound.setFlacEnabled(this.ultraAssetPrefs.enableFlacAudio);
+    this.sound.setFlacStatusListener(() => {
+      if (this.player) this.emitHud(true);
+    });
     this.beaconSystem = new BeaconSystem(this.scene);
     this.tntSystem = new TntSystem(this.scene);
     this.projectileSystem = new ProjectileSystem(this.scene);
     this.vehicleSystem = new VehicleSystem(this.scene);
 
-    // Procedural Faithful-32+ 512x512 pixel-art texture atlas + LabPBR / Vibrant Visuals terrain materials
+    // Procedural Faithful-32+ 512x512 pixel-art texture atlas + async 4096x4096 Poly Haven 4K PBR upgrade
     const atlas = createBlockAtlasTextures(this.isSoftwareGl ? 2 : 8);
+    this.atlasBundle = atlas;
     this.atlasColorTexture = atlas.colorTexture;
     this.atlasBumpTexture = atlas.bumpTexture;
     this.atlasNormalTexture = atlas.normalTexture;
@@ -903,6 +971,8 @@ export class MinecraftEngine {
       uUnderwater: this.underwaterUniform,
       uShaderPack: this.shaderPackUniform,
       uVibrantStrength: this.vibrantStrengthUniform,
+      uV2Strength: this.v2StrengthUniform,
+      uPomDepth: this.pomDepthUniform,
       uSkyBounce: this.skyBounceUniform,
       uAerialScatter: this.aerialScatterUniform,
       uPixelSpecular: this.pixelSpecularUniform,
@@ -1053,6 +1123,7 @@ export class MinecraftEngine {
     const spawn = this.world.findSafeSpawn();
     this.player = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
     this.mobs = new MobManager(this.scene);
+    this.mobs.setVoxelProvider(this.ultraModels);
     this.waypoints = loadWaypoints();
 
     // MultiplayerClient is lazily loaded on first connectMultiplayer() so Firebase SDK stays out of initial boot bundle
@@ -1119,6 +1190,7 @@ export class MinecraftEngine {
       this.postPipeline.initPipeline();
       this.rendererReady = true;
       this.shadowDirty = true;
+      this.bootstrapUltraAssets();
       this.syncDocumentState();
       this.emitHud(true);
     } catch {
@@ -1169,9 +1241,76 @@ export class MinecraftEngine {
           shaderMode: this.shaderMode,
           pixelRatio: this.renderer.getPixelRatio(),
           isSoftwareGl: this.isSoftwareGl,
+          ultraAssets: this.getUltraAssetStatus(),
+          sound2Enabled: this.sound.isSound2Enabled(),
+          acousticZone: this.cachedAcousticProfile.zone,
+          acousticZoneLabel: this.cachedAcousticProfile.labelRu,
         };
       },
     };
+  }
+
+  private getUltraAssetStatus(): UltraAssetStatus {
+    const m = this.ultraModels.getStats();
+    const f = this.sound.getFlacStatus();
+    return {
+      textures4kEnabled: this.ultraAssetPrefs.enable4kTextures,
+      textures4kReady: this.textures4kReady,
+      textures4kResolution: this.textures4kResolution,
+      modelsEnabled: m.enabled,
+      modelsLoaded: m.loaded,
+      modelsTotal: m.total,
+      flacEnabled: f.enabled,
+      flacLoaded: f.loaded,
+      flacTotal: f.total,
+    };
+  }
+
+  private bootstrapUltraAssets(): void {
+    if (this.disposed) return;
+    this.ultraModels.reanchor(
+      this.player.x,
+      this.player.z,
+      (x, z) => this.overworldWorld.findHighestSolidY(x, z),
+    );
+    this.ultraModels.setEnabled(this.ultraAssetPrefs.enableUltraModels);
+    if (this.ultraAssetPrefs.enable4kTextures) {
+      void this.apply4kTexturesAsync(true);
+    }
+    if (this.ultraAssetPrefs.enableFlacAudio) {
+      this.sound.preloadFlacPack();
+    }
+  }
+
+  private async apply4kTexturesAsync(enabled: boolean): Promise<void> {
+    const res = await applyAtlas4KPbrMode(this.atlasBundle, enabled);
+    if (this.disposed) return;
+    this.textures4kReady = res.active;
+    this.textures4kResolution = res.resolution;
+    this.emitHud(true);
+  }
+
+  setUltraAssetPref(key: keyof UltraAssetPrefs, value: boolean): void {
+    this.ultraAssetPrefs = { ...this.ultraAssetPrefs, [key]: Boolean(value) };
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(ULTRA_ASSETS_PREFS_KEY, serializeUltraAssetPrefs(this.ultraAssetPrefs));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    if (key === 'enable4kTextures') {
+      void this.apply4kTexturesAsync(value);
+      this.showToast(value ? 'Включены 4K PBR текстуры (4096×4096)' : 'Включены классические текстуры 32px');
+    } else if (key === 'enableUltraModels') {
+      this.ultraModels.setEnabled(value);
+      this.mobs.syncVoxelModels();
+      this.showToast(value ? 'Minecraft 3D GLB модели (100×) включены' : 'Включены базовые модели мобов');
+    } else if (key === 'enableFlacAudio') {
+      this.sound.setFlacEnabled(value);
+      this.showToast(value ? 'Включён Lossless FLAC звук (44 трека)' : 'Включён процедурный звук');
+    }
+    this.emitHud(true);
   }
 
   private rebuildInitialChunks(): void {
@@ -2664,6 +2803,7 @@ export class MinecraftEngine {
     this.hp = this.maxHp;
     this.hunger = this.maxHunger;
     this.oxygen = this.maxOxygen;
+    this.lavaBurnState = createInitialLavaBurnState();
     this.damageFlash = 0;
     this.appState = 'playing';
     this.viewmodelGroup.visible = this.cameraView === 'first';
@@ -2699,9 +2839,11 @@ export class MinecraftEngine {
     const enabled = mode !== 'off';
     this.shaderPackEnabled = enabled;
     this.shaderPackUniform.value = enabled ? 1.0 : 0.0;
-    this.vibrantStrengthUniform.value = mode === 'vibrant' || mode === 'neo' ? 1.0 : 0.0;
+    this.vibrantStrengthUniform.value = mode === 'vibrant' || mode === 'neo' || mode === 'v2' ? 1.0 : 0.0;
+    this.v2StrengthUniform.value = mode === 'v2' ? 1.0 : 0.0;
     this.postPipeline.setEnabled(enabled);
     if (!enabled) {
+      this.pomDepthUniform.value = 0;
       this.causticsIntensityUniform.value = 0;
       this.underwaterUniform.value = 0;
       this.skyBounceUniform.value = 0;
@@ -2716,13 +2858,15 @@ export class MinecraftEngine {
     this.syncDocumentState();
     if (notify) {
       const label =
-        mode === 'neo'
-          ? 'Шейдеры Neo 2.0 ВКЛ'
-          : mode === 'vibrant'
-            ? 'Шейдеры+: Vibrant Visuals ВКЛ'
-            : mode === 'standard'
-              ? 'Шейдеры: BSL ВКЛ'
-              : 'Шейдеры: ВЫКЛ';
+        mode === 'v2'
+          ? 'Графика V2 (4K POM + WebGPU) ВКЛ'
+          : mode === 'neo'
+            ? 'Шейдеры Neo 2.0 ВКЛ'
+            : mode === 'vibrant'
+              ? 'Шейдеры+: Vibrant Visuals ВКЛ'
+              : mode === 'standard'
+                ? 'Шейдеры: BSL ВКЛ'
+                : 'Шейдеры: ВЫКЛ';
       this.showToast(label);
       this.emitHud(true);
     }
@@ -2759,7 +2903,7 @@ export class MinecraftEngine {
   }
 
   setShaderPackEnabled(enabled: boolean, notify = true): void {
-    this.setShaderMode(enabled ? 'neo' : 'off', notify);
+    this.setShaderMode(enabled ? 'v2' : 'off', notify);
   }
 
   toggleShaderPack(): void {
@@ -2990,6 +3134,7 @@ export class MinecraftEngine {
     }
 
     this.geoMarkers.setVisible(target === 'overworld');
+    this.ultraModels.setDimensionActive(target === 'overworld');
     this.rebuildInitialChunks();
     this.sound.playAdvancement();
     this.spawnParticles(this.player.x, this.player.y + 1.1, this.player.z, '#c084fc', 24);
@@ -3004,6 +3149,12 @@ export class MinecraftEngine {
 
   setAudioVolume(channel: AudioChannel, value: number): void {
     this.sound.setChannelVolume(channel, value);
+    this.emitHud(true);
+  }
+
+  setSound2Enabled(enabled: boolean): void {
+    this.sound.setSound2Enabled(enabled);
+    this.showToast(enabled ? 'Звук 2.0 (3D HRTF + Акустика): ВКЛ' : 'Звук 2.0: ВЫКЛ (классика)');
     this.emitHud(true);
   }
 
@@ -3243,6 +3394,12 @@ export class MinecraftEngine {
 
     this.rebuildInitialChunks();
     this.mobs.spawnInitialPassiveMobs(this.world, spawn.x, spawn.z);
+    this.ultraModels.reanchor(
+      spawn.x,
+      spawn.z,
+      (x, z) => this.overworldWorld.findHighestSolidY(x, z),
+    );
+    this.ultraModels.setDimensionActive(this.dimension === 'overworld');
 
     if (geoProfile) {
       this.rebuildGeoPlaceMarkers(geoProfile);
@@ -4060,18 +4217,18 @@ export class MinecraftEngine {
     this.attackCooldown = 0.55;
 
     this.camera.getWorldDirection(_camDir);
-    const eyeOrigin = new THREE.Vector3(this.player.x, this.player.y + PLAYER_EYE_HEIGHT, this.player.z);
+    _eyeOriginScratch.set(this.player.x, this.player.y + PLAYER_EYE_HEIGHT, this.player.z);
 
     // Check Ender Dragon & End Crystal melee strikes in The End
     if (this.dimension === 'end') {
-      const crystalId = this.endBoss.raycastCrystal(this.endDragon, eyeOrigin, _camDir, 6.0);
+      const crystalId = this.endBoss.raycastCrystal(this.endDragon, _eyeOriginScratch, _camDir, 6.0);
       if (crystalId !== null) {
         this.hitMarkerTimer = 0.24;
         this.hitMarkerCrit = true;
         this.handleEndCrystalDestroyed(crystalId);
         return;
       }
-      if (this.endBoss.raycastDragon(this.endDragon, eyeOrigin, _camDir, 7.5)) {
+      if (this.endBoss.raycastDragon(this.endDragon, _eyeOriginScratch, _camDir, 7.5)) {
         const sharpnessBonus = getSharpnessBonusDamage(heldStack);
         const { damage: rawDmg } = computeAttackDamage(heldId, false, sharpnessBonus);
         const dmg = Math.max(2, Math.round(rawDmg * chargeMult));
@@ -5124,11 +5281,25 @@ export class MinecraftEngine {
         this.unlockAdvancement('master_builder');
       }
       this.swingTimer = 0.2;
-      if (heldId === BlockId.AmethystBlock || heldId === BlockId.AmethystCluster) {
-        this.sound.playAmethystChime();
-      } else {
-        this.sound.playBlockPlace(def.sound);
-      }
+      const placeListener = {
+        x: this.player.x,
+        y: this.player.y + PLAYER_EYE_HEIGHT,
+        z: this.player.z,
+        yaw: this.player.yaw,
+      };
+      this.sound.playSpatial(
+        placeListener,
+        { x: px + 0.5, y: py + 0.5, z: pz + 0.5 },
+        16,
+        () => {
+          if (heldId === BlockId.AmethystBlock || heldId === BlockId.AmethystCluster) {
+            this.sound.playAmethystChime();
+          } else {
+            this.sound.playBlockPlace(def.sound);
+          }
+        },
+        this.boundGetBlock,
+      );
       this.particleSystem.emitBlockPlace(px, py, pz, heldId);
       if (isGravityBlock(heldId)) {
         this.settleGravityAt(px, py, pz);
@@ -5152,6 +5323,48 @@ export class MinecraftEngine {
     for (const m of moved) {
       const def = getItemDef(m.id);
       this.spawnParticles(x + 0.5, m.toY + 0.5, z + 0.5, def.particleColor, 5);
+    }
+    if (moved.length > 0) {
+      const highestMovedFromY = moved.reduce((acc, m) => Math.max(acc, m.fromY), startY);
+      this.breakUnsupportedAbove(x, highestMovedFromY + 1, z);
+    }
+  }
+
+  private breakUnsupportedAbove(x: number, startY: number, z: number): void {
+    const unsupported = collectUnsupportedColumnBlocks(x, startY, z, this.boundGetBlock);
+    for (let i = 0; i < unsupported.length; i++) {
+      const item = unsupported[i];
+      const def = getItemDef(item.blockId);
+      const wasLight = getBlockEmission(item.blockId) > 0;
+      this.world.setBlock(item.x, item.y, item.z, BlockId.Air);
+      if (!this.remoteBlockApplying) {
+        this.multiplayer?.sendBlockDelta(this.dimension, item.x, item.y, item.z, BlockId.Air);
+      }
+      if (wasLight) {
+        this.markLightAreaDirty(item.x, item.z);
+      }
+      this.particleSystem.emitBlockBreak(item.x, item.y, item.z, item.blockId);
+      this.sound.playBlockBreak(def.sound);
+      if (this.mode === 'survival') {
+        if (isWheatCropBlock(item.blockId)) {
+          const harvest = rollCropHarvest(item.blockId, 0);
+          if (harvest.wheatCount > 0) {
+            this.spawnDrop(BlockId.Wheat, harvest.wheatCount, item.x + 0.5, item.y + 0.45, item.z + 0.5);
+          }
+          if (harvest.seedCount > 0) {
+            this.spawnDrop(BlockId.WheatSeeds, harvest.seedCount, item.x + 0.5, item.y + 0.5, item.z + 0.5);
+          }
+        } else if (item.blockId === BlockId.TallGrass) {
+          if (Math.random() < 0.35) {
+            this.spawnDrop(BlockId.WheatSeeds, 1, item.x + 0.5, item.y + 0.45, item.z + 0.5);
+          }
+        } else {
+          const dropId = def.dropId !== undefined ? def.dropId : item.blockId;
+          if (dropId !== BlockId.Air) {
+            this.spawnDrop(dropId, def.dropCount ?? 1, item.x + 0.5, item.y + 0.45, item.z + 0.5);
+          }
+        }
+      }
     }
   }
 
@@ -5521,10 +5734,11 @@ export class MinecraftEngine {
       player: this.player,
       onPlayExplosion: () => {
         this.sound.playSpatial(
-          { x: this.player.x, y: this.player.y, z: this.player.z, yaw: this.player.yaw },
+          { x: this.player.x, y: this.player.y + PLAYER_EYE_HEIGHT, z: this.player.z, yaw: this.player.yaw },
           { x: cx, y: cy, z: cz },
-          42,
+          44,
           () => this.sound.playExplosion(),
+          this.boundGetBlock,
         );
       },
       onAddCameraTrauma: (amount) => {
@@ -5627,12 +5841,27 @@ export class MinecraftEngine {
         if (wasLightSource) {
           this.markLightAreaDirty(hit.x, hit.z);
         }
+        this.breakUnsupportedAbove(hit.x, hit.y + 1, hit.z);
         this.settleGravityAt(hit.x, hit.y + 1, hit.z);
-        if (hit.blockId === BlockId.AmethystBlock || hit.blockId === BlockId.AmethystCluster) {
-          this.sound.playAmethystChime();
-        } else {
-          this.sound.playBlockBreak(def.sound);
-        }
+        const breakListener = {
+          x: this.player.x,
+          y: this.player.y + PLAYER_EYE_HEIGHT,
+          z: this.player.z,
+          yaw: this.player.yaw,
+        };
+        this.sound.playSpatial(
+          breakListener,
+          { x: hit.x + 0.5, y: hit.y + 0.5, z: hit.z + 0.5 },
+          16,
+          () => {
+            if (hit.blockId === BlockId.AmethystBlock || hit.blockId === BlockId.AmethystCluster) {
+              this.sound.playAmethystChime();
+            } else {
+              this.sound.playBlockBreak(def.sound);
+            }
+          },
+          this.boundGetBlock,
+        );
         this.particleSystem.emitBlockBreak(hit.x, hit.y, hit.z, hit.blockId);
         this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.075);
 
@@ -5829,6 +6058,7 @@ export class MinecraftEngine {
     this.hp = Math.max(0, this.hp - finalDamage);
     this.damageFlash = 0.65;
     this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.45);
+    triggerDamageTilt(this.cameraFeel, Math.random() < 0.5 ? 1 : -1);
     this.sound.playHurt();
 
     if (this.hp <= 0) {
@@ -6400,7 +6630,21 @@ export class MinecraftEngine {
       const stride = this.player.sprinting ? 1.65 : this.player.sneaking ? 2.3 : 1.95;
       if (this.footstepDist >= stride) {
         this.footstepDist = 0;
-        this.sound.playFootstep(underSound, this.player.sprinting, this.player.sneaking);
+        const isWetSurface =
+          this.dimension === 'overworld' &&
+          this.sky.weather === 'rain' &&
+          this.sky.weatherBlend > 0.25 &&
+          !this.lastPlayerSheltered;
+        const hasArmorWorn = Boolean(
+          this.armor.helmet || this.armor.chestplate || this.armor.leggings || this.armor.boots,
+        );
+        this.sound.playFootstep(
+          underSound,
+          this.player.sprinting,
+          this.player.sneaking,
+          isWetSurface,
+          hasArmorWorn,
+        );
         this.triggerAcousticVibration(
           this.player.x,
           this.player.y,
@@ -6463,16 +6707,18 @@ export class MinecraftEngine {
         this.oxygen = Math.min(this.maxOxygen, this.oxygen + dt * 3.5);
       }
 
-      // Lava burn damage (mitigated completely by Fire Resistance potion)
-      if (this.player.inLava && !hasStatusEffect(this.statusEffects, 'fire_resistance')) {
-        this.lavaDamageAccum += dt;
-        if (this.lavaDamageAccum >= 0.65) {
-          this.lavaDamageAccum = 0;
-          this.damagePlayer(3, true);
-          this.spawnParticles(this.player.x, this.player.y + 0.8, this.player.z, '#ff6b00', 6);
-        }
-      } else {
-        this.lavaDamageAccum = 0;
+      // Lava contact & lingering fire afterburn (cannot be bypassed by holding Jump; mitigated by Fire Resistance)
+      const lavaRes = stepLavaBurnDamage(this.lavaBurnState, {
+        dt,
+        inLava: this.player.inLava,
+        inWater: this.player.inWater,
+        fireResistant: hasStatusEffect(this.statusEffects, 'fire_resistance'),
+      });
+      if (lavaRes.damage > 0) {
+        this.damagePlayer(lavaRes.damage, true);
+      }
+      if (lavaRes.emitEmbers) {
+        this.spawnParticles(this.player.x, this.player.y + 0.85, this.player.z, '#ff6b00', lavaRes.source === 'lava' ? 8 : 4);
       }
     }
 
@@ -6493,8 +6739,7 @@ export class MinecraftEngine {
       this.tickNearbyCrops(dt);
     }
 
-    // Camera position (1st or 3rd person with collision pull-in), sneak dip, sprint FOV & trauma shake
-    const eyeHeight = this.player.sneaking ? PLAYER_EYE_HEIGHT - 0.22 : PLAYER_EYE_HEIGHT;
+    // Camera position (1st or 3rd person with collision pull-in), smooth sneak/step-up glide, sprint FOV & trauma shake
     const baseFov =
       this.photoFovOverride !== null
         ? this.photoFovOverride
@@ -6511,8 +6756,12 @@ export class MinecraftEngine {
       spyglassZooming: this.spyglassZooming,
       quickZooming: this.quickZooming,
       baseFov,
+      sneaking: this.player.sneaking,
+      stepUpDelta: this.player.lastStepUpDelta ?? 0,
+      yaw: this.player.yaw,
+      pitch: this.player.pitch,
     });
-    const effectiveEyeHeight = eyeHeight + camFeel.eyeDipOffset;
+    const effectiveEyeHeight = PLAYER_EYE_HEIGHT + camFeel.eyeDipOffset;
 
     const shake = this.cameraTrauma * this.cameraTrauma;
     const shakeX = (Math.random() - 0.5) * shake * 0.16;
@@ -6522,6 +6771,10 @@ export class MinecraftEngine {
     this.camera.rotation.y = this.player.yaw;
     this.camera.rotation.x = this.player.pitch;
     this.camera.rotation.z = this.cameraView === 'first' ? camFeel.cameraRollRad : 0;
+
+    if (this.dimension === 'overworld') {
+      this.ultraModels.update(dt);
+    }
 
     if (this.geoProfile && this.dimension === 'overworld') {
       this.geoMarkers.update(dt);
@@ -6608,11 +6861,11 @@ export class MinecraftEngine {
     const portraitOffsetX = this.camera.aspect < 1 ? -0.26 : 0;
     const portraitOffsetY = this.camera.aspect < 1 ? 0.08 : 0;
     this.viewmodelGroup.position.set(
-      portraitOffsetX + bobX,
-      portraitOffsetY - bobY + camFeel.viewmodelEquipYOffset,
+      portraitOffsetX + bobX + camFeel.viewmodelSwayX,
+      portraitOffsetY - bobY + camFeel.viewmodelEquipYOffset + camFeel.viewmodelSwayY,
       -swingAngle * 0.18,
     );
-    this.viewmodelGroup.rotation.set(-swingAngle * 0.85, swingAngle * 0.35, 0);
+    this.viewmodelGroup.rotation.set(-swingAngle * 0.85, swingAngle * 0.35 + camFeel.viewmodelSwayX * 1.4, 0);
 
     if (this.avatar.group.visible) {
       this.avatar.group.position.set(this.player.x, this.player.y, this.player.z);
@@ -6631,7 +6884,7 @@ export class MinecraftEngine {
     this.currentTarget = raycastVoxelInto(
       this.rayHitScratch,
       this.player.x,
-      this.player.y + eyeHeight,
+      this.player.y + effectiveEyeHeight,
       this.player.z,
       _camDir.x,
       _camDir.y,
@@ -6646,7 +6899,7 @@ export class MinecraftEngine {
     if (activePlay) {
       let inspected = this.mobs.hitTestRay(
         this.player.x,
-        this.player.y + eyeHeight,
+        this.player.y + effectiveEyeHeight,
         this.player.z,
         _camDir.x,
         _camDir.y,
@@ -6765,15 +7018,88 @@ export class MinecraftEngine {
     if (activePlay) {
       const playerRoofY = this.getPrecipitationSurfaceY(Math.floor(this.player.x), Math.floor(this.player.z));
       const sheltered = this.dimension !== 'overworld' || playerRoofY > this.player.y + 1.8;
+      this.lastPlayerSheltered = sheltered;
+      const headY = this.player.y + PLAYER_EYE_HEIGHT;
+      const spatialListener = {
+        x: this.player.x,
+        y: headY,
+        z: this.player.z,
+        yaw: this.player.yaw,
+      };
+      this.sound.updateListenerTransform(
+        this.player.x,
+        headY,
+        this.player.z,
+        this.player.yaw,
+        this.player.pitch,
+      );
+
+      this.acousticProbeAccum += dt;
+      if (this.acousticProbeAccum >= 0.25) {
+        this.acousticProbeAccum = 0;
+        this.cachedAcousticProfile = probeVoxelAcoustics(
+          this.player.x,
+          headY,
+          this.player.z,
+          this.dimension,
+          this.player.headInWater,
+          this.boundGetBlock,
+        );
+        this.cachedWorldEmitters = scanNearbyWorldEmitters(
+          this.player.x,
+          this.player.y + 0.5,
+          this.player.z,
+          this.boundGetBlock,
+          7,
+        );
+      }
+
+      const weatherInt = this.dimension !== 'overworld' ? 0 : this.sky.weatherBlend;
       this.sound.updateEnvironment(dt, {
         biome: currentBiome,
         weather: weatherResult.mode,
-        weatherIntensity: this.dimension !== 'overworld' ? 0 : this.sky.weatherBlend,
+        weatherIntensity: weatherInt,
         isNight: this.dimension !== 'overworld' ? true : this.sky.isNight(),
         underwater: this.player.headInWater,
         sheltered,
         altitude: this.player.y,
       });
+      this.sound.updateAcoustics(
+        dt,
+        this.cachedAcousticProfile,
+        this.cachedWorldEmitters,
+        weatherResult.mode === 'rain' ? weatherInt : 0,
+        spatialListener,
+        this.boundGetBlock,
+      );
+
+      // Periodic 3D HRTF Living Mob Voices from nearby mobs (occluded by walls + live cave/room reverb!)
+      if (this.sound.isSound2Enabled() && this.mobs.mobs.length > 0) {
+        this.mobVoiceTimer -= dt;
+        if (this.mobVoiceTimer <= 0) {
+          this.mobVoiceTimer = 3.2 + Math.random() * 3.6;
+          const nearby: typeof this.mobs.mobs = [];
+          for (let i = 0; i < this.mobs.mobs.length; i++) {
+            const m = this.mobs.mobs[i];
+            if (m.dead || m.dyingTimer > 0) continue;
+            const dSq =
+              (m.x - this.player.x) ** 2 +
+              (m.y - this.player.y) ** 2 +
+              (m.z - this.player.z) ** 2;
+            if (dSq <= 18 * 18) nearby.push(m);
+          }
+          if (nearby.length > 0) {
+            const pick = nearby[Math.floor(Math.random() * nearby.length)];
+            this.sound.playSpatial(
+              spatialListener,
+              { x: pick.x, y: pick.y + 1.0, z: pick.z },
+              20,
+              () => this.sound.playMobVoice(pick.kind),
+              this.boundGetBlock,
+            );
+          }
+        }
+      }
     } else {
       this.sound.silenceAmbient();
     }
@@ -6793,6 +7119,12 @@ export class MinecraftEngine {
       peacefulMode,
       this.gameRules.doMobSpawning,
     );
+    const mobListener = {
+      x: this.player.x,
+      y: this.player.y + PLAYER_EYE_HEIGHT,
+      z: this.player.z,
+      yaw: this.player.yaw,
+    };
     this.activeBoss = mobResult.activeBoss;
     if (mobResult.creeperHiss) this.sound.playCreeperHiss();
     if (mobResult.endermanScreamed) {
@@ -6800,14 +7132,28 @@ export class MinecraftEngine {
       this.showToast('Вы разозлили Эндермена!');
     }
     if (mobResult.endermanTeleports.length > 0) {
-      this.sound.playEndermanTeleport();
+      const firstTp = mobResult.endermanTeleports[0];
+      this.sound.playSpatial(
+        mobListener,
+        { x: firstTp.toX, y: firstTp.toY + 1.4, z: firstTp.toZ },
+        28,
+        () => this.sound.playEndermanTeleport(),
+        this.boundGetBlock,
+      );
       for (const tp of mobResult.endermanTeleports) {
         this.spawnParticles(tp.fromX, tp.fromY + 1.4, tp.fromZ, '#c084fc', 12);
         this.spawnParticles(tp.toX, tp.toY + 1.4, tp.toZ, '#e879f9', 14);
       }
     }
     if (mobResult.firedArrows.length > 0) {
-      this.sound.playBowShoot();
+      const firstShot = mobResult.firedArrows[0];
+      this.sound.playSpatial(
+        mobListener,
+        { x: firstShot.x, y: firstShot.y, z: firstShot.z },
+        28,
+        () => this.sound.playBowShoot(),
+        this.boundGetBlock,
+      );
       for (const shot of mobResult.firedArrows) {
         this.spawnArrow(
           shot.x,
@@ -6826,7 +7172,17 @@ export class MinecraftEngine {
       this.detonateExplosion(mobResult.explosionAt.x, mobResult.explosionAt.y, mobResult.explosionAt.z, 3.2);
     }
     if (mobResult.wardenSonicBoom) {
-      this.sound.playWardenSonicBoom();
+      this.sound.playSpatial(
+        mobListener,
+        {
+          x: mobResult.wardenSonicBoom.x,
+          y: mobResult.wardenSonicBoom.y,
+          z: mobResult.wardenSonicBoom.z,
+        },
+        36,
+        () => this.sound.playWardenSonicBoom(),
+        this.boundGetBlock,
+      );
       this.spawnParticles(mobResult.wardenSonicBoom.x, mobResult.wardenSonicBoom.y, mobResult.wardenSonicBoom.z, '#22d3ee', 20);
       this.spawnParticles(this.player.x, this.player.y + 1.2, this.player.z, '#06b6d4', 18);
       this.darknessPulse = Math.max(this.darknessPulse, 0.88);
@@ -6968,6 +7324,8 @@ export class MinecraftEngine {
 
     this.shaderPackUniform.value = params.enabled ? 1.0 : 0.0;
     this.vibrantStrengthUniform.value = params.vibrantStrength;
+    this.v2StrengthUniform.value = params.v2Strength;
+    this.pomDepthUniform.value = params.pomDepth * (this.textures4kReady ? 1.0 : 0.42);
     this.skyBounceUniform.value = params.skyBounceStrength;
     this.aerialScatterUniform.value = params.aerialScatter;
     this.pixelSpecularUniform.value = params.pixelSpecularStrength;
@@ -7068,7 +7426,8 @@ export class MinecraftEngine {
         ? this.statusEffects.map((e) => `${e.id}:${Math.ceil(e.remainingSec)}`).join(',')
         : '';
 
-    const sig = `${this.appState}|${this.mode}|${this.difficulty}|${this.dimension}|${this.shaderMode}|${this.colorGrade}|${this.handheldLightLabel}|${this.neoCombat.streak}:${this.neoCombat.bestStreak}|${this.structuresBuilt}|${this.biomesVisited.size}|${this.biomeBannerRu ?? ''}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockSig}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}|${this.unlockedAdvancements.size}|${this.lastReportedFps}|${this.backendInfo.kind}|${this.geoDiscoveredIds.size}|${this.geoTrackedPlaceId ?? ''}|${this.geoAerialTourActive ? this.geoAerialTourCaption ?? '1' : '0'}`;
+    const ultraSnap = this.getUltraAssetStatus();
+    const sig = `${this.appState}|${this.mode}|${this.difficulty}|${this.dimension}|${this.shaderMode}|${this.colorGrade}|${this.handheldLightLabel}|${this.neoCombat.streak}:${this.neoCombat.bestStreak}|${this.structuresBuilt}|${this.biomesVisited.size}|${this.biomeBannerRu ?? ''}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockSig}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}|${this.unlockedAdvancements.size}|${this.lastReportedFps}|${this.backendInfo.kind}|${this.geoDiscoveredIds.size}|${this.geoTrackedPlaceId ?? ''}|${this.geoAerialTourActive ? this.geoAerialTourCaption ?? '1' : '0'}|${ultraSnap.textures4kEnabled ? 1 : 0}${ultraSnap.textures4kReady ? 1 : 0}${ultraSnap.modelsEnabled ? 1 : 0}:${ultraSnap.modelsLoaded}:${ultraSnap.flacEnabled ? 1 : 0}:${ultraSnap.flacLoaded}`;
 
     // Skip React re-render completely on periodic 10Hz ticks when zero visible HUD fields changed!
     if (!immediate && sig === this.lastHudSignature) {
@@ -7216,6 +7575,8 @@ export class MinecraftEngine {
       hasCustomSpawn: this.customSpawn !== null,
       muted: this.sound.muted,
       audioSettings: this.sound.getSettings(),
+      sound2Enabled: this.sound.isSound2Enabled(),
+      acousticZoneLabel: this.cachedAcousticProfile.labelRu,
       playerSettings: { ...this.playerSettings },
       renderDistance: this.renderDistance,
       toastMessage: this.toastMessage,
@@ -7239,6 +7600,7 @@ export class MinecraftEngine {
       renderBackend: this.backendInfo.kind,
       renderBackendLabel: this.backendInfo.adapterLabel,
       isSoftwareRenderer: this.backendInfo.isSoftware,
+      ultraAssets: ultraSnap,
       geoLocation:
         this.geoProfile && this.dimension === 'overworld'
           ? (() => {
@@ -7339,6 +7701,7 @@ export class MinecraftEngine {
     this.vehicleSystem.clearAll();
     this.clearBeaconBeams();
     this.clearGeoPlaceMarkers();
+    this.ultraModels.dispose();
     this.stopActiveJukebox(false);
     this.mobs.clearAll();
     this.multiplayer?.dispose();

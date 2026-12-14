@@ -34,62 +34,62 @@
   image-rendering: crisp-edges;
 }
 
-/* Authentic Minecraft stone-beveled button styling (zero backdrop-filter) */
+/* Authentic Minecraft Java Edition stone-beveled button styling (zero backdrop-filter) */
 .mc-btn {
-  background-color: #727272;
-  border: 2px solid #1e1e1e;
+  background-color: #6e6e6e;
+  border: 2px solid #141414;
   box-shadow:
-    inset 2px 2px 0px #a8a8a8,
-    inset -2px -3px 0px #4c4c4c,
-    0 3px 0 rgba(0, 0, 0, 0.35);
-  color: #f3f3f3;
-  text-shadow: 2px 2px 0px #2b2b2b;
-  transition: background-color 110ms ease, transform 80ms ease;
+    inset 2px 2px 0px #a2a2a2,
+    inset -2px -3px 0px #494949,
+    0 2px 0 rgba(0, 0, 0, 0.42);
+  color: #f0f0f0;
+  text-shadow: 2px 2px 0px #252525;
+  transition: background-color 100ms ease, transform 70ms ease;
 }
 
 .mc-btn:hover:not(:disabled) {
-  background-color: #7d8ba8;
+  background-color: #7c89a6;
   box-shadow:
-    inset 2px 2px 0px #b7c4e0,
-    inset -2px -3px 0px #4f5c78,
-    0 3px 0 rgba(0, 0, 0, 0.4);
+    inset 2px 2px 0px #b4c1dd,
+    inset -2px -3px 0px #4c5975,
+    0 2px 0 rgba(0, 0, 0, 0.48);
   color: #ffffa0;
 }
 
 .mc-btn:active:not(:disabled) {
   transform: translateY(1px);
   box-shadow:
-    inset 2px 2px 0px #4c4c4c,
-    inset -2px -2px 0px #969696;
+    inset 2px 2px 0px #464646,
+    inset -2px -2px 0px #909090;
 }
 
 .mc-btn:disabled {
-  background-color: #4d4d4d;
-  color: #969696;
+  background-color: #4a4a4a;
+  color: #929292;
   box-shadow:
-    inset 2px 2px 0px #636363,
-    inset -2px -2px 0px #333333;
+    inset 2px 2px 0px #5e5e5e,
+    inset -2px -2px 0px #303030;
   cursor: not-allowed;
 }
 
 .mc-btn-primary {
-  background-color: #4c8c38;
-  border: 2px solid #192d13;
+  background-color: #3f6d34;
+  border: 2px solid #142211;
   box-shadow:
-    inset 2px 2px 0px #7ec464,
-    inset -2px -3px 0px #2e5d21,
-    0 3px 0 rgba(0, 0, 0, 0.45);
-  color: #ffffff;
-  text-shadow: 2px 2px 0px #1f3c16;
-  transition: background-color 110ms ease, transform 80ms ease;
+    inset 2px 2px 0px #659956,
+    inset -2px -3px 0px #27481f,
+    0 2px 0 rgba(0, 0, 0, 0.45);
+  color: #f4f4f4;
+  text-shadow: 2px 2px 0px #192d14;
+  transition: background-color 100ms ease, transform 70ms ease;
 }
 
 .mc-btn-primary:hover:not(:disabled) {
-  background-color: #5ba443;
+  background-color: #4b803e;
   box-shadow:
-    inset 2px 2px 0px #94da7a,
-    inset -2px -3px 0px #366d27,
-    0 3px 0 rgba(0, 0, 0, 0.5);
+    inset 2px 2px 0px #78ae68,
+    inset -2px -3px 0px #2f5725,
+    0 2px 0 rgba(0, 0, 0, 0.5);
   color: #ffffb8;
 }
 

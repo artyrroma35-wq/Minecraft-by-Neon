@@ -17,6 +17,7 @@ import {
   synthesizeTilePbrPass,
   worleyNoise2D,
 } from '../game/texturePipeline';
+import { ULTRA_4K_ATLAS_URLS } from '../game/ultraAssets';
 
 export { ATLAS_GRID, ATLAS_PX, TILE_PX };
 export type { TileUVRect };
@@ -2354,6 +2355,17 @@ export interface AtlasBundle {
   metalnessTexture: THREE.CanvasTexture;
   emissiveTexture: THREE.CanvasTexture;
   atlasCanvas: HTMLCanvasElement;
+  classicBackups?: {
+    colorCanvas: HTMLCanvasElement;
+    bumpCanvas: HTMLCanvasElement;
+    normalCanvas: HTMLCanvasElement;
+    roughnessCanvas: HTMLCanvasElement;
+    colorMips: THREE.Texture['mipmaps'];
+    bumpMips: THREE.Texture['mipmaps'];
+    normalMips: THREE.Texture['mipmaps'];
+    roughnessMips: THREE.Texture['mipmaps'];
+  };
+  is4kActive?: boolean;
 }
 
 interface AtlasCanvases {
@@ -2789,7 +2801,239 @@ export function createBlockAtlasTextures(
     metalnessTexture,
     emissiveTexture,
     atlasCanvas: colorCanvas,
+    classicBackups: {
+      colorCanvas,
+      bumpCanvas,
+      normalCanvas,
+      roughnessCanvas,
+      colorMips: colorTexture.mipmaps,
+      bumpMips: bumpTexture.mipmaps,
+      normalMips: normalTexture.mipmaps,
+      roughnessMips: roughnessTexture.mipmaps,
+    },
+    is4kActive: false,
   };
+}
+
+interface Baked4KCanvases {
+  colorCanvas: HTMLCanvasElement;
+  bumpCanvas: HTMLCanvasElement;
+  normalCanvas: HTMLCanvasElement;
+  roughnessCanvas: HTMLCanvasElement;
+  resolution: string;
+}
+
+let cached4KCanvasesPromise: Promise<Baked4KCanvases | null> | null = null;
+
+function loadImageElement(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = (err) => reject(err);
+    img.src = url;
+  });
+}
+
+const FALLBACK_4K_TILE_INDICES: readonly number[] = [
+  0, 1, 2, 3, 4, 5, 8, 9, 11, 17, 21, 22, 23, 24, 25, 26, 38, 39, 40, 42, 43,
+  44, 45, 53, 64, 65, 66, 70, 74, 75, 76, 77, 78, 79, 80, 83, 89, 91, 92, 104,
+  105,
+];
+
+function composite4KCanvas(
+  baseCanvas: HTMLCanvasElement,
+  overlayImg: HTMLImageElement,
+  size: number,
+  tileIndices: readonly number[],
+): HTMLCanvasElement {
+  const out = document.createElement('canvas');
+  out.width = size;
+  out.height = size;
+  const ctx = out.getContext('2d')!;
+  // 1. Preserve crisp alpha-tested cutouts (tall grass, flowers, leaves, glass, torches) & specialty tiles
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(baseCanvas, 0, 0, size, size);
+  // 2. Blit ONLY the solid 4096x4096 Poly Haven PBR scan tiles listed in manifest.json
+  //    (prevents opaque yuv420p WebP background from overwriting transparent cutout slots!)
+  ctx.imageSmoothingEnabled = true;
+  const srcW = overlayImg.naturalWidth || size;
+  const srcH = overlayImg.naturalHeight || size;
+  const srcTileW = srcW / ATLAS_GRID;
+  const srcTileH = srcH / ATLAS_GRID;
+  const dstTile = size / ATLAS_GRID;
+  for (let i = 0; i < tileIndices.length; i++) {
+    const tileIdx = tileIndices[i];
+    if (!Number.isInteger(tileIdx) || tileIdx < 0 || tileIdx >= ATLAS_GRID * ATLAS_GRID) continue;
+    const col = tileIdx % ATLAS_GRID;
+    const row = Math.floor(tileIdx / ATLAS_GRID);
+    ctx.drawImage(
+      overlayImg,
+      col * srcTileW,
+      row * srcTileH,
+      srcTileW,
+      srcTileH,
+      col * dstTile,
+      row * dstTile,
+      dstTile,
+      dstTile,
+    );
+  }
+  return out;
+}
+
+async function ensure4KCanvases(
+  backups: NonNullable<AtlasBundle['classicBackups']>,
+): Promise<Baked4KCanvases | null> {
+  if (cached4KCanvasesPromise) return cached4KCanvasesPromise;
+  cached4KCanvasesPromise = (async () => {
+    try {
+      const [manifestData, diffImg, normImg, armImg, heightImg] = await Promise.all([
+        fetch(ULTRA_4K_ATLAS_URLS.manifest)
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
+        loadImageElement(ULTRA_4K_ATLAS_URLS.diffuse),
+        loadImageElement(ULTRA_4K_ATLAS_URLS.normal),
+        loadImageElement(ULTRA_4K_ATLAS_URLS.arm),
+        loadImageElement(ULTRA_4K_ATLAS_URLS.height),
+      ]);
+      const tileIndices: readonly number[] =
+        manifestData && Array.isArray(manifestData.tileIndices) && manifestData.tileIndices.length > 0
+          ? manifestData.tileIndices
+          : FALLBACK_4K_TILE_INDICES;
+      const size = Math.max(2048, Math.min(4096, diffImg.naturalWidth || 4096));
+      return {
+        colorCanvas: composite4KCanvas(backups.colorCanvas, diffImg, size, tileIndices),
+        bumpCanvas: composite4KCanvas(backups.bumpCanvas, heightImg, size, tileIndices),
+        normalCanvas: composite4KCanvas(backups.normalCanvas, normImg, size, tileIndices),
+        roughnessCanvas: composite4KCanvas(backups.roughnessCanvas, armImg, size, tileIndices),
+        resolution: `${size}×${size}`,
+      };
+    } catch {
+      cached4KCanvasesPromise = null;
+      return null;
+    }
+  })();
+  return cached4KCanvasesPromise;
+}
+
+/**
+ * Seamlessly swaps the active terrain atlas between the downloaded 4096×4096 Poly Haven
+ * 4K PBR texture pack (Diffuse + OpenGL Normal + ARM) and the classic 32px procedural pack.
+ */
+export async function applyAtlas4KPbrMode(
+  atlas: AtlasBundle,
+  enabled: boolean,
+): Promise<{ active: boolean; resolution: string }> {
+  const backups = atlas.classicBackups;
+  if (!backups) {
+    return { active: false, resolution: `${ATLAS_PX}×${ATLAS_PX}` };
+  }
+
+  const swapTex = (
+    tex: THREE.CanvasTexture,
+    img: HTMLCanvasElement,
+    use4k: boolean,
+    classicMips: THREE.Texture['mipmaps'],
+    magForClassic: THREE.MagnificationTextureFilter,
+    minForClassic: THREE.MinificationTextureFilter,
+  ) => {
+    // Reallocate GPU texture cleanly when dimensions change (512 <-> 4096)
+    tex.dispose();
+    tex.image = img;
+    if (use4k) {
+      tex.mipmaps = [];
+      tex.generateMipmaps = true;
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+    } else {
+      tex.generateMipmaps = false;
+      tex.mipmaps = classicMips;
+      tex.magFilter = magForClassic;
+      tex.minFilter = minForClassic;
+    }
+    tex.needsUpdate = true;
+  };
+
+  if (!enabled) {
+    if (atlas.is4kActive) {
+      swapTex(
+        atlas.colorTexture,
+        backups.colorCanvas,
+        false,
+        backups.colorMips,
+        THREE.NearestFilter,
+        THREE.NearestMipmapLinearFilter,
+      );
+      swapTex(
+        atlas.normalTexture,
+        backups.normalCanvas,
+        false,
+        backups.normalMips,
+        THREE.NearestFilter,
+        THREE.LinearMipmapLinearFilter,
+      );
+      swapTex(
+        atlas.bumpTexture,
+        backups.bumpCanvas,
+        false,
+        backups.bumpMips,
+        THREE.NearestFilter,
+        THREE.LinearMipmapLinearFilter,
+      );
+      swapTex(
+        atlas.roughnessTexture,
+        backups.roughnessCanvas,
+        false,
+        backups.roughnessMips,
+        THREE.NearestFilter,
+        THREE.LinearMipmapLinearFilter,
+      );
+      atlas.is4kActive = false;
+    }
+    return { active: false, resolution: `${ATLAS_PX}×${ATLAS_PX}` };
+  }
+
+  const baked = await ensure4KCanvases(backups);
+  if (!baked) {
+    return { active: false, resolution: `${ATLAS_PX}×${ATLAS_PX}` };
+  }
+
+  swapTex(
+    atlas.colorTexture,
+    baked.colorCanvas,
+    true,
+    backups.colorMips,
+    THREE.NearestFilter,
+    THREE.NearestMipmapLinearFilter,
+  );
+  swapTex(
+    atlas.normalTexture,
+    baked.normalCanvas,
+    true,
+    backups.normalMips,
+    THREE.NearestFilter,
+    THREE.LinearMipmapLinearFilter,
+  );
+  swapTex(
+    atlas.bumpTexture,
+    baked.bumpCanvas,
+    true,
+    backups.bumpMips,
+    THREE.NearestFilter,
+    THREE.LinearMipmapLinearFilter,
+  );
+  swapTex(
+    atlas.roughnessTexture,
+    baked.roughnessCanvas,
+    true,
+    backups.roughnessMips,
+    THREE.NearestFilter,
+    THREE.LinearMipmapLinearFilter,
+  );
+  atlas.is4kActive = true;
+  return { active: true, resolution: baked.resolution };
 }
 
 /**

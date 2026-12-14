@@ -33,6 +33,12 @@ export interface PlayerPhysicsState {
   jumpBufferTimer: number;
   fallStartY: number;
   lastFallDamage: number;
+  /** Vertical step-up height applied during this tick (meters) for smooth camera eye glide. */
+  lastStepUpDelta?: number;
+  /** True when the player is actively sprint-swimming underwater. */
+  swimmingSprint?: boolean;
+  /** True when the player's body is entangled in a Cobweb. */
+  inCobweb?: boolean;
 }
 
 export interface MovementInput {
@@ -71,6 +77,9 @@ export function createInitialPlayerState(x: number, y: number, z: number, yaw = 
     jumpBufferTimer: 0,
     fallStartY: y,
     lastFallDamage: 0,
+    lastStepUpDelta: 0,
+    swimmingSprint: false,
+    inCobweb: false,
   };
 }
 
@@ -161,6 +170,33 @@ export function blockIntersectsPlayer(
   );
 }
 
+// Pre-allocated zero-GC Y sample offsets for lava AABB overlap testing
+const LAVA_Y_OFFSETS = new Float32Array([0.02, 0.45, 0.95, 1.45]);
+
+export function isPlayerTouchingLava(
+  x: number,
+  y: number,
+  z: number,
+  getBlock: (bx: number, by: number, bz: number) => BlockId,
+): boolean {
+  const r = PLAYER_HALF_WIDTH * 0.85;
+  const minX = Math.floor(x - r);
+  const maxX = Math.floor(x + r);
+  const minZ = Math.floor(z - r);
+  const maxZ = Math.floor(z + r);
+  for (let yi = 0; yi < 4; yi++) {
+    const by = Math.floor(y + LAVA_Y_OFFSETS[yi]);
+    for (let bx = minX; bx <= maxX; bx++) {
+      for (let bz = minZ; bz <= maxZ; bz++) {
+        if (getBlock(bx, by, bz) === BlockId.Lava) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 export function stepPlayerPhysics(
   state: PlayerPhysicsState,
   input: MovementInput,
@@ -169,15 +205,21 @@ export function stepPlayerPhysics(
 ): PlayerPhysicsState {
   const clampedDt = Math.min(Math.max(dt, 0), 0.05);
   state.lastFallDamage = 0;
+  state.lastStepUpDelta = 0;
 
-  // Water, Lava & Ladder detection
-  const feetBlock = getBlock(Math.floor(state.x), Math.floor(state.y + 0.15), Math.floor(state.z));
-  const midBlock = getBlock(Math.floor(state.x), Math.floor(state.y + 0.9), Math.floor(state.z));
-  const eyeBlock = getBlock(Math.floor(state.x), Math.floor(state.y + PLAYER_EYE_HEIGHT), Math.floor(state.z));
+  // Water, Lava, Cobweb & Ladder detection (zero-allocation)
+  const fx = Math.floor(state.x);
+  const fz = Math.floor(state.z);
+  const feetBlock = getBlock(fx, Math.floor(state.y + 0.15), fz);
+  const midBlock = getBlock(fx, Math.floor(state.y + 0.9), fz);
+  const eyeBlock = getBlock(fx, Math.floor(state.y + PLAYER_EYE_HEIGHT), fz);
+  const supportBlock = state.onGround ? getBlock(fx, Math.floor(state.y - 0.12), fz) : BlockId.Air;
+
   state.inWater = feetBlock === BlockId.Water || midBlock === BlockId.Water;
-  state.inLava = feetBlock === BlockId.Lava || midBlock === BlockId.Lava;
+  state.inLava = isPlayerTouchingLava(state.x, state.y, state.z, getBlock);
   state.onLadder = feetBlock === BlockId.Ladder || midBlock === BlockId.Ladder;
   state.headInWater = eyeBlock === BlockId.Water;
+  state.inCobweb = feetBlock === BlockId.Cobweb || midBlock === BlockId.Cobweb;
 
   if (!input.creative) {
     state.flying = false;
@@ -211,7 +253,13 @@ export function stepPlayerPhysics(
   }
 
   state.sneaking = input.sneak && !state.flying;
-  state.sprinting = input.sprint && input.forward > 0 && !state.sneaking && !state.inWater && !state.inLava;
+  const swimmingSprint = Boolean(
+    !state.flying && state.inWater && input.sprint && input.forward > 0 && !state.sneaking && !state.inCobweb,
+  );
+  state.swimmingSprint = swimmingSprint;
+  state.sprinting =
+    (input.sprint && input.forward > 0 && !state.sneaking && !state.inWater && !state.inLava && !state.inCobweb) ||
+    swimmingSprint;
 
   // Horizontal direction from yaw
   const sinYaw = Math.sin(state.yaw);
@@ -224,18 +272,24 @@ export function stepPlayerPhysics(
     moveZ /= mag;
   }
 
+  const onIce = state.onGround && !state.flying && supportBlock === BlockId.Ice;
+  const onSoulSand = state.onGround && !state.flying && supportBlock === BlockId.SoulSand;
+  const surfaceSpeedMult = state.inCobweb ? 0.25 : onSoulSand ? 0.42 : onIce ? 1.12 : 1.0;
+
   const potionBoost = Math.max(0.5, input.speedMultiplier ?? 1);
   const speed = state.flying
     ? FLY_SPEED * (input.sprint ? 1.5 : 1)
     : state.inLava
       ? WALK_SPEED * 0.45
       : state.inWater
-        ? WALK_SPEED * 0.65 * potionBoost
-        : state.sneaking
-          ? SNEAK_SPEED * potionBoost
-          : state.sprinting
-            ? SPRINT_SPEED * potionBoost
-            : WALK_SPEED * potionBoost;
+        ? WALK_SPEED * (swimmingSprint ? 1.02 : 0.65) * potionBoost * surfaceSpeedMult
+        : (state.sneaking
+            ? SNEAK_SPEED
+            : state.sprinting
+              ? SPRINT_SPEED
+              : WALK_SPEED) *
+          potionBoost *
+          surfaceSpeedMult;
 
   if (state.gliding) {
     const nextVel = stepElytraGlide(
@@ -254,7 +308,14 @@ export function stepPlayerPhysics(
     const flow = !state.flying && (state.inWater || state.inLava) ? input.fluidCurrent : undefined;
     const targetVx = moveX * speed + (flow?.vx ?? 0);
     const targetVz = moveZ * speed + (flow?.vz ?? 0);
-    const accel = state.onGround || state.flying || state.onLadder ? 18 : 6.5;
+    // Authentic surface traction: Ice glides with low friction, Cobweb damps immediately
+    const accel = state.inCobweb
+      ? 24
+      : onIce
+        ? 2.6
+        : state.onGround || state.flying || state.onLadder
+          ? 18
+          : 6.5;
     const blend = 1 - Math.exp(-accel * clampedDt);
     state.vx += (targetVx - state.vx) * blend;
     state.vz += (targetVz - state.vz) * blend;
@@ -266,6 +327,11 @@ export function stepPlayerPhysics(
       if (input.sneak) targetVy -= FLY_SPEED * 0.75;
       state.vy += (targetVy - state.vy) * (1 - Math.exp(-14 * clampedDt));
       state.fallStartY = state.y;
+    } else if (state.inCobweb) {
+      // Cobweb cushions any fall immediately and slows vertical descent
+      state.fallStartY = state.y;
+      const cobwebTargetVy = input.jumpHeld ? 1.2 : -1.05;
+      state.vy += (cobwebTargetVy - state.vy) * (1 - Math.exp(-16 * clampedDt));
     } else if (state.onLadder) {
       if (input.jumpHeld || input.forward > 0.25) {
         state.vy = 3.8;
@@ -278,34 +344,43 @@ export function stepPlayerPhysics(
       }
       state.fallStartY = state.y;
     } else if (state.inWater || state.inLava) {
-      state.vy -= GRAVITY * (state.inLava ? 0.22 : 0.28) * clampedDt;
+      state.vy -= GRAVITY * (state.inLava ? 0.25 : swimmingSprint ? 0.08 : 0.28) * clampedDt;
       if (flow && flow.vy !== 0) {
         state.vy += flow.vy * 4.5 * clampedDt;
       }
-      if (input.jumpHeld) {
-        state.vy = Math.min(state.inLava ? 3.2 : 4.2, state.vy + 18 * clampedDt);
+      // Pitch-directed underwater sprint swimming (modern Minecraft swimming feel!)
+      if (swimmingSprint && state.headInWater) {
+        const swimPitchThrust = Math.sin(state.pitch) * 4.4;
+        state.vy += (swimPitchThrust - state.vy) * (1 - Math.exp(-7 * clampedDt));
       }
-      state.vy = Math.max(state.inLava ? -3.0 : -4.5, state.vy);
+      if (input.jumpHeld) {
+        state.vy = Math.min(state.inLava ? 2.1 : 4.4, state.vy + (state.inLava ? 12 : 18) * clampedDt);
+      } else if (input.sneak && state.inWater) {
+        state.vy = Math.max(-4.2, state.vy - 12 * clampedDt);
+      }
+      state.vy = Math.max(state.inLava ? -2.6 : -4.5, state.vy);
       state.fallStartY = state.y;
     } else {
-      // Jump execution with coyote + buffer
-      if (state.jumpBufferTimer > 0 && state.coyoteTimer > 0) {
+      // Jump execution with coyote + buffer + authentic Minecraft sprint-jump impulse!
+      const triggeredJump =
+        (state.jumpBufferTimer > 0 && state.coyoteTimer > 0) || (input.jumpHeld && state.onGround);
+      if (triggeredJump) {
         state.vy = JUMP_VELOCITY;
         state.onGround = false;
         state.coyoteTimer = 0;
         state.jumpBufferTimer = 0;
-      } else if (input.jumpHeld && state.onGround) {
-        // Allow holding space to hop seamlessly up voxel steps
-        state.vy = JUMP_VELOCITY;
-        state.onGround = false;
-        state.coyoteTimer = 0;
+        if (state.sprinting && mag > 1e-4) {
+          // Authentic Minecraft Java sprint-jump horizontal boost along facing yaw
+          state.vx += -sinYaw * 1.65;
+          state.vz += -cosYaw * 1.65;
+        }
       }
       state.vy -= GRAVITY * clampedDt;
       if (state.vy < -42) state.vy = -42;
     }
   }
 
-  // Move X with collision, slab/stair step-up & sneak ledge-guard
+  // Move X with collision, exact slab/stair step-up & sneak ledge-guard
   const nextX = state.x + state.vx * clampedDt;
   if (!aabbIntersectsSolid(nextX, state.y, state.z, getBlock)) {
     if (state.sneaking && state.onGround && !hasSupportBelow(nextX, state.y, state.z, getBlock)) {
@@ -318,13 +393,17 @@ export function stepPlayerPhysics(
     !state.sneaking &&
     !aabbIntersectsSolid(nextX, state.y + 0.55, state.z, getBlock)
   ) {
+    const prevY = state.y;
+    const stepTop = findHighestFloorTop(nextX, state.y, state.z, getBlock);
+    const targetY = Math.min(prevY + 0.55, Math.max(prevY + 0.01, stepTop));
     state.x = nextX;
-    state.y += 0.52;
+    state.y = targetY;
+    state.lastStepUpDelta = (state.lastStepUpDelta ?? 0) + (targetY - prevY);
   } else {
     state.vx = 0;
   }
 
-  // Move Z with collision, slab/stair step-up & sneak ledge-guard
+  // Move Z with collision, exact slab/stair step-up & sneak ledge-guard
   const nextZ = state.z + state.vz * clampedDt;
   if (!aabbIntersectsSolid(state.x, state.y, nextZ, getBlock)) {
     if (state.sneaking && state.onGround && !hasSupportBelow(state.x, state.y, nextZ, getBlock)) {
@@ -337,13 +416,17 @@ export function stepPlayerPhysics(
     !state.sneaking &&
     !aabbIntersectsSolid(state.x, state.y + 0.55, nextZ, getBlock)
   ) {
+    const prevY = state.y;
+    const stepTop = findHighestFloorTop(state.x, state.y, nextZ, getBlock);
+    const targetY = Math.min(prevY + 0.55, Math.max(prevY + 0.01, stepTop));
     state.z = nextZ;
-    state.y += 0.52;
+    state.y = targetY;
+    state.lastStepUpDelta = (state.lastStepUpDelta ?? 0) + (targetY - prevY);
   } else {
     state.vz = 0;
   }
 
-  // Move Y with collision & fall damage
+  // Move Y with collision & authentic block-specific fall damage (Slime, Hay Bale, Bed)
   const wasOnGround = state.onGround;
   const nextY = state.y + state.vy * clampedDt;
   if (!aabbIntersectsSolid(state.x, nextY, state.z, getBlock)) {
@@ -374,11 +457,27 @@ export function stepPlayerPhysics(
         state.vy = 0;
         return state;
       }
-      if (!wasOnGround && !input.creative && !state.inWater && !state.inLava && !state.onLadder && !state.gliding) {
+      if (!wasOnGround && !input.creative && !state.inWater && !state.inLava && !state.onLadder && !state.gliding && !state.inCobweb) {
         const fallDistance = state.fallStartY - state.y;
         if (fallDistance > 3.5) {
-          state.lastFallDamage = Math.floor(fallDistance - 3);
+          const rawFallDmg = Math.floor(fallDistance - 3);
+          if (landedBlock === BlockId.HayBale) {
+            // Authentic Minecraft Hay Bale MLG: 80% fall damage reduction!
+            state.lastFallDamage = Math.floor(rawFallDmg * 0.2);
+          } else if (landedBlock === BlockId.Bed) {
+            // Authentic Minecraft Bed landing: 50% fall damage reduction + gentle bounce!
+            state.lastFallDamage = Math.floor(rawFallDmg * 0.5);
+          } else {
+            state.lastFallDamage = rawFallDmg;
+          }
         }
+      }
+      if (landedBlock === BlockId.Bed && !state.sneaking && prevVy < -5.0) {
+        state.fallStartY = state.y;
+        state.gliding = false;
+        state.vy = Math.min(10.5, -prevVy * 0.52);
+        state.onGround = false;
+        return state;
       }
       state.onGround = true;
       state.gliding = false;

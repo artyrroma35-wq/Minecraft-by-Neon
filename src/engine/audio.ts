@@ -17,8 +17,17 @@ import {
   type SpatialListener,
   type SpatialSource,
 } from '../game/spatialAudio';
+import { ULTRA_FLAC_SOUNDS, type UltraFlacTrackSpec } from '../game/ultraAssets';
+import {
+  ACOUSTIC_ZONE_LABELS_RU,
+  generateTrueStereoIR,
+  traceSoundOcclusion,
+  type AcousticProfile,
+  type NearbyWorldEmitters,
+} from '../game/acoustics';
 
 const AUDIO_SETTINGS_KEY = 'blockcraft_audio_settings_v1';
+const SOUND2_STORAGE_KEY = 'blockcraft_sound2_v1';
 
 /**
  * 100% procedural Web Audio API AudioManager for BlockCraft (zero external audio files).
@@ -73,8 +82,307 @@ export class AudioManager {
   private lastWindHz = -1;
   private lastWaterGain = -1;
 
+  // Lossless FLAC audio pack bank (decoded asynchronously via AudioContext.decodeAudioData)
+  private flacEnabled = true;
+  private flacLoadStarted = false;
+  private readonly flacBuffers = new Map<UltraFlacTrackSpec['id'], AudioBuffer>();
+  private flacRainLoop: AudioBufferSourceNode | null = null;
+  private flacWindLoop: AudioBufferSourceNode | null = null;
+  private flacWaterLoop: AudioBufferSourceNode | null = null;
+  private flacMusicSource: AudioBufferSourceNode | null = null;
+  private flacMusicBusyUntil = 0;
+  private onFlacStatusChange?: () => void;
+
+  // --- Sound 2.0 DSP: Studio Mastering Rack, Triple True-Stereo Convolution Reverb & 3D World Emitters ---
+  private sound2Enabled = true;
+  private masterLpf: BiquadFilterNode | null = null;
+  private masterLowShelf: BiquadFilterNode | null = null;
+  private masterPresence: BiquadFilterNode | null = null;
+  private masterAir: BiquadFilterNode | null = null;
+  private masterCompressor: DynamicsCompressorNode | null = null;
+  private masterLimiter: DynamicsCompressorNode | null = null;
+  private musicDuckGain: GainNode | null = null;
+  private musicReverbSend: GainNode | null = null;
+
+  private reverbInput: GainNode | null = null;
+  private outdoorConvolver: ConvolverNode | null = null;
+  private roomConvolver: ConvolverNode | null = null;
+  private caveConvolver: ConvolverNode | null = null;
+  private outdoorReverbGain: GainNode | null = null;
+  private roomReverbGain: GainNode | null = null;
+  private caveReverbGain: GainNode | null = null;
+
+  // Continuous 3D HRTF World Emitters (Campfire Crackle, River Shore, Subterranean Cave Bed)
+  private caveAmbienceSource: AudioBufferSourceNode | null = null;
+  private caveAmbienceGainNode: GainNode | null = null;
+  private caveAmbienceUsingFlac = false;
+
+  private campfireSource: AudioBufferSourceNode | null = null;
+  private campfireGainNode: GainNode | null = null;
+  private campfirePanner: PannerNode | null = null;
+
+  private riverSource: AudioBufferSourceNode | null = null;
+  private riverGainNode: GainNode | null = null;
+  private riverPanner: PannerNode | null = null;
+
+  private currentAcousticProfile: AcousticProfile = {
+    zone: 'outdoor',
+    labelRu: ACOUSTIC_ZONE_LABELS_RU.outdoor,
+    enclosure: 0,
+    avgReflectDist: 14,
+    stoneRatio: 0,
+    woodRatio: 0,
+    foliageRatio: 0,
+    outdoorReverbSend: 0.14,
+    roomReverbSend: 0.03,
+    caveReverbSend: 0.02,
+    masterLpfHz: 20000,
+    caveAmbienceGain: 0,
+    dimensionDroneGain: 0,
+  };
+  private lastMasterLpfHz = 20000;
+  private lastOutdoorRev = -1;
+  private lastRoomRev = -1;
+  private lastCaveRev = -1;
+  private lastCaveAmbGain = -1;
+  private lastCampfireGain = -1;
+  private lastRiverGain = -1;
+  private caveDripTimer = 4.2;
+  private lavaPopTimer = 1.8;
+  private stormThunderTimer = 11.0;
+
   constructor() {
     this.settings = this.loadStoredSettings();
+    this.sound2Enabled = this.loadSound2Enabled();
+  }
+
+  private loadSound2Enabled(): boolean {
+    try {
+      if (typeof localStorage === 'undefined') return true;
+      const raw = localStorage.getItem(SOUND2_STORAGE_KEY);
+      if (raw === '0' || raw === 'false') return false;
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
+  isSound2Enabled(): boolean {
+    return this.sound2Enabled;
+  }
+
+  setSound2Enabled(enabled: boolean): void {
+    this.sound2Enabled = enabled;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(SOUND2_STORAGE_KEY, enabled ? '1' : '0');
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+    this.syncSound2DspBypass();
+    if (!enabled) {
+      this.silenceSound2Emitters();
+    } else if (this.ctx && this.ambientLoopsStarted) {
+      this.syncSound2EmitterLoops();
+    }
+    this.onFlacStatusChange?.();
+  }
+
+  getAcousticProfile(): AcousticProfile {
+    return this.currentAcousticProfile;
+  }
+
+  setFlacStatusListener(cb: () => void): void {
+    this.onFlacStatusChange = cb;
+  }
+
+  getFlacStatus(): { enabled: boolean; loaded: number; total: number } {
+    return {
+      enabled: this.flacEnabled,
+      loaded: this.flacBuffers.size,
+      total: ULTRA_FLAC_SOUNDS.length,
+    };
+  }
+
+  setFlacEnabled(enabled: boolean): void {
+    this.flacEnabled = enabled;
+    if (!enabled) {
+      this.stopFlacLoops();
+      try {
+        this.flacMusicSource?.stop();
+        this.flacMusicSource?.disconnect();
+      } catch {
+        // ignore
+      }
+      this.flacMusicSource = null;
+      this.flacMusicBusyUntil = 0;
+    } else {
+      this.preloadFlacPack();
+      if (this.ctx) {
+        this.syncFlacAmbientLoops();
+      }
+    }
+    this.onFlacStatusChange?.();
+  }
+
+  preloadFlacPack(): void {
+    if (this.disposed || this.flacLoadStarted || typeof window === 'undefined') return;
+
+    const OfflineCtx =
+      window.OfflineAudioContext ||
+      (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+        .webkitOfflineAudioContext;
+    let decoder: BaseAudioContext | null = null;
+    if (OfflineCtx) {
+      try {
+        decoder = new OfflineCtx(2, 1, 44100);
+      } catch {
+        decoder = null;
+      }
+    }
+    if (!decoder) {
+      decoder = this.ensureContext();
+    }
+    if (!decoder) return;
+
+    this.flacLoadStarted = true;
+    const decodeTarget = decoder;
+    const queue = [...ULTRA_FLAC_SOUNDS];
+    const concurrency = 6;
+    let completedCount = 0;
+
+    const runWorker = async (): Promise<void> => {
+      while (queue.length > 0 && !this.disposed) {
+        const track = queue.shift();
+        if (!track) break;
+        try {
+          const res = await fetch(track.url);
+          if (!res.ok) continue;
+          const buf = await res.arrayBuffer();
+          const decoded = await decodeTarget.decodeAudioData(buf);
+          if (this.disposed) return;
+          this.flacBuffers.set(track.id, decoded);
+          if (this.flacEnabled && this.ambientLoopsStarted) {
+            this.syncFlacAmbientLoops();
+          }
+          completedCount++;
+          if (completedCount % 4 === 0 || this.flacBuffers.size === ULTRA_FLAC_SOUNDS.length) {
+            this.onFlacStatusChange?.();
+          }
+        } catch {
+          // Graceful fallback if an individual track fails to decode
+        }
+      }
+    };
+
+    void Promise.all(Array.from({ length: concurrency }, () => runWorker())).then(() => {
+      if (!this.disposed) {
+        this.onFlacStatusChange?.();
+      }
+    });
+  }
+
+  private playFlacOneShot(
+    id: UltraFlacTrackSpec['id'],
+    bus: GainNode,
+    gainScale = 1.0,
+    rateJitter = 0.08,
+    maxDurationSec?: number,
+    baseRate = 1.0,
+  ): boolean {
+    if (!this.flacEnabled || !this.ctx) return false;
+    const buffer = this.flacBuffers.get(id);
+    if (!buffer) return false;
+    const spec = ULTRA_FLAC_SOUNDS.find((t) => t.id === id);
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    const rate = rateJitter > 0 ? this.jitter(baseRate, rateJitter) : baseRate;
+    src.playbackRate.setValueAtTime(Math.max(0.45, Math.min(2.2, rate)), now);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime((spec?.gainScale ?? 0.45) * gainScale, now);
+    src.connect(g).connect(bus);
+    src.start(now);
+    if (maxDurationSec && maxDurationSec > 0 && maxDurationSec < buffer.duration) {
+      g.gain.setTargetAtTime(0.0005, now + Math.max(0.05, maxDurationSec - 0.16), 0.08);
+      src.stop(now + maxDurationSec);
+    }
+    return true;
+  }
+
+  private syncFlacAmbientLoops(): void {
+    if (!this.flacEnabled || !this.ctx || !this.ambientLoopsStarted) return;
+    const now = this.ctx.currentTime;
+
+    const attachLoop = (
+      id: UltraFlacTrackSpec['id'],
+      current: AudioBufferSourceNode | null,
+      targetFilter: BiquadFilterNode | null,
+    ): AudioBufferSourceNode | null => {
+      if (current || !targetFilter || !this.ctx) return current;
+      const buf = this.flacBuffers.get(id);
+      if (!buf) return null;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(targetFilter);
+      src.start(now);
+      return src;
+    };
+
+    const rainLoop = attachLoop('rain_storm', this.flacRainLoop, this.rainFilter);
+    if (rainLoop && !this.flacRainLoop) {
+      this.flacRainLoop = rainLoop;
+      try {
+        this.rainSource?.stop();
+        this.rainSource?.disconnect();
+      } catch {
+        // ignore
+      }
+      this.rainSource = null;
+    }
+
+    const windLoop = attachLoop('wind_breeze', this.flacWindLoop, this.windFilter);
+    if (windLoop && !this.flacWindLoop) {
+      this.flacWindLoop = windLoop;
+      try {
+        this.windSource?.stop();
+        this.windSource?.disconnect();
+      } catch {
+        // ignore
+      }
+      this.windSource = null;
+    }
+
+    const waterLoop = attachLoop('river_water', this.flacWaterLoop, this.waterFilter);
+    if (waterLoop && !this.flacWaterLoop) {
+      this.flacWaterLoop = waterLoop;
+      try {
+        this.waterSource?.stop();
+        this.waterSource?.disconnect();
+      } catch {
+        // ignore
+      }
+      this.waterSource = null;
+    }
+
+    this.syncSound2EmitterLoops();
+  }
+
+  private stopFlacLoops(): void {
+    for (const node of [this.flacRainLoop, this.flacWindLoop, this.flacWaterLoop]) {
+      try {
+        node?.stop();
+        node?.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.flacRainLoop = null;
+    this.flacWindLoop = null;
+    this.flacWaterLoop = null;
+    this.stopSound2EmitterLoops();
   }
 
   get muted(): boolean {
@@ -112,7 +420,45 @@ export class AudioManager {
   }
 
   /**
-   * Executes an SFX callback routed through a 3D distance-attenuated StereoPannerNode.
+   * Synchronizes the WebAudio 3D HRTF AudioListener with the player's camera head position & orientation.
+   * Call once per rendered frame for pinpoint binaural left/right/front/back/above/below localization.
+   */
+  updateListenerTransform(x: number, y: number, z: number, yaw: number, pitch: number): void {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const listener = this.ctx.listener;
+    if (!listener) return;
+    const now = this.ctx.currentTime;
+
+    const cp = Math.cos(pitch);
+    const sp = Math.sin(pitch);
+    const sy = Math.sin(yaw);
+    const cy = Math.cos(yaw);
+    const fx = -sy * cp;
+    const fy = sp;
+    const fz = -cy * cp;
+    const ux = sy * sp;
+    const uy = cp;
+    const uz = cy * sp;
+
+    if (typeof listener.positionX !== 'undefined') {
+      listener.positionX.setTargetAtTime(x, now, 0.015);
+      listener.positionY.setTargetAtTime(y, now, 0.015);
+      listener.positionZ.setTargetAtTime(z, now, 0.015);
+      listener.forwardX.setTargetAtTime(fx, now, 0.015);
+      listener.forwardY.setTargetAtTime(fy, now, 0.015);
+      listener.forwardZ.setTargetAtTime(fz, now, 0.015);
+      listener.upX.setTargetAtTime(ux, now, 0.015);
+      listener.upY.setTargetAtTime(uy, now, 0.015);
+      listener.upZ.setTargetAtTime(uz, now, 0.015);
+    } else if (typeof listener.setPosition === 'function' && typeof listener.setOrientation === 'function') {
+      listener.setPosition(x, y, z);
+      listener.setOrientation(fx, fy, fz, ux, uy, uz);
+    }
+  }
+
+  /**
+   * Executes an SFX callback routed through Sound 2.0 3D Binaural HRTF PannerNode +
+   * real-time voxel wall occlusion & distance air-absorption low-pass filter (with StereoPanner fallback).
    * Sounds beyond maxDistance are skipped completely to save WebAudio voices.
    */
   playSpatial(
@@ -120,6 +466,7 @@ export class AudioManager {
     source: SpatialSource,
     maxDistance: number,
     playFn: () => void,
+    getBlock?: (x: number, y: number, z: number) => BlockId,
   ): boolean {
     if (this.settings.muted || this.settings.sfx <= 0.001) return false;
     const spatial = computeSpatialAudioParams(listener, source, maxDistance);
@@ -129,16 +476,50 @@ export class AudioManager {
     const baseSfx = this.sfxGain;
     if (!ctx || !baseSfx) return false;
 
-    const spatialGain = ctx.createGain();
-    spatialGain.gain.setValueAtTime(spatial.gainScale, ctx.currentTime);
+    const now = ctx.currentTime;
+    const occ = this.sound2Enabled
+      ? traceSoundOcclusion(listener, source, getBlock, maxDistance)
+      : { occlusionFactor: 0, filterHz: 20000, gainMul: 1, barrierWeight: 0 };
 
-    let panner: StereoPannerNode | null = null;
-    if (typeof ctx.createStereoPanner === 'function') {
-      panner = ctx.createStereoPanner();
-      panner.pan.setValueAtTime(spatial.pan, ctx.currentTime);
-      spatialGain.connect(panner);
-      panner.connect(baseSfx);
+    const spatialGain = ctx.createGain();
+    let occFilter: BiquadFilterNode | null = null;
+    let panner3d: PannerNode | null = null;
+    let stereoPanner: StereoPannerNode | null = null;
+
+    if (this.sound2Enabled && typeof ctx.createPanner === 'function') {
+      panner3d = ctx.createPanner();
+      panner3d.panningModel = 'HRTF';
+      panner3d.distanceModel = 'inverse';
+      panner3d.refDistance = 2.6;
+      panner3d.maxDistance = Math.max(6, maxDistance);
+      panner3d.rolloffFactor = 1.15;
+      panner3d.coneInnerAngle = 360;
+      panner3d.coneOuterAngle = 360;
+      if (typeof panner3d.positionX !== 'undefined') {
+        panner3d.positionX.setValueAtTime(source.x, now);
+        panner3d.positionY.setValueAtTime(source.y, now);
+        panner3d.positionZ.setValueAtTime(source.z, now);
+      } else if (typeof panner3d.setPosition === 'function') {
+        panner3d.setPosition(source.x, source.y, source.z);
+      }
+
+      occFilter = ctx.createBiquadFilter();
+      occFilter.type = 'lowpass';
+      occFilter.frequency.setValueAtTime(occ.filterHz, now);
+      occFilter.Q.setValueAtTime(0.65, now);
+
+      spatialGain.gain.setValueAtTime(occ.gainMul, now);
+      spatialGain.connect(occFilter);
+      occFilter.connect(panner3d);
+      panner3d.connect(baseSfx);
+    } else if (typeof ctx.createStereoPanner === 'function') {
+      spatialGain.gain.setValueAtTime(spatial.gainScale * occ.gainMul, now);
+      stereoPanner = ctx.createStereoPanner();
+      stereoPanner.pan.setValueAtTime(spatial.pan, now);
+      spatialGain.connect(stereoPanner);
+      stereoPanner.connect(baseSfx);
     } else {
+      spatialGain.gain.setValueAtTime(spatial.gainScale * occ.gainMul, now);
       spatialGain.connect(baseSfx);
     }
 
@@ -150,11 +531,13 @@ export class AudioManager {
       window.setTimeout(() => {
         try {
           spatialGain.disconnect();
-          panner?.disconnect();
+          occFilter?.disconnect();
+          panner3d?.disconnect();
+          stereoPanner?.disconnect();
         } catch {
           // ignore already-disconnected nodes
         }
-      }, 2600);
+      }, 2800);
     }
     return true;
   }
@@ -198,10 +581,115 @@ export class AudioManager {
       this.ambientGain = this.ctx.createGain();
       this.musicGain = this.ctx.createGain();
 
-      this.sfxGain.connect(this.masterGain);
-      this.ambientGain.connect(this.masterGain);
-      this.musicGain.connect(this.masterGain);
-      this.masterGain.connect(this.ctx.destination);
+      // --- Sound 2.0 Studio Mastering Chain ---
+      // 1. Global Underwater Submersion Low-Pass Filter (20kHz open air -> ~420Hz underwater)
+      this.masterLpf = this.ctx.createBiquadFilter();
+      this.masterLpf.type = 'lowpass';
+      this.masterLpf.frequency.value = 20000;
+      this.masterLpf.Q.value = 0.72;
+
+      // 2. Warm Studio Mastering 3-Band EQ (sub-punch, crisp wood/stone presence, silky air)
+      this.masterLowShelf = this.ctx.createBiquadFilter();
+      this.masterLowShelf.type = 'lowshelf';
+      this.masterLowShelf.frequency.value = 85;
+      this.masterLowShelf.gain.value = this.sound2Enabled ? 2.2 : 0;
+
+      this.masterPresence = this.ctx.createBiquadFilter();
+      this.masterPresence.type = 'peaking';
+      this.masterPresence.frequency.value = 3200;
+      this.masterPresence.Q.value = 0.9;
+      this.masterPresence.gain.value = this.sound2Enabled ? 1.4 : 0;
+
+      this.masterAir = this.ctx.createBiquadFilter();
+      this.masterAir.type = 'highshelf';
+      this.masterAir.frequency.value = 10500;
+      this.masterAir.gain.value = this.sound2Enabled ? 1.2 : 0;
+
+      // 3. Mastering Bus Glue Compressor + Brickwall Safety Limiter (zero clipping!)
+      this.masterCompressor = this.ctx.createDynamicsCompressor();
+      this.masterCompressor.threshold.value = -14;
+      this.masterCompressor.knee.value = 18;
+      this.masterCompressor.ratio.value = 3.5;
+      this.masterCompressor.attack.value = 0.008;
+      this.masterCompressor.release.value = 0.18;
+
+      this.masterLimiter = this.ctx.createDynamicsCompressor();
+      this.masterLimiter.threshold.value = -1.5;
+      this.masterLimiter.knee.value = 3;
+      this.masterLimiter.ratio.value = 20;
+      this.masterLimiter.attack.value = 0.002;
+      this.masterLimiter.release.value = 0.06;
+
+      // 4. Dynamic Music Ducking Gain (ducks piano gracefully on TNT/thunder/boss roars)
+      this.musicDuckGain = this.ctx.createGain();
+      this.musicDuckGain.gain.value = 1.0;
+
+      // 5. Triple True-Stereo Convolution Reverb Send Bus (Outdoor / Wooden Room / Stone Cave)
+      this.reverbInput = this.ctx.createGain();
+      this.reverbInput.gain.value = 1.0;
+      this.outdoorReverbGain = this.ctx.createGain();
+      this.roomReverbGain = this.ctx.createGain();
+      this.caveReverbGain = this.ctx.createGain();
+      this.outdoorReverbGain.gain.value = this.sound2Enabled ? 0.12 : 0;
+      this.roomReverbGain.gain.value = 0;
+      this.caveReverbGain.gain.value = 0;
+
+      const buildConvolver = (preset: 'outdoor' | 'room' | 'cave'): ConvolverNode | null => {
+        if (!this.ctx || typeof this.ctx.createConvolver !== 'function') return null;
+        try {
+          const irData = generateTrueStereoIR(this.ctx.sampleRate, preset);
+          const buf = this.ctx.createBuffer(2, irData.length, this.ctx.sampleRate);
+          buf.getChannelData(0).set(irData.left);
+          buf.getChannelData(1).set(irData.right);
+          const conv = this.ctx.createConvolver();
+          conv.normalize = true;
+          conv.buffer = buf;
+          return conv;
+        } catch {
+          return null;
+        }
+      };
+
+      this.outdoorConvolver = buildConvolver('outdoor');
+      this.roomConvolver = buildConvolver('room');
+      this.caveConvolver = buildConvolver('cave');
+
+      if (this.outdoorConvolver) {
+        this.reverbInput.connect(this.outdoorConvolver);
+        this.outdoorConvolver.connect(this.outdoorReverbGain);
+        this.outdoorReverbGain.connect(this.masterLpf);
+      }
+      if (this.roomConvolver) {
+        this.reverbInput.connect(this.roomConvolver);
+        this.roomConvolver.connect(this.roomReverbGain);
+        this.roomReverbGain.connect(this.masterLpf);
+      }
+      if (this.caveConvolver) {
+        this.reverbInput.connect(this.caveConvolver);
+        this.caveConvolver.connect(this.caveReverbGain);
+        this.caveReverbGain.connect(this.masterLpf);
+      }
+
+      this.musicReverbSend = this.ctx.createGain();
+      this.musicReverbSend.gain.value = this.sound2Enabled ? 0.14 : 0;
+
+      // Wire signal routing:
+      this.sfxGain.connect(this.masterLpf);
+      this.sfxGain.connect(this.reverbInput);
+      this.ambientGain.connect(this.masterLpf);
+      this.musicGain.connect(this.musicDuckGain);
+      this.musicDuckGain.connect(this.masterLpf);
+      this.musicDuckGain.connect(this.musicReverbSend);
+      this.musicReverbSend.connect(this.reverbInput);
+
+      this.masterLpf
+        .connect(this.masterLowShelf)
+        .connect(this.masterPresence)
+        .connect(this.masterAir)
+        .connect(this.masterCompressor)
+        .connect(this.masterLimiter)
+        .connect(this.masterGain)
+        .connect(this.ctx.destination);
 
       this.whiteNoiseBuffer = this.createWhiteNoiseBuffer(this.ctx, 1.5);
       this.pinkNoiseBuffer = this.createPinkNoiseBuffer(this.ctx, 3.0);
@@ -214,6 +702,10 @@ export class AudioManager {
 
     if (!this.ambientLoopsStarted && this.ctx.state === 'running') {
       this.startAmbientLoops();
+    }
+
+    if (this.flacEnabled && !this.flacLoadStarted) {
+      this.preloadFlacPack();
     }
 
     return this.ctx;
@@ -325,6 +817,10 @@ export class AudioManager {
     this.waterSource = waterSrc;
     this.waterFilter = waterFilter;
     this.waterGainNode = waterGain;
+
+    if (this.flacEnabled) {
+      this.syncFlacAmbientLoops();
+    }
   }
 
   private getSfxBus(): { ctx: AudioContext; bus: GainNode } | null {
@@ -345,13 +841,69 @@ export class AudioManager {
 
   // --- Player Movement SFX ---
 
-  playFootstep(material: SoundMaterial, sprinting = false, sneaking = false): void {
+  playFootstep(
+    material: SoundMaterial,
+    sprinting = false,
+    sneaking = false,
+    wet = false,
+    armored = false,
+  ): void {
     if (!this.canFireSfx('step', 55)) return;
     const out = this.getSfxBus();
     if (!out || !this.whiteNoiseBuffer) return;
     const { ctx, bus } = out;
     const now = ctx.currentTime;
-    const volScale = sneaking ? 0.42 : sprinting ? 1.28 : 1.0;
+    const volScale = sneaking ? 0.42 : sprinting ? 1.24 : 1.0;
+
+    // Sound 2.0 Presence Footsteps: rain-wet surface splash + subtle stride gear weight
+    if (this.sound2Enabled && !sneaking) {
+      if (wet && material !== 'water') {
+        this.playFlacOneShot('step_water', bus, sprinting ? 0.28 : 0.18, 0.15, 0.22, 1.24);
+      }
+      if (armored) {
+        const gearSrc = ctx.createBufferSource();
+        gearSrc.buffer = this.whiteNoiseBuffer;
+        const gearFilter = ctx.createBiquadFilter();
+        gearFilter.type = 'bandpass';
+        gearFilter.frequency.setValueAtTime(this.jitter(2900, 0.16), now);
+        gearFilter.Q.setValueAtTime(5.2, now);
+        const gearGain = ctx.createGain();
+        gearGain.gain.setValueAtTime(sprinting ? 0.026 : 0.015, now);
+        gearGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.045);
+        gearSrc.connect(gearFilter).connect(gearGain).connect(bus);
+        gearSrc.start(now, Math.random() * 0.4);
+        gearSrc.stop(now + 0.055);
+      }
+    }
+
+    const flacStepId: UltraFlacTrackSpec['id'] =
+      material === 'stone'
+        ? 'step_stone'
+        : material === 'wood'
+          ? 'step_wood'
+          : material === 'water'
+            ? 'step_water'
+            : material === 'snow'
+              ? 'step_snow'
+              : material === 'sand'
+                ? 'step_sand'
+                : material === 'glass'
+                  ? 'step_glass'
+                  : material === 'leaves'
+                    ? 'dig_leaves'
+                    : 'step_dirt';
+    if (
+      this.playFlacOneShot(
+        flacStepId,
+        bus,
+        (material === 'leaves' ? 0.55 : 0.92) * volScale,
+        0.11,
+        0.4,
+        sprinting ? 1.08 : 1.0,
+      )
+    ) {
+      return;
+    }
 
     const src = ctx.createBufferSource();
     src.buffer = this.whiteNoiseBuffer;
@@ -410,6 +962,9 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out || !this.whiteNoiseBuffer) return;
     const { ctx, bus } = out;
+    if (this.playFlacOneShot(material === 'stone' ? 'step_stone' : 'step_dirt', bus, 0.52, 0.1, 0.25, 1.18)) {
+      return;
+    }
     const now = ctx.currentTime;
 
     const src = ctx.createBufferSource();
@@ -430,6 +985,9 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out || !this.whiteNoiseBuffer) return;
     const { ctx, bus } = out;
+    if (this.playFlacOneShot('fall_land', bus, heavy ? 1.15 : 0.7, 0.1, 0.45, heavy ? 0.92 : 1.08)) {
+      return;
+    }
     const now = ctx.currentTime;
 
     // Surface crunch/thud
@@ -463,6 +1021,9 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out || !this.whiteNoiseBuffer) return;
     const { ctx, bus } = out;
+    if (this.playFlacOneShot('splash', bus, entering ? 1.05 : 0.72, 0.1, 0.9, entering ? 0.96 : 1.12)) {
+      return;
+    }
     const now = ctx.currentTime;
 
     const src = ctx.createBufferSource();
@@ -486,6 +1047,9 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out || !this.pinkNoiseBuffer) return;
     const { ctx, bus } = out;
+    if (this.playFlacOneShot('step_water', bus, 0.78, 0.12, 0.42, 0.88)) {
+      return;
+    }
     const now = ctx.currentTime;
 
     const src = ctx.createBufferSource();
@@ -509,9 +1073,23 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out || !this.whiteNoiseBuffer) return;
     const { ctx, bus } = out;
-    const now = ctx.currentTime;
-    const pitchRise = 1 + Math.max(0, Math.min(1, progress)) * 0.24;
+    const pitchRise = 1 + Math.max(0, Math.min(1, progress)) * 0.22;
 
+    const flacDigId: UltraFlacTrackSpec['id'] =
+      material === 'stone' || material === 'glass'
+        ? 'dig_stone'
+        : material === 'wood'
+          ? 'dig_wood'
+          : material === 'leaves'
+            ? 'dig_leaves'
+            : material === 'sand' || material === 'snow'
+              ? 'dig_gravel'
+              : 'dig_dirt';
+    if (this.playFlacOneShot(flacDigId, bus, 0.72, 0.08, 0.24, pitchRise)) {
+      return;
+    }
+
+    const now = ctx.currentTime;
     // Tonal strike
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -556,8 +1134,23 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out || !this.whiteNoiseBuffer) return;
     const { ctx, bus } = out;
-    const now = ctx.currentTime;
+    const flacBreakId: UltraFlacTrackSpec['id'] =
+      material === 'glass'
+        ? 'break_glass'
+        : material === 'stone'
+          ? 'dig_stone'
+          : material === 'wood'
+            ? 'dig_wood'
+            : material === 'leaves'
+              ? 'dig_leaves'
+              : material === 'sand' || material === 'snow'
+                ? 'dig_gravel'
+                : 'break_node';
+    if (this.playFlacOneShot(flacBreakId, bus, 1.05, 0.1, 0.55, 0.94)) {
+      return;
+    }
 
+    const now = ctx.currentTime;
     // Textured shatter / crunch noise burst
     const src = ctx.createBufferSource();
     src.buffer = this.whiteNoiseBuffer;
@@ -617,8 +1210,15 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out || !this.whiteNoiseBuffer) return;
     const { ctx, bus } = out;
-    const now = ctx.currentTime;
+    const flacPlaceId: UltraFlacTrackSpec['id'] =
+      material === 'stone' || material === 'glass'
+        ? 'place_stone'
+        : 'place_block';
+    if (this.playFlacOneShot(flacPlaceId, bus, 0.96, 0.09, 0.38, material === 'wood' ? 1.06 : 0.98)) {
+      return;
+    }
 
+    const now = ctx.currentTime;
     // Grounded tonal thump
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -662,6 +1262,9 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out) return;
     const { ctx, bus } = out;
+    if (this.playFlacOneShot('pickup', bus, 0.95, 0.12, 0.35)) {
+      return;
+    }
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -679,6 +1282,9 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out || !this.whiteNoiseBuffer) return;
     const { ctx, bus } = out;
+    if (this.playFlacOneShot('bow_shoot', bus, 0.4, 0.12, 0.2, 1.35)) {
+      return;
+    }
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
     src.buffer = this.whiteNoiseBuffer;
@@ -698,6 +1304,9 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out) return;
     const { ctx, bus } = out;
+    if (this.playFlacOneShot('hurt', bus, 1.0, 0.1, 0.45)) {
+      return;
+    }
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -715,6 +1324,9 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out || !this.whiteNoiseBuffer) return;
     const { ctx, bus } = out;
+    if (this.playFlacOneShot('eat', bus, 1.0, 0.1, 0.65)) {
+      return;
+    }
     const now = ctx.currentTime;
     for (let i = 0; i < 3; i++) {
       const t = now + i * 0.08;
@@ -736,7 +1348,13 @@ export class AudioManager {
     if (!this.canFireSfx('explosion', 75)) return;
     const out = this.getSfxBus();
     if (!out || !this.whiteNoiseBuffer) return;
+    this.duckMusic(0.45, 2.2);
     const { ctx, bus } = out;
+    const playedBlast = this.playFlacOneShot('tnt_explode', bus, 1.05, 0.08, 2.0);
+    if (playedBlast) {
+      this.playFlacOneShot('thunder_boom', bus, 0.45, 0.12, 2.2);
+      return;
+    }
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
     src.buffer = this.whiteNoiseBuffer;
@@ -756,6 +1374,9 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out || !this.whiteNoiseBuffer) return;
     const { ctx, bus } = out;
+    if (this.playFlacOneShot('tnt_ignite', bus, 0.95, 0.06, 0.95)) {
+      return;
+    }
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
     src.buffer = this.whiteNoiseBuffer;
@@ -775,6 +1396,9 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out) return;
     const { ctx, bus } = out;
+    if (this.playFlacOneShot('bow_shoot', bus, 1.0, 0.08, 0.55)) {
+      return;
+    }
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -792,6 +1416,9 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out) return;
     const { ctx, bus } = out;
+    if (this.playFlacOneShot(opening ? 'door_open' : 'door_close', bus, 1.0, 0.06, 0.5)) {
+      return;
+    }
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -809,6 +1436,9 @@ export class AudioManager {
     const out = this.getSfxBus();
     if (!out) return;
     const { ctx, bus } = out;
+    if (this.playFlacOneShot('chest_open', bus, 1.0, 0.05, 0.75)) {
+      return;
+    }
     const now = ctx.currentTime;
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, idx) => {
@@ -837,6 +1467,7 @@ export class AudioManager {
     this.lastRainGain = 0.0001;
     this.lastWindGain = 0.0001;
     this.lastWaterGain = 0.0001;
+    this.silenceSound2Emitters();
   }
 
   updateEnvironment(dt: number, env: AmbientEnvironmentState): void {
@@ -924,6 +1555,10 @@ export class AudioManager {
 
   private playBirdChirp(): void {
     if (!this.ctx || !this.ambientGain) return;
+    if (this.playFlacOneShot('forest_birds', this.ambientGain, 0.78, 0.05, 5.2)) {
+      this.wildlifeTimer = 11.5 + Math.random() * 8.0;
+      return;
+    }
     const now = this.ctx.currentTime;
     const base = 2400 + Math.random() * 950;
     const notes = Math.random() > 0.45 ? [base, base * 1.18, base * 1.06] : [base, base * 1.24];
@@ -992,6 +1627,32 @@ export class AudioManager {
     this.musicTimer -= dt;
     if (this.musicTimer > 0) return;
 
+    // Prefer lossless 24-bit FLAC calm piano soundtrack (alternating calm_cube & ambient_piano)
+    const musicCandidates: UltraFlacTrackSpec['id'][] =
+      this.musicStep % 2 === 0 ? ['calm_cube', 'ambient_piano'] : ['ambient_piano', 'calm_cube'];
+    const chosenMusicId = this.flacEnabled
+      ? musicCandidates.find((id) => this.flacBuffers.has(id))
+      : undefined;
+    if (chosenMusicId) {
+      const nowSec = this.ctx.currentTime;
+      if (nowSec >= this.flacMusicBusyUntil) {
+        const buf = this.flacBuffers.get(chosenMusicId)!;
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.playbackRate.setValueAtTime(isNight ? 0.95 : 1.0, nowSec);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.0001, nowSec);
+        g.gain.linearRampToValueAtTime(0.36, nowSec + 1.4);
+        src.connect(g).connect(this.musicGain);
+        src.start(nowSec);
+        this.flacMusicSource = src;
+        this.musicStep++;
+        this.flacMusicBusyUntil = nowSec + buf.duration + 6.0;
+        this.musicTimer = buf.duration + 6.0 + Math.random() * 6.0;
+        return;
+      }
+    }
+
     this.musicTimer = 2.8 + Math.random() * 2.7;
     const dayScale = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25];
     const nightScale = [220.0, 246.94, 261.63, 329.63, 392.0, 440.0, 493.88];
@@ -1022,10 +1683,11 @@ export class AudioManager {
     }
   }
 
-  /** Warm 4-note celesta chime when earning a survival advancement */
+  /** Warm celesta chime / lossless level_up FLAC when earning a survival advancement */
   playAdvancement(): void {
     const out = this.getSfxBus();
     if (!out) return;
+    if (this.playFlacOneShot('level_up', out.bus, 1.0, 0.02)) return;
     const now = out.ctx.currentTime;
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, idx) => {
@@ -1047,6 +1709,7 @@ export class AudioManager {
   playItemDrop(): void {
     const out = this.getSfxBus();
     if (!out) return;
+    if (this.playFlacOneShot('xp_orb', out.bus, 0.55, 0.1, 0.25, 0.85)) return;
     const now = out.ctx.currentTime;
     const osc = out.ctx.createOscillator();
     const gain = out.ctx.createGain();
@@ -1064,6 +1727,7 @@ export class AudioManager {
   playAnvilClang(): void {
     const out = this.getSfxBus();
     if (!out) return;
+    if (this.playFlacOneShot('anvil_clang', out.bus, 1.0, 0.05)) return;
     const now = out.ctx.currentTime;
     const partials = [740, 1480, 2240];
     partials.forEach((f, idx) => {
@@ -1083,6 +1747,7 @@ export class AudioManager {
   playBeaconActivate(): void {
     const out = this.getSfxBus();
     if (!out) return;
+    if (this.playFlacOneShot('enchant', out.bus, 1.0, 0.03)) return;
     const now = out.ctx.currentTime;
     const chord = [261.63, 392.0, 523.25, 783.99];
     chord.forEach((f, idx) => {
@@ -1145,6 +1810,7 @@ export class AudioManager {
   playCampfireSizzle(): void {
     const out = this.getSfxBus();
     if (!out || !this.whiteNoiseBuffer) return;
+    if (this.playFlacOneShot('campfire_crackle', out.bus, 0.65, 0.08, 1.4)) return;
     const now = out.ctx.currentTime;
     const src = out.ctx.createBufferSource();
     src.buffer = this.whiteNoiseBuffer;
@@ -1445,6 +2111,7 @@ export class AudioManager {
   playEndPortalActivate(): void {
     const out = this.sfxOut();
     if (!out) return;
+    if (this.playFlacOneShot('portal', out.bus, 1.0, 0.03)) return;
     const now = out.ctx.currentTime;
     const notes = [146.83, 220, 293.66, 440, 587.33];
     notes.forEach((f, idx) => {
@@ -1486,6 +2153,7 @@ export class AudioManager {
   playAmethystChime(): void {
     const out = this.sfxOut();
     if (!out) return;
+    if (this.playFlacOneShot('xp_orb', out.bus, 0.9, 0.06, 0.65, 1.15)) return;
     const now = out.ctx.currentTime;
     const freqs = [1174.66, 1567.98, 2093.0];
     freqs.forEach((f, i) => {
@@ -1524,6 +2192,7 @@ export class AudioManager {
   playWardenSonicBoom(): void {
     const out = this.sfxOut();
     if (!out) return;
+    this.duckMusic(0.42, 2.0);
     const now = out.ctx.currentTime;
     const osc = out.ctx.createOscillator();
     const sub = out.ctx.createOscillator();
@@ -1584,6 +2253,8 @@ export class AudioManager {
   playLightningThunder(): void {
     const out = this.sfxOut();
     if (!out || !this.whiteNoiseBuffer) return;
+    this.duckMusic(0.55, 2.2);
+    if (this.playFlacOneShot('thunder_boom', out.bus, 1.0, 0.08)) return;
     const now = out.ctx.currentTime;
     const src = out.ctx.createBufferSource();
     src.buffer = this.whiteNoiseBuffer;
@@ -1629,8 +2300,449 @@ export class AudioManager {
     osc2.stop(now + 1.3);
   }
 
+  // --- Sound 2.0: Dynamic Ducking, Real-Time Acoustics, 3D World Emitters & Living Mob Voices ---
+
+  private syncSound2DspBypass(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.masterLowShelf?.gain.setTargetAtTime(this.sound2Enabled ? 2.2 : 0, now, 0.08);
+    this.masterPresence?.gain.setTargetAtTime(this.sound2Enabled ? 1.4 : 0, now, 0.08);
+    this.masterAir?.gain.setTargetAtTime(this.sound2Enabled ? 1.2 : 0, now, 0.08);
+    this.musicReverbSend?.gain.setTargetAtTime(this.sound2Enabled ? 0.14 : 0, now, 0.1);
+    if (!this.sound2Enabled) {
+      this.masterLpf?.frequency.setTargetAtTime(20000, now, 0.12);
+      this.outdoorReverbGain?.gain.setTargetAtTime(0, now, 0.12);
+      this.roomReverbGain?.gain.setTargetAtTime(0, now, 0.12);
+      this.caveReverbGain?.gain.setTargetAtTime(0, now, 0.12);
+      this.lastMasterLpfHz = 20000;
+      this.lastOutdoorRev = 0;
+      this.lastRoomRev = 0;
+      this.lastCaveRev = 0;
+    }
+  }
+
+  /** Smoothly ducks background music on dramatic SFX (explosions, thunder, boss roars, advancements) */
+  duckMusic(depth = 0.56, holdSec = 1.6): void {
+    if (!this.sound2Enabled || !this.ctx || !this.musicDuckGain) return;
+    const now = this.ctx.currentTime;
+    const target = Math.max(0.22, Math.min(1, depth));
+    this.musicDuckGain.gain.cancelScheduledValues(now);
+    this.musicDuckGain.gain.setTargetAtTime(target, now, 0.045);
+    this.musicDuckGain.gain.setTargetAtTime(1.0, now + holdSec, 0.55);
+  }
+
+  private createEmitterPanner(ctx: AudioContext, refDist: number, maxDist: number): PannerNode | null {
+    if (typeof ctx.createPanner !== 'function') return null;
+    const panner = ctx.createPanner();
+    panner.panningModel = 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = refDist;
+    panner.maxDistance = maxDist;
+    panner.rolloffFactor = 1.2;
+    return panner;
+  }
+
+  private setPannerPosition(panner: PannerNode | null, x: number, y: number, z: number, now: number): void {
+    if (!panner) return;
+    if (typeof panner.positionX !== 'undefined') {
+      panner.positionX.setTargetAtTime(x, now, 0.08);
+      panner.positionY.setTargetAtTime(y, now, 0.08);
+      panner.positionZ.setTargetAtTime(z, now, 0.08);
+    } else if (typeof panner.setPosition === 'function') {
+      panner.setPosition(x, y, z);
+    }
+  }
+
+  private syncSound2EmitterLoops(): void {
+    if (!this.sound2Enabled || !this.ctx || !this.ambientGain || !this.ambientLoopsStarted) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Subterranean Cave / Dimension Ambience Bed (24-bit FLAC cave_ambience.flac)
+    const caveBuf = this.flacEnabled ? this.flacBuffers.get('cave_ambience') : undefined;
+    if (!this.caveAmbienceGainNode) {
+      this.caveAmbienceGainNode = this.ctx.createGain();
+      this.caveAmbienceGainNode.gain.setValueAtTime(0.0001, now);
+      this.caveAmbienceGainNode.connect(this.ambientGain);
+    }
+    if (caveBuf && !this.caveAmbienceUsingFlac) {
+      try {
+        this.caveAmbienceSource?.stop();
+        this.caveAmbienceSource?.disconnect();
+      } catch {
+        // ignore
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = caveBuf;
+      src.loop = true;
+      src.connect(this.caveAmbienceGainNode);
+      src.start(now);
+      this.caveAmbienceSource = src;
+      this.caveAmbienceUsingFlac = true;
+    }
+
+    // 2. 3D HRTF Campfire Crackle Emitter (campfire_crackle.flac)
+    const campfireBuf = this.flacEnabled ? this.flacBuffers.get('campfire_crackle') : undefined;
+    if (campfireBuf && !this.campfireSource) {
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      const panner = this.createEmitterPanner(this.ctx, 1.8, 12);
+      const src = this.ctx.createBufferSource();
+      src.buffer = campfireBuf;
+      src.loop = true;
+      if (panner) {
+        src.connect(gain).connect(panner).connect(this.ambientGain);
+      } else {
+        src.connect(gain).connect(this.ambientGain);
+      }
+      src.start(now);
+      this.campfireSource = src;
+      this.campfireGainNode = gain;
+      this.campfirePanner = panner;
+    }
+
+    // 3. 3D HRTF River / Shoreline Water Emitter (river_water.flac)
+    const riverBuf = this.flacEnabled ? this.flacBuffers.get('river_water') : undefined;
+    if (riverBuf && !this.riverSource) {
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      const panner = this.createEmitterPanner(this.ctx, 2.2, 13);
+      const src = this.ctx.createBufferSource();
+      src.buffer = riverBuf;
+      src.loop = true;
+      if (panner) {
+        src.connect(gain).connect(panner).connect(this.ambientGain);
+      } else {
+        src.connect(gain).connect(this.ambientGain);
+      }
+      src.start(now, 1.3);
+      this.riverSource = src;
+      this.riverGainNode = gain;
+      this.riverPanner = panner;
+    }
+  }
+
+  private silenceSound2Emitters(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.caveAmbienceGainNode?.gain.setTargetAtTime(0.0001, now, 0.14);
+    this.campfireGainNode?.gain.setTargetAtTime(0.0001, now, 0.14);
+    this.riverGainNode?.gain.setTargetAtTime(0.0001, now, 0.14);
+    this.lastCaveAmbGain = 0.0001;
+    this.lastCampfireGain = 0.0001;
+    this.lastRiverGain = 0.0001;
+  }
+
+  private stopSound2EmitterLoops(): void {
+    for (const node of [this.caveAmbienceSource, this.campfireSource, this.riverSource]) {
+      try {
+        node?.stop();
+        node?.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.caveAmbienceSource = null;
+    this.caveAmbienceUsingFlac = false;
+    this.campfireSource = null;
+    this.riverSource = null;
+  }
+
+  /**
+   * Drives Sound 2.0 real-time acoustics, triple convolution reverb crossfading,
+   * underwater global muffling, 3D campfire/river/cave beds, and atmospheric micro-events.
+   */
+  updateAcoustics(
+    dt: number,
+    profile: AcousticProfile,
+    emitters: NearbyWorldEmitters,
+    weatherIntensity: number,
+    listener?: SpatialListener,
+    getBlock?: (x: number, y: number, z: number) => BlockId,
+  ): void {
+    this.currentAcousticProfile = profile;
+    if (this.disposed || !this.ctx || this.ctx.state !== 'running') return;
+    if (!this.sound2Enabled) return;
+
+    if (this.ambientLoopsStarted) {
+      this.syncSound2EmitterLoops();
+    }
+
+    const now = this.ctx.currentTime;
+
+    // 1. Global underwater LPF (smoothly dives to ~420 Hz underwater, crisp 20 kHz on land)
+    if (this.masterLpf && Math.abs(profile.masterLpfHz - this.lastMasterLpfHz) > 25) {
+      this.lastMasterLpfHz = profile.masterLpfHz;
+      this.masterLpf.frequency.setTargetAtTime(profile.masterLpfHz, now, 0.11);
+    }
+
+    // 2. Triple True-Stereo Convolution Reverb real-time crossfade
+    if (this.outdoorReverbGain && Math.abs(profile.outdoorReverbSend - this.lastOutdoorRev) > 0.01) {
+      this.lastOutdoorRev = profile.outdoorReverbSend;
+      this.outdoorReverbGain.gain.setTargetAtTime(profile.outdoorReverbSend, now, 0.24);
+    }
+    if (this.roomReverbGain && Math.abs(profile.roomReverbSend - this.lastRoomRev) > 0.01) {
+      this.lastRoomRev = profile.roomReverbSend;
+      this.roomReverbGain.gain.setTargetAtTime(profile.roomReverbSend, now, 0.24);
+    }
+    if (this.caveReverbGain && Math.abs(profile.caveReverbSend - this.lastCaveRev) > 0.01) {
+      this.lastCaveRev = profile.caveReverbSend;
+      this.caveReverbGain.gain.setTargetAtTime(profile.caveReverbSend, now, 0.24);
+    }
+
+    const ambActive = computeBusGain(this.settings.master, this.settings.ambient, this.settings.muted) > 0.003;
+
+    // 3. Subterranean Cave / Dimension Ambience Bed
+    if (this.caveAmbienceGainNode) {
+      const targetCave = ambActive ? Math.max(0.0001, profile.caveAmbienceGain) : 0.0001;
+      if (Math.abs(targetCave - this.lastCaveAmbGain) > 0.006) {
+        this.lastCaveAmbGain = targetCave;
+        this.caveAmbienceGainNode.gain.setTargetAtTime(targetCave, now, 0.4);
+      }
+    }
+
+    // 4. Continuous 3D Campfire Crackle Emitter
+    if (this.campfireGainNode) {
+      const cf = emitters.campfire;
+      const targetCf =
+        ambActive && cf && profile.zone !== 'underwater'
+          ? Math.max(0.0001, Math.min(0.42, (1 - cf.dist / 12) * 0.45))
+          : 0.0001;
+      if (cf) {
+        this.setPannerPosition(this.campfirePanner, cf.x, cf.y, cf.z, now);
+      }
+      if (Math.abs(targetCf - this.lastCampfireGain) > 0.008) {
+        this.lastCampfireGain = targetCf;
+        this.campfireGainNode.gain.setTargetAtTime(targetCf, now, 0.18);
+      }
+    }
+
+    // 5. Continuous 3D River / Shoreline Water Emitter (when on land beside water)
+    if (this.riverGainNode) {
+      const wt = emitters.water;
+      const targetWt =
+        ambActive && wt && profile.zone !== 'underwater'
+          ? Math.max(0.0001, Math.min(0.22, (1 - wt.dist / 12) * 0.24))
+          : 0.0001;
+      if (wt) {
+        this.setPannerPosition(this.riverPanner, wt.x, wt.y, wt.z, now);
+      }
+      if (Math.abs(targetWt - this.lastRiverGain) > 0.008) {
+        this.lastRiverGain = targetWt;
+        this.riverGainNode.gain.setTargetAtTime(targetWt, now, 0.22);
+      }
+    }
+
+    if (!ambActive || !listener) return;
+
+    // 6. Subterranean 3D echoing water drips in stone caves & deep caverns
+    if (profile.zone === 'stone_cave' || profile.zone === 'deep_cavern') {
+      this.caveDripTimer -= dt;
+      if (this.caveDripTimer <= 0) {
+        this.caveDripTimer = 3.2 + Math.random() * 5.8;
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 3 + Math.random() * 7;
+        this.playSpatial(
+          listener,
+          { x: listener.x + Math.cos(angle) * radius, y: listener.y + (Math.random() - 0.3) * 3, z: listener.z + Math.sin(angle) * radius },
+          14,
+          () => this.playCaveWaterDrip(),
+          getBlock,
+        );
+      }
+    }
+
+    // 7. 3D Lava bubble pops when standing near molten lava
+    if (emitters.lava && profile.zone !== 'underwater') {
+      this.lavaPopTimer -= dt;
+      if (this.lavaPopTimer <= 0) {
+        this.lavaPopTimer = 1.4 + Math.random() * 2.4;
+        this.playSpatial(listener, emitters.lava, 12, () => this.playLavaBubblePop(), getBlock);
+      }
+    }
+
+    // 8. Distant rolling storm thunder during intense rainstorms
+    if (weatherIntensity > 0.65 && profile.zone !== 'underwater') {
+      this.stormThunderTimer -= dt;
+      if (this.stormThunderTimer <= 0) {
+        this.stormThunderTimer = 14 + Math.random() * 18;
+        const angle = Math.random() * Math.PI * 2;
+        this.playSpatial(
+          listener,
+          { x: listener.x + Math.cos(angle) * 26, y: listener.y + 18, z: listener.z + Math.sin(angle) * 26 },
+          44,
+          () => this.playLightningThunder(),
+        );
+      }
+    }
+  }
+
+  private playCaveWaterDrip(): void {
+    const out = this.getSfxBus();
+    if (!out) return;
+    const now = out.ctx.currentTime;
+    const osc = out.ctx.createOscillator();
+    const gain = out.ctx.createGain();
+    const baseFreq = this.jitter(1180, 0.25);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.85, now + 0.055);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.055, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0004, now + 0.075);
+    osc.connect(gain).connect(out.bus);
+    osc.start(now);
+    osc.stop(now + 0.085);
+  }
+
+  private playLavaBubblePop(): void {
+    const out = this.getSfxBus();
+    if (!out) return;
+    const now = out.ctx.currentTime;
+    const osc = out.ctx.createOscillator();
+    const filter = out.ctx.createBiquadFilter();
+    const gain = out.ctx.createGain();
+    osc.type = 'triangle';
+    const startFreq = this.jitter(95, 0.22);
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(startFreq * 2.9, now + 0.09);
+    filter.type = 'lowpass';
+    filter.frequency.value = 520;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.095, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.12);
+    osc.connect(filter).connect(gain).connect(out.bus);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  /**
+   * 3D Living Minecraft Mob Voices — designed to be invoked inside `playSpatial(..., getBlock)`
+   * so every pig oink, sheep baa, cow moo, villager hrmm, zombie groan, skeleton rattle, and wolf pant
+   * inherits pinpoint HRTF direction, wall occlusion, and live cave/room/outdoor convolution reverb.
+   */
+  playMobVoice(kind: string): void {
+    if (!this.canFireSfx(`mob_voice_${kind}`, 900)) return;
+    const out = this.getSfxBus();
+    if (!out) return;
+    const { ctx, bus } = out;
+    const now = ctx.currentTime;
+
+    const formantTone = (
+      type: OscillatorType,
+      fStart: number,
+      fEnd: number,
+      dur: number,
+      bandHz: number,
+      q: number,
+      peakGain: number,
+      delay = 0,
+    ): void => {
+      const t = now + delay;
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(this.jitter(fStart, 0.08), t);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, this.jitter(fEnd, 0.08)), t + dur);
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(bandHz, t);
+      filter.Q.setValueAtTime(q, t);
+      gain.gain.setValueAtTime(0.0008, t);
+      gain.gain.linearRampToValueAtTime(peakGain, t + Math.min(0.04, dur * 0.25));
+      gain.gain.exponentialRampToValueAtTime(0.0006, t + dur);
+      osc.connect(filter).connect(gain).connect(bus);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    };
+
+    switch (kind) {
+      case 'pig':
+        // Double snort/oink
+        formantTone('sawtooth', 165, 118, 0.13, 620, 2.8, 0.11, 0);
+        formantTone('sawtooth', 180, 128, 0.11, 720, 3.0, 0.085, 0.15);
+        break;
+      case 'sheep':
+        // Warm vibrato baa
+        formantTone('sawtooth', 265, 228, 0.34, 980, 3.2, 0.095, 0);
+        formantTone('triangle', 530, 456, 0.32, 1450, 2.2, 0.04, 0.01);
+        break;
+      case 'cow':
+        // Deep resonant moo
+        formantTone('sawtooth', 124, 96, 0.56, 440, 2.4, 0.125, 0);
+        formantTone('triangle', 248, 192, 0.5, 760, 2.0, 0.045, 0.02);
+        break;
+      case 'chicken':
+        // Crisp cluck-cluck
+        formantTone('triangle', 740, 520, 0.07, 1650, 3.6, 0.08, 0);
+        formantTone('triangle', 820, 610, 0.06, 1850, 3.6, 0.065, 0.095);
+        break;
+      case 'wolf':
+        // Friendly wolf bark/woof
+        formantTone('sawtooth', 290, 175, 0.14, 780, 2.1, 0.1, 0);
+        break;
+      case 'horse':
+        // Soft whinny breath
+        formantTone('sawtooth', 390, 260, 0.26, 1180, 2.5, 0.085, 0);
+        break;
+      case 'villager':
+        // Classic nasal "hrmmm"
+        formantTone('sawtooth', 188, 172, 0.28, 860, 4.2, 0.105, 0);
+        break;
+      case 'zombie':
+      case 'drowned':
+      case 'husk':
+        // Low guttural undead groan
+        formantTone('sawtooth', 108, 76, 0.52, 410, 3.0, 0.11, 0);
+        break;
+      case 'skeleton':
+        // Dry bone clatter
+        if (this.whiteNoiseBuffer) {
+          for (let i = 0; i < 2; i++) {
+            const t = now + i * 0.085;
+            const src = ctx.createBufferSource();
+            src.buffer = this.whiteNoiseBuffer;
+            const flt = ctx.createBiquadFilter();
+            flt.type = 'bandpass';
+            flt.frequency.setValueAtTime(this.jitter(2200, 0.18), t);
+            flt.Q.setValueAtTime(4.5, t);
+            const g = ctx.createGain();
+            g.gain.setValueAtTime(0.085, t);
+            g.gain.exponentialRampToValueAtTime(0.0008, t + 0.055);
+            src.connect(flt).connect(g).connect(bus);
+            src.start(t, Math.random() * 0.3);
+            src.stop(t + 0.065);
+          }
+        }
+        break;
+      case 'spider':
+        // Chittering hiss
+        formantTone('square', 680, 440, 0.09, 2600, 3.2, 0.055, 0);
+        formantTone('square', 740, 490, 0.08, 2900, 3.2, 0.045, 0.1);
+        break;
+      case 'enderman':
+        // Eerie warped vwoop whisper
+        formantTone('sine', 160, 340, 0.32, 680, 2.2, 0.09, 0);
+        formantTone('triangle', 95, 58, 0.38, 320, 1.8, 0.08, 0.04);
+        break;
+      case 'blaze':
+        // Fiery metallic breathe
+        formantTone('sawtooth', 142, 195, 0.24, 1100, 2.5, 0.085, 0);
+        break;
+      default:
+        break;
+    }
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.stopFlacLoops();
+    this.stopSound2EmitterLoops();
+    try {
+      this.flacMusicSource?.stop();
+      this.flacMusicSource?.disconnect();
+    } catch {
+      // ignore
+    }
     try {
       this.rainSource?.stop();
       this.windSource?.stop();

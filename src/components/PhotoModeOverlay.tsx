@@ -26,6 +26,7 @@ const SHADER_BUTTONS: ReadonlyArray<readonly [ShaderMode, string]> = [
   ['standard', 'BSL'],
   ['vibrant', 'Vibrant'],
   ['neo', 'Neo'],
+  ['v2', 'V2 Ultra'],
 ];
 
 export const PhotoModeOverlay = memo(function PhotoModeOverlay({

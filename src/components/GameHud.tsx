@@ -527,146 +527,63 @@ export const GameHud = memo(function GameHud({
         </div>
       )}
 
-      {/* Top-Left Compact Perf/Backend Strip + World Info + Compass & Coordinates + Geo Badge + Status Effects */}
-      <div className="fixed top-2.5 left-2.5 sm:top-3 sm:left-3 flex flex-col items-start gap-1.5 max-w-[66vw] sm:max-w-none">
-        {/* Row 1: Always-visible truthful FPS & Render Backend indicator (+ inline compact coords on mobile) */}
-        <div className="flex items-center gap-1.5 flex-wrap max-w-full">
-          <div
-            data-testid="hud-perf-badge"
-            title={hud.renderBackendLabel}
-            className="px-2 py-1 text-[11px] sm:text-xs font-mono-num text-white mc-text-shadow flex items-center gap-1.5 whitespace-nowrap"
-            style={{
-              backgroundColor: 'rgba(14, 18, 26, 0.72)',
-              border: `1px solid ${isWebGpu ? 'rgba(74, 222, 128, 0.45)' : 'rgba(56, 189, 248, 0.45)'}`,
-              fontVariantNumeric: 'tabular-nums',
-            }}
-          >
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${isWebGpu ? 'bg-[#4ade80]' : 'bg-[#38bdf8]'}`}
-              aria-hidden="true"
-            />
-            <span className="font-semibold">
-              {hud.fps > 0 ? `${hud.fps} FPS` : '… FPS'}
-            </span>
-            <span className="text-white/40" aria-hidden="true">·</span>
-            <span className={isWebGpu ? 'text-[#86efac]' : 'text-[#7dd3fc]'}>
-              {hud.renderBackend}
-              {hud.isSoftwareRenderer ? ' SW' : ''}
-            </span>
-          </div>
-
-          {/* Mobile-only compact coordinates right beside perf pill */}
-          {coordsVisible && (
-            <div
-              className="flex sm:hidden px-2 py-1 text-[11px] font-mono-num text-white mc-text-shadow items-center gap-1.5 whitespace-nowrap"
-              style={{ backgroundColor: 'rgba(18, 22, 28, 0.64)', border: '1px solid rgba(255,255,255,0.14)' }}
-              aria-label={formatCoordinates(rx, ry, rz)}
-              data-testid="hud-coords-mobile"
-            >
-              <span className="text-[#ff9b85]">{rx}</span>
-              <span className="text-[#95f089]">{ry}</span>
-              <span className="text-[#8ad4ff]">{rz}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Row 2 (Desktop only): Biome, Day/Time, Weather & Active Mode/Network flags */}
+      {/* Top-Left Minimal Minecraft Readout: Truthful FPS + Render Backend & Optional Position */}
+      <div className="fixed top-2.5 left-2.5 sm:top-3 sm:left-3 flex flex-col items-start gap-1 max-w-[70vw] sm:max-w-none">
         <div
-          className="hidden sm:flex px-2.5 py-1 text-xs font-mono-num text-white mc-text-shadow items-center gap-2 max-w-full truncate"
-          style={{ backgroundColor: 'rgba(18, 22, 28, 0.56)', border: '1px solid rgba(255,255,255,0.14)' }}
+          data-testid="hud-perf-badge"
+          title={hud.renderBackendLabel}
+          className="px-2 py-0.5 text-[11px] font-mono-num text-[#f0f0f0] mc-text-shadow flex items-center gap-1.5 whitespace-nowrap"
+          style={{
+            backgroundColor: 'rgba(10, 12, 16, 0.52)',
+            fontVariantNumeric: 'tabular-nums',
+          }}
         >
-          {hud.dimension === 'nether' && (
-            <>
-              <span className="text-[#f87171] font-semibold whitespace-nowrap" data-testid="hud-dimension-badge">
-                {tDimension('nether')}
-              </span>
-              <span className="text-white/50" aria-hidden="true">·</span>
-            </>
-          )}
-          {hud.dimension === 'end' && (
-            <>
-              <span className="text-[#e879f9] font-semibold whitespace-nowrap" data-testid="hud-dimension-badge">
-                {tDimension('end')}
-              </span>
-              <span className="text-white/50" aria-hidden="true">·</span>
-            </>
-          )}
-          <span className="truncate">
-            {hud.dimension === 'end' ? 'Остров Дракона' : tBiome(hud.biome)}
+          <span>{hud.fps > 0 ? `${hud.fps} FPS` : '… FPS'}</span>
+          <span className="text-white/45" aria-hidden="true">·</span>
+          <span className="text-white/80">
+            {hud.renderBackend}
+            {hud.isSoftwareRenderer ? ' SW' : ''}
           </span>
-          {hud.dimension === 'overworld' && (
+          {hud.multiplayer.connected && (
             <>
-              <span className="text-white/50" aria-hidden="true">·</span>
-              <span className="whitespace-nowrap">
-                День {hud.dayCount} ({tTime(hud.timeLabel)})
+              <span className="text-white/45" aria-hidden="true">·</span>
+              <span className="text-[#d4d4d4]" data-testid="hud-coop-badge">
+                Онлайн: {hud.multiplayer.players.length + 1}
               </span>
             </>
           )}
-          {hud.dimension === 'overworld' && hud.weather !== 'clear' && (
+          {hud.dimension !== 'overworld' && (
             <>
-              <span className="text-white/50" aria-hidden="true">·</span>
-              <span className={hud.weather === 'snow' || hud.biome === 'Snowy Peaks' ? 'text-sky-100' : 'text-sky-300'}>
-                {hud.weather === 'snow' || hud.biome === 'Snowy Peaks'
-                  ? 'Снег'
-                  : hud.biome === 'Desert'
-                    ? 'Пасмурно'
-                    : 'Дождь'}
+              <span className="text-white/45" aria-hidden="true">·</span>
+              <span className="text-[#e5e5e5]" data-testid="hud-dimension-badge">
+                {tDimension(hud.dimension)}
               </span>
             </>
           )}
           {hud.gliding && (
             <>
-              <span className="text-white/50" aria-hidden="true">·</span>
-              <span className="text-[#e879f9] font-semibold" data-testid="hud-gliding-badge">Элитры</span>
+              <span className="text-white/45" aria-hidden="true">·</span>
+              <span className="text-[#e5e5e5]" data-testid="hud-gliding-badge">Элитры</span>
             </>
           )}
           {hud.flying && !hud.gliding && (
             <>
-              <span className="text-white/50" aria-hidden="true">·</span>
-              <span className="text-sky-300">Полёт</span>
-            </>
-          )}
-          {hud.handheldLightLabel && (
-            <>
-              <span className="text-white/50" aria-hidden="true">·</span>
-              <span className="text-[#fde68a] font-semibold whitespace-nowrap" data-testid="hud-dynamic-light-badge">
-                ☀ {hud.handheldLightLabel}
-              </span>
-            </>
-          )}
-          {hud.multiplayer.connected && (
-            <>
-              <span className="text-white/50" aria-hidden="true">·</span>
-              <span className="text-[#4ade80] font-semibold whitespace-nowrap" data-testid="hud-coop-badge">
-                Онлайн: {hud.multiplayer.players.length + 1}
-              </span>
+              <span className="text-white/45" aria-hidden="true">·</span>
+              <span className="text-[#d4d4d4]">Полёт</span>
             </>
           )}
         </div>
 
-        {/* Row 3 (Desktop only): Compass + Coordinates */}
-        <div className="hidden sm:flex items-center gap-1.5 flex-wrap">
-          <CompassHud headingDeg={hud.headingDeg} facing={hud.facing} />
-
-          {coordsVisible && (
-            <div
-              className="px-2.5 py-1 text-xs font-mono-num text-white mc-text-shadow flex items-center gap-2 whitespace-nowrap"
-              style={{ backgroundColor: 'rgba(18, 22, 28, 0.64)', border: '1px solid rgba(255,255,255,0.16)' }}
-              aria-label={formatCoordinates(rx, ry, rz)}
-              data-testid="hud-coords"
-            >
-              <span>
-                <span className="text-[#ff9b85] font-semibold">X:</span> {rx}
-              </span>
-              <span>
-                <span className="text-[#95f089] font-semibold">Y:</span> {ry}
-              </span>
-              <span>
-                <span className="text-[#8ad4ff] font-semibold">Z:</span> {rz}
-              </span>
-            </div>
-          )}
-        </div>
+        {coordsVisible && (
+          <div
+            className="px-2 py-0.5 text-[11px] font-mono-num text-[#f0f0f0] mc-text-shadow whitespace-nowrap"
+            style={{ backgroundColor: 'rgba(10, 12, 16, 0.52)' }}
+            aria-label={formatCoordinates(rx, ry, rz)}
+            data-testid="hud-coords"
+          >
+            Позиция: {rx}, {ry}, {rz}
+          </div>
+        )}
 
         {/* Active Waypoint / Landmark Navigation Tracker */}
         {trackedWaypoint && waypointNav && (
@@ -828,78 +745,9 @@ export const GameHud = memo(function GameHud({
         )}
       </div>
 
-      {/* Top-Right Streamlined Controls: Desktop (4 buttons + More popover) | Mobile (ONLY 2 spacious 44x44 buttons) */}
+      {/* Top-Right Minimal Controls: Desktop (single discreet Pause icon) | Mobile (Inventory + Menu) */}
       <div className="fixed top-2.5 right-2.5 sm:top-3 sm:right-3 pointer-events-auto" ref={moreRef}>
-        {/* Desktop Toolbar (sm+): Map, Inventory, More ▾, Pause */}
-        <div className="hidden sm:flex items-center gap-1.5" data-testid="hud-desktop-toolbar">
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              setMoreOpen(false);
-              onOpenWorldMap();
-            }}
-            className="mc-btn w-10 h-10 flex items-center justify-center cursor-pointer"
-            aria-label="Открыть карту мира (M)"
-            title="Карта мира и метки (M)"
-            data-testid="hud-worldmap-btn"
-          >
-            <svg viewBox="0 0 20 20" className="w-5 h-5" fill="currentColor" aria-hidden="true">
-              <path d="M2 4l5-2 6 2 5-2v14l-5 2-6-2-5 2V4zm6 .6v10.8l4 1.3V5.9L8 4.6z" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              setMoreOpen(false);
-              onOpenInventory();
-            }}
-            className="relative mc-btn w-10 h-10 flex items-center justify-center cursor-pointer"
-            aria-label="Открыть инвентарь и крафт (E)"
-            title="Инвентарь и книга рецептов (E)"
-            data-testid="hud-inventory-btn"
-            data-backpack-pulse={hud.backpackPulseToken}
-          >
-            {hud.backpackPulseToken > 0 && (
-              <span
-                key={`bag-ring-${hud.backpackPulseToken}`}
-                className="pointer-events-none absolute inset-0 mc-pickup-ring"
-                aria-hidden="true"
-              />
-            )}
-            <svg
-              key={hud.backpackPulseToken > 0 ? `bag-pop-${hud.backpackPulseToken}` : 'bag-steady'}
-              viewBox="0 0 20 20"
-              className={`w-5 h-5 ${hud.backpackPulseToken > 0 ? 'mc-pickup-pop' : ''}`}
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path d="M3 3h6v6H3V3zm8 0h6v6h-6V3zM3 11h6v6H3v-6zm8 0h6v6h-6v-6z" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              setMoreOpen((v) => !v);
-            }}
-            aria-expanded={moreOpen}
-            aria-haspopup="menu"
-            className={`${moreOpen ? 'mc-btn-primary' : 'mc-btn'} h-10 px-2.5 flex items-center justify-center gap-1 font-pixel text-[11px] cursor-pointer whitespace-nowrap`}
-            aria-label="Дополнительные инструменты"
-            title="Ещё: чат, камера, звук, 3D-город, сеть и облако"
-            data-testid="hud-more-btn"
-          >
-            <span>Ещё</span>
-            <span className="text-[10px]" aria-hidden="true">{moreOpen ? '▴' : '▾'}</span>
-          </button>
-
+        <div className="hidden sm:flex items-center" data-testid="hud-desktop-toolbar">
           <button
             type="button"
             tabIndex={-1}
@@ -908,12 +756,12 @@ export const GameHud = memo(function GameHud({
               setMoreOpen(false);
               onPause();
             }}
-            className="mc-btn w-10 h-10 flex items-center justify-center cursor-pointer"
+            className="mc-btn w-9 h-9 flex items-center justify-center cursor-pointer opacity-75 hover:opacity-100 transition-opacity"
             aria-label="Пауза (Esc)"
             title="Пауза и настройки (Esc / P)"
             data-testid="hud-pause-btn"
           >
-            <svg viewBox="0 0 20 20" className="w-5 h-5" fill="currentColor" aria-hidden="true">
+            <svg viewBox="0 0 20 20" className="w-4 h-4" fill="currentColor" aria-hidden="true">
               <rect x="4" y="3" width="4" height="14" />
               <rect x="12" y="3" width="4" height="14" />
             </svg>
@@ -1411,45 +1259,43 @@ export const GameHud = memo(function GameHud({
           )}
         </div>
 
-        {/* Survival Mode Hearts, Oxygen, Armor Toughness, Hunger & XP Bar */}
+        {/* Survival Mode Hearts, Armor (Java Edition left above hearts, only when >0), Oxygen (right above hunger), Hunger & XP Bar */}
         {hud.mode === 'survival' && (
           <div className="w-full max-w-[356px] sm:max-w-[414px] flex flex-col gap-1">
-            {hud.underwater && (
-              <div className="flex justify-end gap-0.5 pr-0.5" aria-label={`Кислород ${hud.oxygen} из ${hud.maxOxygen}`}>
-                {STAT_INDICES.map((i) => (
-                  <BubbleIcon key={i} filled={i < hud.oxygen} />
-                ))}
+            {(hud.armorDefense > 0 || hud.underwater) && (
+              <div className="flex items-center justify-between px-0.5 gap-2">
+                <div className="flex items-center gap-1">
+                  {hud.armorDefense > 0 && (
+                    <div
+                      className="flex items-center gap-px sm:gap-0.5"
+                      aria-label={`Броня ${hud.armorDefense} из ${hud.maxArmorDefense}`}
+                      data-testid="hud-armor-bar"
+                    >
+                      {STAT_INDICES.map((i) => {
+                        const val = hud.armorDefense - i * 2;
+                        const state = val >= 2 ? 'full' : val === 1 ? 'half' : 'empty';
+                        const toughUnits =
+                          hud.armorToughness > 0
+                            ? Math.max(1, Math.round((hud.armorToughness / hud.maxArmorToughness) * 10))
+                            : 0;
+                        const reinforced = state !== 'empty' && i < toughUnits;
+                        return <ArmorIcon key={i} state={state} reinforced={reinforced} />;
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-0.5">
+                  {hud.underwater && (
+                    <div className="flex justify-end gap-0.5" aria-label={`Кислород ${hud.oxygen} из ${hud.maxOxygen}`}>
+                      {STAT_INDICES.map((i) => (
+                        <BubbleIcon key={i} filled={i < hud.oxygen} />
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
-
-            <div className="flex items-center justify-end gap-1.5 px-0.5">
-              {hud.armorToughness > 0 && (
-                <span
-                  className="font-pixel text-[9px] sm:text-[10px] leading-none text-[#7dd3fc] mc-text-shadow font-mono-num"
-                  data-testid="hud-armor-toughness"
-                  title={`Твёрдость брони: +${hud.armorToughness}`}
-                >
-                  Т+{hud.armorToughness}
-                </span>
-              )}
-              <div
-                className={`flex items-center gap-px sm:gap-0.5 ${hud.armorDefense > 0 ? 'opacity-100' : 'opacity-50'}`}
-                aria-label={`Броня ${hud.armorDefense} из ${hud.maxArmorDefense}, Твёрдость ${hud.armorToughness}`}
-                data-testid="hud-armor-bar"
-              >
-                {STAT_INDICES.map((i) => {
-                  const slotFromRight = 9 - i;
-                  const val = hud.armorDefense - slotFromRight * 2;
-                  const state = val >= 2 ? 'full' : val === 1 ? 'half' : 'empty';
-                  const toughUnits =
-                    hud.armorToughness > 0
-                      ? Math.max(1, Math.round((hud.armorToughness / hud.maxArmorToughness) * 10))
-                      : 0;
-                  const reinforced = state !== 'empty' && slotFromRight < toughUnits;
-                  return <ArmorIcon key={i} state={state} reinforced={reinforced} />;
-                })}
-              </div>
-            </div>
 
             <div className="flex items-center justify-between px-0.5 gap-2">
               <div

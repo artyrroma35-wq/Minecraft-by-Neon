@@ -19,8 +19,10 @@ import {
   type ChunkLightNeighborMeta,
   computeChunkBlockLight,
   computeChunkBlockLightFromNeighbors,
+  computeSmoothCornerLight,
   sampleLightFromGrid,
   sampleSkyFromGrid,
+  shouldFlipQuadDiagonal,
 } from './lighting';
 import { TypedMeshBuilder } from './perfOptimizer';
 import { computeRailTopology } from './rails';
@@ -473,26 +475,50 @@ function buildChunkMeshBuffersInternal(
       const uvV = useTileRect ? uo[1] : uo[1] === 0 ? v0 : v1;
 
       let ao = 1.0;
+      let cornerSky = faceSky;
+      let cornerLight = faceLight;
       if (!isLiquid && !isEmissive) {
         const sign = CORNER_UV_SIGNS[ci];
         const su = sign[0];
         const sv = sign[1];
-        const s1 = BLOCK_OPAQUE_LUT[
-          sampleLocal(nlx + face.uAxis[0] * su, nly + face.uAxis[1] * su, nlz + face.uAxis[2] * su)
-        ];
-        const s2 = BLOCK_OPAQUE_LUT[
-          sampleLocal(nlx + face.vAxis[0] * sv, nly + face.vAxis[1] * sv, nlz + face.vAxis[2] * sv)
-        ];
-        const cr = BLOCK_OPAQUE_LUT[
-          sampleLocal(
-            nlx + face.uAxis[0] * su + face.vAxis[0] * sv,
-            nly + face.uAxis[1] * su + face.vAxis[1] * sv,
-            nlz + face.uAxis[2] * su + face.vAxis[2] * sv,
-          )
-        ];
+        const s1x = nlx + face.uAxis[0] * su;
+        const s1y = nly + face.uAxis[1] * su;
+        const s1z = nlz + face.uAxis[2] * su;
+        const s2x = nlx + face.vAxis[0] * sv;
+        const s2y = nly + face.vAxis[1] * sv;
+        const s2z = nlz + face.vAxis[2] * sv;
+        const crx = nlx + face.uAxis[0] * su + face.vAxis[0] * sv;
+        const cry = nly + face.uAxis[1] * su + face.vAxis[1] * sv;
+        const crz = nlz + face.uAxis[2] * su + face.vAxis[2] * sv;
+
+        const s1 = BLOCK_OPAQUE_LUT[sampleLocal(s1x, s1y, s1z)];
+        const s2 = BLOCK_OPAQUE_LUT[sampleLocal(s2x, s2y, s2z)];
+        const cr = BLOCK_OPAQUE_LUT[sampleLocal(crx, cry, crz)];
         ao = AO_CURVE[vertexAOIndex(s1, s2, cr)];
+
+        // True Minecraft Java 4-neighbor smooth vertex sky & block lighting!
+        cornerSky = computeSmoothCornerLight(
+          faceSky,
+          s1 === 0 ? sampleSkyFromGrid(lightGrid, s1x, s1y, s1z) : 0,
+          s2 === 0 ? sampleSkyFromGrid(lightGrid, s2x, s2y, s2z) : 0,
+          cr === 0 ? sampleSkyFromGrid(lightGrid, crx, cry, crz) : 0,
+          s1,
+          s2,
+          cr,
+        );
+        cornerLight = computeSmoothCornerLight(
+          faceLight,
+          s1 === 0 ? sampleLightFromGrid(lightGrid, s1x, s1y, s1z) : 0,
+          s2 === 0 ? sampleLightFromGrid(lightGrid, s2x, s2y, s2z) : 0,
+          cr === 0 ? sampleLightFromGrid(lightGrid, crx, cry, crz) : 0,
+          s1,
+          s2,
+          cr,
+        );
       }
-      aos[ci] = ao;
+      // Track combined corner luminance (AO + smooth sky/block light) for anisotropy-free diagonal split
+      const maxCornerLight = cornerSky > cornerLight ? cornerSky : cornerLight;
+      aos[ci] = ao * (0.52 + 0.48 * (maxCornerLight * (1 / 15)));
 
       computeVoxelVertexTintInto(
         TINT_RGB,
@@ -504,11 +530,11 @@ function buildChunkMeshBuffersInternal(
         wz,
         foliageTint,
         isEmissive,
-        faceSky,
+        cornerSky,
         isNether,
       );
-      if (!isEmissive && faceLight > 0) {
-        applyBlockLightTintInto(TINT_RGB, faceLight);
+      if (!isEmissive && cornerLight > 0.01) {
+        applyBlockLightTintInto(TINT_RGB, cornerLight);
       }
 
       target.pushVertex(
@@ -531,7 +557,7 @@ function buildChunkMeshBuffersInternal(
       );
     }
 
-    target.pushQuadIndices(baseVertex, !(aos[0] + aos[2] > aos[1] + aos[3]));
+    target.pushQuadIndices(baseVertex, shouldFlipQuadDiagonal(aos[0], aos[1], aos[2], aos[3]));
   };
 
   // PASS 1: Non-full shapes, cross plants, torches, lanterns, portals, cutout blocks, and liquids
@@ -960,35 +986,50 @@ function buildChunkMeshBuffersInternal(
           const foliageTint = isTop && id === BlockId.Grass;
 
           let uniformAoIdx = 3;
-          let isUniformAo = true;
+          let isUniformSurface = true;
           if (!isEmissive) {
             for (let ci = 0; ci < 4; ci++) {
               const sign = CORNER_UV_SIGNS[ci];
               const su = sign[0];
               const sv = sign[1];
-              const s1 = BLOCK_OPAQUE_LUT[
-                sampleLocal(nlx + face.uAxis[0] * su, nly + face.uAxis[1] * su, nlz + face.uAxis[2] * su)
-              ];
-              const s2 = BLOCK_OPAQUE_LUT[
-                sampleLocal(nlx + face.vAxis[0] * sv, nly + face.vAxis[1] * sv, nlz + face.vAxis[2] * sv)
-              ];
-              const cr = BLOCK_OPAQUE_LUT[
-                sampleLocal(
-                  nlx + face.uAxis[0] * su + face.vAxis[0] * sv,
-                  nly + face.uAxis[1] * su + face.vAxis[1] * sv,
-                  nlz + face.uAxis[2] * su + face.vAxis[2] * sv,
-                )
-              ];
+              const s1x = nlx + face.uAxis[0] * su;
+              const s1y = nly + face.uAxis[1] * su;
+              const s1z = nlz + face.uAxis[2] * su;
+              const s2x = nlx + face.vAxis[0] * sv;
+              const s2y = nly + face.vAxis[1] * sv;
+              const s2z = nlz + face.vAxis[2] * sv;
+              const crx = nlx + face.uAxis[0] * su + face.vAxis[0] * sv;
+              const cry = nly + face.uAxis[1] * su + face.vAxis[1] * sv;
+              const crz = nlz + face.uAxis[2] * su + face.vAxis[2] * sv;
+
+              const s1 = BLOCK_OPAQUE_LUT[sampleLocal(s1x, s1y, s1z)];
+              const s2 = BLOCK_OPAQUE_LUT[sampleLocal(s2x, s2y, s2z)];
+              const cr = BLOCK_OPAQUE_LUT[sampleLocal(crx, cry, crz)];
               aoIndices[ci] = vertexAOIndex(s1, s2, cr);
+
+              // Preserve smooth lighting on every torch/block-light halo and on all sunlit top/side skylight gradients
+              if (isUniformSurface) {
+                const checkSkyGrad = !isBottom;
+                if (
+                  (s1 === 0 && (sampleLightFromGrid(lightGrid, s1x, s1y, s1z) !== faceLight || (checkSkyGrad && sampleSkyFromGrid(lightGrid, s1x, s1y, s1z) !== faceSky))) ||
+                  (s2 === 0 && (sampleLightFromGrid(lightGrid, s2x, s2y, s2z) !== faceLight || (checkSkyGrad && sampleSkyFromGrid(lightGrid, s2x, s2y, s2z) !== faceSky))) ||
+                  (cr === 0 && (sampleLightFromGrid(lightGrid, crx, cry, crz) !== faceLight || (checkSkyGrad && sampleSkyFromGrid(lightGrid, crx, cry, crz) !== faceSky)))
+                ) {
+                  isUniformSurface = false;
+                }
+              }
             }
             uniformAoIdx = aoIndices[0];
-            isUniformAo =
-              aoIndices[1] === uniformAoIdx &&
-              aoIndices[2] === uniformAoIdx &&
-              aoIndices[3] === uniformAoIdx;
+            if (
+              aoIndices[1] !== uniformAoIdx ||
+              aoIndices[2] !== uniformAoIdx ||
+              aoIndices[3] !== uniformAoIdx
+            ) {
+              isUniformSurface = false;
+            }
           }
 
-          if (!isUniformAo) {
+          if (!isUniformSurface) {
             emitSingleFace(
               opaque,
               true,

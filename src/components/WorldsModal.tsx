@@ -55,7 +55,7 @@ export function WorldsModal({
   // Create new world form
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newName, setNewName] = useState('');
-  const [newSeed, setNewSeed] = useState(() => `NEON-${Math.floor(100 + Math.random() * 899)}`);
+  const [newSeed, setNewSeed] = useState(() => String(Math.floor(100000000 + Math.random() * 899999999)));
   const [newMode, setNewMode] = useState<GameMode>(currentMode);
 
   // Save current world form

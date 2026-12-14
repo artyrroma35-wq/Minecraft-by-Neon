@@ -174,18 +174,18 @@ function lerpRgb(a: RGBTuple, b: RGBTuple, t: number): RGBTuple {
   };
 }
 
-const ZENITH_DAY: RGBTuple = { r: 0.2, g: 0.49, b: 0.95 };
-const HORIZON_DAY: RGBTuple = { r: 0.66, g: 0.86, b: 1.0 };
-const ZENITH_SUNSET: RGBTuple = { r: 0.24, g: 0.24, b: 0.54 };
-const HORIZON_SUNSET: RGBTuple = { r: 0.98, g: 0.5, b: 0.27 };
-const ZENITH_NIGHT: RGBTuple = { r: 0.025, g: 0.055, b: 0.14 };
-const HORIZON_NIGHT: RGBTuple = { r: 0.075, g: 0.13, b: 0.26 };
-const RAIN_ZENITH: RGBTuple = { r: 0.26, g: 0.33, b: 0.43 };
-const RAIN_HORIZON: RGBTuple = { r: 0.43, g: 0.51, b: 0.6 };
-const SNOW_ZENITH: RGBTuple = { r: 0.52, g: 0.64, b: 0.78 };
-const SNOW_HORIZON: RGBTuple = { r: 0.74, g: 0.83, b: 0.92 };
-const SUN_GLOW_DAY: RGBTuple = { r: 1.0, g: 0.96, b: 0.82 };
-const SUN_GLOW_SUNSET: RGBTuple = { r: 1.0, g: 0.58, b: 0.24 };
+const ZENITH_DAY: RGBTuple = { r: 0.085, g: 0.255, b: 0.86 };
+const HORIZON_DAY: RGBTuple = { r: 0.36, g: 0.585, b: 0.94 };
+const ZENITH_SUNSET: RGBTuple = { r: 0.16, g: 0.18, b: 0.44 };
+const HORIZON_SUNSET: RGBTuple = { r: 0.92, g: 0.42, b: 0.2 };
+const ZENITH_NIGHT: RGBTuple = { r: 0.015, g: 0.035, b: 0.1 };
+const HORIZON_NIGHT: RGBTuple = { r: 0.045, g: 0.085, b: 0.19 };
+const RAIN_ZENITH: RGBTuple = { r: 0.18, g: 0.24, b: 0.34 };
+const RAIN_HORIZON: RGBTuple = { r: 0.32, g: 0.4, b: 0.5 };
+const SNOW_ZENITH: RGBTuple = { r: 0.38, g: 0.5, b: 0.66 };
+const SNOW_HORIZON: RGBTuple = { r: 0.6, g: 0.72, b: 0.84 };
+const SUN_GLOW_DAY: RGBTuple = { r: 1.0, g: 0.96, b: 0.84 };
+const SUN_GLOW_SUNSET: RGBTuple = { r: 1.0, g: 0.54, b: 0.22 };
 
 /**
  * Computes atmospheric Rayleigh zenith/horizon/fog colors and Mie sun halo

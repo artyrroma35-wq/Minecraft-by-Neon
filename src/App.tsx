@@ -217,6 +217,8 @@ const INITIAL_HUD: HudSnapshot = {
   hasCustomSpawn: false,
   muted: false,
   audioSettings: { ...DEFAULT_AUDIO_SETTINGS },
+  sound2Enabled: true,
+  acousticZoneLabel: 'Открытый воздух',
   playerSettings: { ...DEFAULT_PLAYER_SETTINGS },
   renderDistance: 3,
   toastMessage: null,
@@ -240,6 +242,17 @@ const INITIAL_HUD: HudSnapshot = {
   renderBackend: 'WebGL2',
   renderBackendLabel: 'WebGL2 (Fallback)',
   isSoftwareRenderer: false,
+  ultraAssets: {
+    textures4kEnabled: true,
+    textures4kReady: false,
+    textures4kResolution: '512×512',
+    modelsEnabled: true,
+    modelsLoaded: 0,
+    modelsTotal: 10,
+    flacEnabled: true,
+    flacLoaded: 0,
+    flacTotal: 8,
+  },
   geoLocation: null,
   multiplayer: {
     connected: false,
@@ -271,7 +284,7 @@ export default function App() {
   const [touchControlsEnabled, setTouchControlsEnabled] = useState<boolean>(() =>
     detectMobileDevice(),
   );
-  const [minimapVisible, setMinimapVisible] = useState<boolean>(() => !detectMobileDevice());
+  const [minimapVisible, setMinimapVisible] = useState<boolean>(false);
   const [debugOverlayVisible, setDebugOverlayVisible] = useState<boolean>(false);
   const [cinematicHudHidden, setCinematicHudHidden] = useState<boolean>(false);
   const [screenshotFlash, setScreenshotFlash] = useState<boolean>(false);
@@ -296,10 +309,10 @@ export default function App() {
     try {
       return parseBlockInspectorPref(
         window.localStorage.getItem(BLOCK_INSPECTOR_PREF_STORAGE_KEY),
-        true,
+        false,
       );
     } catch {
-      return true;
+      return false;
     }
   });
 
@@ -653,8 +666,10 @@ export default function App() {
       engine.setShaderMode('standard', false);
     } else if (shadersParam === 'vibrant' || shadersParam === 'plus') {
       engine.setShaderMode('vibrant', false);
-    } else if (shadersParam === '1' || shadersParam === 'true' || shadersParam === 'neo') {
+    } else if (shadersParam === 'neo') {
       engine.setShaderMode('neo', false);
+    } else if (shadersParam === '1' || shadersParam === 'true' || shadersParam === 'v2') {
+      engine.setShaderMode('v2', false);
     }
     const gradeParam = parseColorGradeToken(params.get('grade') ?? undefined);
     if (gradeParam) {
@@ -810,6 +825,13 @@ export default function App() {
     engineRef.current?.toggleGeoAerialTour();
   }, []);
 
+  const handleToggleUltraAsset = useCallback(
+    (key: 'enable4kTextures' | 'enableUltraModels' | 'enableFlacAudio', value: boolean) => {
+      engineRef.current?.setUltraAssetPref(key, value);
+    },
+    [],
+  );
+
   const handleOpenChatFromPause = useCallback(() => {
     engineRef.current?.resumeGame();
     engineRef.current?.setChatOpen(true);
@@ -858,6 +880,10 @@ export default function App() {
 
   const handleChangeAudioVolume = useCallback((channel: AudioChannel, value: number) => {
     engineRef.current?.setAudioVolume(channel, value);
+  }, []);
+
+  const handleToggleSound2 = useCallback((enabled: boolean) => {
+    engineRef.current?.setSound2Enabled(enabled);
   }, []);
 
   const handlePause = useCallback(() => {
@@ -1576,6 +1602,7 @@ export default function App() {
           onSetWeather={handleSetWeather}
           onToggleMute={handleToggleMute}
           onChangeAudioVolume={handleChangeAudioVolume}
+          onToggleSound2={handleToggleSound2}
           onResume={handleResume}
           onSave={handleSave}
           onChangeMode={handleChangeMode}
@@ -1585,6 +1612,7 @@ export default function App() {
           onChangeGraphicsQuality={handleChangeGraphicsQuality}
           onChangeShaderMode={handleChangeShaderMode}
           onChangeRenderDistance={handleChangeRenderDistance}
+          onToggleUltraAsset={handleToggleUltraAsset}
           onUpdatePlayerSettings={handleUpdatePlayerSettings}
           onReturnToTitle={handleReturnToTitle}
         />

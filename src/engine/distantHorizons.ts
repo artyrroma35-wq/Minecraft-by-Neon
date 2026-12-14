@@ -103,20 +103,22 @@ export class DistantHorizonsSystem {
 
     const toFrag = sub(positionWorld, cameraPosition);
     const dist = length(toFrag);
-    const aerialDist = smoothstep(52.0, 480.0, dist);
+    const aerialDist = smoothstep(32.0, 210.0, dist);
     const sunFwd = pow(max(dot(toFrag.div(max(dist, 0.001)), uniforms.uSunDir), 0.0), 4.0).mul(
       smoothstep(-0.06, 0.35, uniforms.uSunDir.y),
     );
-    const skyTint = mix(uniforms.uSkyHorizonColor, uniforms.uSkyZenithColor, 0.3);
-    const aerialCol = mix(skyTint, uniforms.uSunGlowColor, clamp(sunFwd.mul(0.55), 0.0, 0.65));
+    const skyTint = mix(uniforms.uSkyHorizonColor, uniforms.uSkyZenithColor, 0.18);
+    const aerialCol = mix(skyTint, uniforms.uSunGlowColor, clamp(sunFwd.mul(0.42), 0.0, 0.52));
     const aerialAmt = clamp(
-      aerialDist.mul(0.28).add(sunFwd.mul(aerialDist).mul(0.16)).mul(uniforms.uAerialScatter),
+      aerialDist.mul(0.56).add(sunFwd.mul(aerialDist).mul(0.14)).mul(max(uniforms.uAerialScatter, float(0.72))),
       0.0,
-      0.4,
+      0.72,
     ).mul(aboveWater);
 
+    // Subtle ambient fill keeps distant shaded mountain cliffs natural instead of black silhouettes
+    const cliffLift = baseCol.mul(shadowZone).mul(0.24).mul(aboveWater);
     this.opaqueMat.colorNode = mix(baseCol, aerialCol, aerialAmt);
-    this.opaqueMat.emissiveNode = skyBounceEmissive.add(aerialCol.mul(aerialAmt).mul(0.22));
+    this.opaqueMat.emissiveNode = skyBounceEmissive.add(cliffLift).add(aerialCol.mul(aerialAmt).mul(0.36));
 
     // 2. Lightweight Reflective Horizon Water / Nether Lava
     this.waterMat = new THREE.MeshLambertNodeMaterial({
@@ -127,7 +129,9 @@ export class DistantHorizonsSystem {
     });
     const waterBase = vertexColor().rgb;
     const isLavaLod = waterBase.r.greaterThan(0.6).and(waterBase.b.lessThan(0.12));
-    const viewV = normalize(sub(cameraPosition, positionWorld));
+    const waterToCam = sub(cameraPosition, positionWorld);
+    const waterDist = length(waterToCam);
+    const viewV = normalize(waterToCam);
     const nDotV = clamp(abs(viewV.y), 0.0, 1.0);
     const schlick = clamp(
       float(0.06).add(pow(float(1.0).sub(nDotV), 3.0).mul(0.72)).mul(uniforms.uWaterReflection),
@@ -136,15 +140,16 @@ export class DistantHorizonsSystem {
     );
     const reflSky = min(
       mix(
-        uniforms.uSkyHorizonColor.mul(0.85),
-        uniforms.uSkyZenithColor.rgb.mul(vec3(0.7, 0.9, 1.12)),
+        uniforms.uSkyHorizonColor.mul(0.88),
+        uniforms.uSkyZenithColor.rgb.mul(vec3(0.72, 0.92, 1.12)),
         pow(nDotV, 0.55),
       ),
-      vec3(0.76),
+      vec3(0.82),
     );
-    const reflectedWater = mix(waterBase, reflSky, schlick);
+    const waterHorizonFade = smoothstep(55.0, 225.0, waterDist).mul(0.58).mul(aboveWater);
+    const reflectedWater = mix(mix(waterBase, reflSky, schlick), uniforms.uSkyHorizonColor, waterHorizonFade);
     this.waterMat.colorNode = select(isLavaLod, waterBase, reflectedWater);
-    this.waterMat.emissiveNode = select(isLavaLod, waterBase.mul(1.15), vec3(0.0));
+    this.waterMat.emissiveNode = select(isLavaLod, waterBase.mul(1.15), uniforms.uSkyHorizonColor.mul(waterHorizonFade).mul(0.24));
 
     scene.add(this.group);
   }

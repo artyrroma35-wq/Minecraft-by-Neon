@@ -83,10 +83,10 @@ export class SkySystem {
   private readonly shootingStarLines: THREE.LineSegments;
   private readonly cloudsInstanced: THREE.InstancedMesh;
   private readonly cloudData: CloudInstanceData[] = [];
-  private readonly cloudMat: THREE.MeshLambertNodeMaterial;
+  private readonly cloudMat: THREE.MeshBasicNodeMaterial;
   private readonly cloudVibrantUniform = uniform(1.0);
-  private readonly cloudSunColorUniform = uniform(new THREE.Color('#fff5dc'));
-  private readonly cloudUnderColorUniform = uniform(new THREE.Color('#9ec4f5'));
+  private readonly cloudSunColorUniform = uniform(new THREE.Color('#fff9ee'));
+  private readonly cloudUnderColorUniform = uniform(new THREE.Color('#c8dcf5'));
   private readonly cloudBaseColorUniform = uniform(new THREE.Color('#ffffff'));
 
   private readonly fog: THREE.Fog;
@@ -300,18 +300,15 @@ export class SkySystem {
     this.shootingStarLines.visible = false;
     this.group.add(this.shootingStarLines);
 
-    // Multi-tier drifting blocky clouds with TSL sunlit tops & underlit undersides
-    this.cloudMat = new THREE.MeshLambertNodeMaterial({
+    // Crisp authentic Minecraft voxel clouds (bright sunlit white tops, soft cool-blue undersides)
+    this.cloudMat = new THREE.MeshBasicNodeMaterial({
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
+      fog: true,
     });
-    const topMask = smoothstep(-0.35, 0.65, normalLocal.y);
+    const topMask = smoothstep(-0.4, 0.5, normalLocal.y);
     const cloudGrad = mix(this.cloudUnderColorUniform, this.cloudSunColorUniform, topMask);
-    this.cloudMat.colorNode = mix(
-      this.cloudBaseColorUniform.rgb,
-      this.cloudBaseColorUniform.rgb.mul(cloudGrad),
-      this.cloudVibrantUniform.mul(0.85),
-    );
+    this.cloudMat.colorNode = this.cloudBaseColorUniform.rgb.mul(cloudGrad);
 
     const unitCloudGeo = new THREE.BoxGeometry(1, 1, 1);
     this.cloudsInstanced = new THREE.InstancedMesh(unitCloudGeo, this.cloudMat, CLOUD_MAX);
@@ -610,12 +607,20 @@ export class SkySystem {
       (0.36 + daylight * (0.58 + this.vibrantStrength * 0.1)) *
       (1 - this.weatherBlend * (0.16 - this.snowMoodBlend * 0.08));
 
-    this.cloudSunColorUniform.value.copy(DAY_SUN).lerp(SUNSET_SUN, twilight * 0.72);
+    const cloudDayScale = 0.24 + daylight * 0.76;
+    this.cloudSunColorUniform.value
+      .copy(DAY_SUN)
+      .lerp(SUNSET_SUN, twilight * 0.65)
+      .multiplyScalar(cloudDayScale);
     this.cloudUnderColorUniform.value
-      .setRGB(0.68 + twilight * 0.28, 0.79 - twilight * 0.12, 0.96 - twilight * 0.22)
-      .lerp(CLOUD_RAIN, this.weatherBlend * 0.7);
+      .setRGB(
+        (0.76 + twilight * 0.16) * cloudDayScale,
+        (0.84 - twilight * 0.1) * cloudDayScale,
+        (0.95 - twilight * 0.16) * cloudDayScale,
+      )
+      .lerp(CLOUD_RAIN, this.weatherBlend * 0.6);
     _tmpWeatherCloud.copy(CLOUD_RAIN).lerp(CLOUD_SNOW, this.snowMoodBlend);
-    this.cloudBaseColorUniform.value.copy(CLOUD_CLEAR).lerp(_tmpWeatherCloud, this.weatherBlend * 0.85);
+    this.cloudBaseColorUniform.value.copy(CLOUD_CLEAR).lerp(_tmpWeatherCloud, this.weatherBlend * 0.75);
 
     const starOpacity = underwater
       ? 0

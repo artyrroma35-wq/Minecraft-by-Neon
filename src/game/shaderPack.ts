@@ -1,7 +1,7 @@
 import type { DimensionId, GraphicsQuality } from './dimensions';
 import type { BiomeType } from './world';
 
-export type ShaderMode = 'off' | 'standard' | 'vibrant' | 'neo';
+export type ShaderMode = 'off' | 'standard' | 'vibrant' | 'neo' | 'v2';
 
 export type BiomeAtmosphereKind =
   | 'fireflies'
@@ -13,7 +13,7 @@ export type BiomeAtmosphereKind =
 
 export interface ShaderPackInput {
   enabled: boolean;
-  /** Optional explicit tier: 'off' | 'standard' (BSL) | 'vibrant' (Шейдеры+ Vibrant Visuals) */
+  /** Optional explicit tier: 'off' | 'standard' (BSL) | 'vibrant' | 'neo' | 'v2' (Графика V2) */
   mode?: ShaderMode;
   quality: GraphicsQuality;
   dimension: DimensionId;
@@ -31,6 +31,8 @@ export interface ShaderPackRuntimeParams {
   mode: ShaderMode;
   vibrantStrength: number;
   neoStrength: number;
+  v2Strength: number;
+  pomDepth: number;
   bloomStrength: number;
   bloomThreshold: number;
   bloomRadius: number;
@@ -92,13 +94,14 @@ const QUALITY_BLOOM_SCALE: Record<GraphicsQuality, number> = {
   low: 0.72,
   medium: 0.88,
   high: 1.0,
-  ultra: 1.12,
+  ultra: 1.16,
 };
 
 export function cycleShaderMode(current: ShaderMode): ShaderMode {
   if (current === 'off') return 'standard';
   if (current === 'standard') return 'vibrant';
   if (current === 'vibrant') return 'neo';
+  if (current === 'neo') return 'v2';
   return 'off';
 }
 
@@ -111,7 +114,7 @@ function lerp(a: number, b: number, t: number): number {
 }
 
 /**
- * Computes calibrated BSL or Шейдеры+ (Minecraft Bedrock Vibrant Visuals) shader parameters.
+ * Computes calibrated BSL, Vibrant Visuals, Neo 2.0, or Graphics V2 Ultra PBR/POM shader parameters.
  * Pure & deterministic so it can be unit-tested without WebGL.
  */
 export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRuntimeParams {
@@ -125,6 +128,8 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
       mode: 'off',
       vibrantStrength: 0,
       neoStrength: 0,
+      v2Strength: 0,
+      pomDepth: 0,
       bloomStrength: 0,
       bloomThreshold: 1.0,
       bloomRadius: 0,
@@ -151,10 +156,21 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
     };
   }
 
-  const isNeo = effectiveMode === 'neo';
+  const isV2 = effectiveMode === 'v2';
+  const isNeo = effectiveMode === 'neo' || isV2;
   const isVibrant = effectiveMode === 'vibrant' || isNeo;
-  const vibrantStrength = isNeo ? 1.0 : effectiveMode === 'vibrant' ? 1.0 : 0.0;
+  const vibrantStrength = isVibrant ? 1.0 : 0.0;
   const neoStrength = isNeo ? 1.0 : 0.0;
+  const v2Strength = isV2 ? 1.0 : 0.0;
+  const pomDepth = isV2
+    ? input.quality === 'ultra_lite'
+      ? 0
+      : input.quality === 'low'
+        ? 0.018
+        : 0.036
+    : isNeo
+      ? 0.014
+      : 0;
   const daylight = clamp01(input.daylight);
   const twilight = clamp01(input.twilight);
   const weather = clamp01(input.weatherBlend);
@@ -166,7 +182,9 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
       mode: effectiveMode,
       vibrantStrength,
       neoStrength,
-      bloomStrength: (isNeo ? 0.78 : isVibrant ? 0.74 : 0.62) * qScale,
+      v2Strength,
+      pomDepth,
+      bloomStrength: (isV2 ? 0.86 : isNeo ? 0.78 : isVibrant ? 0.74 : 0.62) * qScale,
       bloomThreshold: isVibrant ? 0.72 : 0.78,
       bloomRadius: isVibrant ? 0.72 : 0.64,
       godRaysBaseStrength: 0,
@@ -198,9 +216,11 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
       mode: effectiveMode,
       vibrantStrength,
       neoStrength,
-      bloomStrength: (isNeo ? 0.82 : isVibrant ? 0.78 : 0.66) * qScale,
+      v2Strength,
+      pomDepth,
+      bloomStrength: (isV2 ? 0.90 : isNeo ? 0.82 : isVibrant ? 0.78 : 0.66) * qScale,
       bloomThreshold: isVibrant ? 0.70 : 0.76,
-      bloomRadius: isVibrant ? 0.74 : 0.68,
+      bloomRadius: isV2 ? 0.78 : isVibrant ? 0.74 : 0.68,
       godRaysBaseStrength: 0,
       godRaysDecay: 0.93,
       godRaysDensity: 0.8,
@@ -208,80 +228,82 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
       godRaysColor: [0.76, 0.46, 1.0],
       causticsIntensity: 0,
       underwaterGrade: 0,
-      emissiveBoost: isVibrant ? 2.5 : 2.2,
+      emissiveBoost: isV2 ? 2.75 : isVibrant ? 2.5 : 2.2,
       sunDiskHdrScale: 1.0,
       exposure: isVibrant ? 1.1 : 1.08,
       warmthTint: isVibrant ? [0.98, 0.94, 1.09] : [0.98, 0.96, 1.05],
-      vibrance: isVibrant ? 0.28 : 0.06,
-      contrast: isVibrant ? 1.09 : 1.02,
-      clarityStrength: isVibrant ? 0.22 : 0,
-      aerialScatter: isVibrant ? 0.48 : 0.12,
-      skyBounceStrength: isVibrant ? 0.34 : 0.08,
-      pixelSpecularStrength: isVibrant ? 0.85 : 0.22,
-      waterReflectionStrength: isVibrant ? 0.8 : 0.25,
+      vibrance: isV2 ? 0.34 : isVibrant ? 0.28 : 0.06,
+      contrast: isV2 ? 1.12 : isVibrant ? 1.09 : 1.02,
+      clarityStrength: isV2 ? 0.30 : isVibrant ? 0.22 : 0,
+      aerialScatter: isV2 ? 0.58 : isVibrant ? 0.48 : 0.12,
+      skyBounceStrength: isV2 ? 0.42 : isVibrant ? 0.34 : 0.08,
+      pixelSpecularStrength: isV2 ? 0.95 : isVibrant ? 0.85 : 0.22,
+      waterReflectionStrength: isV2 ? 0.88 : isVibrant ? 0.8 : 0.25,
       shadowTint: isVibrant ? [0.94, 0.9, 1.12] : [1, 1, 1],
       highlightTint: isVibrant ? [1.08, 0.96, 1.12] : [1, 1, 1],
     };
   }
 
-  // Overworld calibration: BSL standard vs Шейдеры+ (Minecraft Bedrock Vibrant Visuals)
+  // Overworld calibration: BSL standard vs Vibrant Visuals vs Neo 2.0 vs Graphics V2 Ultra PBR
   const nightFactor = clamp01(1 - daylight * 1.45);
   const clearSky = 1 - weather * 0.82;
 
-  // Selective HDR bloom: threshold 1.48 in bright daylight guarantees ONLY true HDR emitters
-  // (lanterns, torches, campfire, glowstone, lava, sun disk) bloom — never sunlit sand, snow, or water!
-  const baseBloom = (isVibrant ? lerp(0.28, 0.56, nightFactor) : lerp(0.32, 0.54, nightFactor)) + twilight * (isVibrant ? 0.10 : 0.08);
-  const bloomThreshold = isVibrant ? lerp(1.48, 0.96, nightFactor) : lerp(1.36, 0.88, nightFactor);
-  const bloomRadius = isVibrant
-    ? lerp(0.52, 0.68, Math.max(nightFactor, twilight))
-    : lerp(0.50, 0.64, Math.max(nightFactor, twilight));
+  // Selective HDR bloom: restrained in daylight so sunlit blocks stay crisp and realistic
+  const baseBloom = (isV2 ? lerp(0.22, 0.54, nightFactor) : isVibrant ? lerp(0.18, 0.48, nightFactor) : lerp(0.20, 0.46, nightFactor)) + twilight * (isV2 ? 0.12 : isVibrant ? 0.08 : 0.06);
+  const bloomThreshold = isV2 ? lerp(1.52, 0.92, nightFactor) : isVibrant ? lerp(1.56, 0.98, nightFactor) : lerp(1.44, 0.92, nightFactor);
+  const bloomRadius = isV2
+    ? lerp(0.58, 0.76, Math.max(nightFactor, twilight))
+    : isVibrant
+      ? lerp(0.52, 0.68, Math.max(nightFactor, twilight))
+      : lerp(0.50, 0.64, Math.max(nightFactor, twilight));
 
-  // Volumetric God Rays: dramatic amber-gold shafts at dawn/sunset, crisp subtle sunbeams during clear day
+  // Volumetric God Rays: dramatic amber-gold shafts at dawn/sunset, crisp luminous sunbeams during clear day
   const godRaysBaseStrength = input.underwater
     ? 0
-    : (twilight * (isVibrant ? 0.82 : 0.74) + daylight * (1 - twilight) * (isVibrant ? 0.24 : 0.22)) * clearSky;
+    : (twilight * (isV2 ? 0.94 : isVibrant ? 0.82 : 0.74) + daylight * (1 - twilight) * (isV2 ? 0.34 : isVibrant ? 0.24 : 0.22)) * clearSky;
 
-  // Rich amber-gold shafts at dawn/sunset, luminous warm sunlit shafts at midday
-  const godRaysColor: [number, number, number] = isVibrant
-    ? [1.0, lerp(0.90, 0.58, twilight), lerp(0.68, 0.22, twilight)]
-    : [1.0, lerp(0.92, 0.66, twilight), lerp(0.76, 0.32, twilight)];
+  const godRaysColor: [number, number, number] = isV2
+    ? [1.0, lerp(0.89, 0.54, twilight), lerp(0.62, 0.18, twilight)]
+    : isVibrant
+      ? [1.0, lerp(0.90, 0.58, twilight), lerp(0.68, 0.22, twilight)]
+      : [1.0, lerp(0.92, 0.66, twilight), lerp(0.76, 0.32, twilight)];
 
-  // Animated underwater sunlight caustics: richer vibrant turquoise refraction in Шейдеры+
+  // Animated underwater sunlight caustics
   const sunWaterLight = Math.max(0.24, daylight * 0.88 + twilight * 0.38) * (1 - weather * 0.42);
   const causticsIntensity = input.underwater
-    ? clamp01((isVibrant ? 1.0 : 0.95) * sunWaterLight + (isVibrant ? 0.28 : 0.22))
-    : clamp01((isVibrant ? 0.84 : 0.68) * sunWaterLight);
+    ? clamp01((isV2 ? 1.0 : isVibrant ? 1.0 : 0.95) * sunWaterLight + (isV2 ? 0.34 : isVibrant ? 0.28 : 0.22))
+    : clamp01((isV2 ? 0.96 : isVibrant ? 0.84 : 0.68) * sunWaterLight);
 
   const underwaterGrade = input.underwater ? 1.0 : 0.0;
 
-  // Vibrant Visuals split-toning: cool sky-blue shadows paired with warm sunlit golden highlights
+  // Cinematic split-toning: cool sky-blue shadows paired with warm golden sunlit highlights
   const warmthTint: [number, number, number] = input.underwater
     ? isVibrant
-      ? [0.78, 1.04, 1.14]
+      ? [0.76, 1.05, 1.16]
       : [0.84, 1.02, 1.1]
     : [
-        1.0 + twilight * (isVibrant ? 0.10 : 0.07) - nightFactor * 0.04,
-        1.0 + twilight * (isVibrant ? 0.02 : 0.01) - nightFactor * 0.01,
-        1.0 - twilight * (isVibrant ? 0.08 : 0.06) + nightFactor * (isVibrant ? 0.08 : 0.06),
+        1.0 + twilight * (isV2 ? 0.12 : isVibrant ? 0.10 : 0.07) - nightFactor * 0.04,
+        1.0 + twilight * (isV2 ? 0.025 : isVibrant ? 0.02 : 0.01) - nightFactor * 0.01,
+        1.0 - twilight * (isV2 ? 0.095 : isVibrant ? 0.08 : 0.06) + nightFactor * (isV2 ? 0.10 : isVibrant ? 0.08 : 0.06),
       ];
 
   const shadowTint: [number, number, number] = isVibrant
     ? input.underwater
-      ? [0.76, 0.96, 1.12]
+      ? [0.74, 0.96, 1.14]
       : [
-          lerp(0.90, 0.86, nightFactor) + twilight * 0.08,
-          lerp(0.96, 0.93, nightFactor) - twilight * 0.03,
-          lerp(1.10, 1.15, nightFactor) - twilight * 0.03,
+          lerp(isV2 ? 0.88 : 0.90, 0.84, nightFactor) + twilight * 0.08,
+          lerp(isV2 ? 0.95 : 0.96, 0.92, nightFactor) - twilight * 0.03,
+          lerp(isV2 ? 1.14 : 1.10, 1.18, nightFactor) - twilight * 0.03,
         ]
     : [1, 1, 1];
 
   const highlightTint: [number, number, number] = isVibrant
     ? input.underwater
-      ? [0.88, 1.08, 1.12]
+      ? [0.88, 1.08, 1.14]
       : [
-          lerp(1.06, 0.96, nightFactor) + twilight * 0.10,
-          lerp(1.02, 0.99, nightFactor) - twilight * 0.03,
-          lerp(0.93, 1.08, nightFactor) - twilight * 0.10,
+          lerp(isV2 ? 1.09 : 1.06, 0.96, nightFactor) + twilight * 0.12,
+          lerp(isV2 ? 1.03 : 1.02, 0.99, nightFactor) - twilight * 0.03,
+          lerp(isV2 ? 0.91 : 0.93, 1.08, nightFactor) - twilight * 0.12,
         ]
     : [1, 1, 1];
 
@@ -290,51 +312,63 @@ export function computeShaderPackParams(input: ShaderPackInput): ShaderPackRunti
     mode: effectiveMode,
     vibrantStrength,
     neoStrength,
-    bloomStrength: baseBloom * (isNeo ? 1.06 : 1.0) * qScale,
-    bloomThreshold: isNeo ? Math.max(bloomThreshold, lerp(1.52, 0.94, nightFactor)) : bloomThreshold,
-    bloomRadius: isNeo ? bloomRadius + 0.04 : bloomRadius,
-    godRaysBaseStrength: isNeo ? Math.min(0.95, godRaysBaseStrength * 1.15) : godRaysBaseStrength,
-    godRaysDecay: lerp(0.942, 0.958, twilight),
-    godRaysDensity: lerp(0.86, 0.94, twilight),
-    godRaysWeight: lerp(isVibrant ? 0.24 : 0.22, isVibrant ? 0.34 : 0.30, twilight),
+    v2Strength,
+    pomDepth,
+    bloomStrength: baseBloom * (isV2 ? 1.14 : isNeo ? 1.06 : 1.0) * qScale,
+    bloomThreshold: isV2 ? bloomThreshold : isNeo ? Math.max(bloomThreshold, lerp(1.52, 0.94, nightFactor)) : bloomThreshold,
+    bloomRadius: isV2 ? bloomRadius : isNeo ? bloomRadius + 0.04 : bloomRadius,
+    godRaysBaseStrength: isV2 ? Math.min(1.0, godRaysBaseStrength * 1.24) : isNeo ? Math.min(0.95, godRaysBaseStrength * 1.15) : godRaysBaseStrength,
+    godRaysDecay: lerp(0.944, 0.962, twilight),
+    godRaysDensity: lerp(0.88, 0.95, twilight),
+    godRaysWeight: lerp(isV2 ? 0.28 : isVibrant ? 0.24 : 0.22, isV2 ? 0.38 : isVibrant ? 0.34 : 0.30, twilight),
     godRaysColor,
-    causticsIntensity: isNeo ? Math.min(1.0, causticsIntensity * 1.08) : causticsIntensity,
+    causticsIntensity: isV2 ? Math.min(1.0, causticsIntensity * 1.14) : isNeo ? Math.min(1.0, causticsIntensity * 1.08) : causticsIntensity,
     underwaterGrade,
-    emissiveBoost: isNeo
-      ? lerp(2.25, 2.75, nightFactor)
-      : isVibrant
-        ? lerp(2.1, 2.55, nightFactor)
-        : lerp(1.9, 2.25, nightFactor),
-    sunDiskHdrScale: isNeo ? lerp(2.45, 3.0, twilight) : isVibrant ? lerp(2.35, 2.85, twilight) : lerp(2.25, 2.75, twilight),
+    emissiveBoost: isV2
+      ? lerp(2.45, 3.0, nightFactor)
+      : isNeo
+        ? lerp(2.25, 2.75, nightFactor)
+        : isVibrant
+          ? lerp(2.1, 2.55, nightFactor)
+          : lerp(1.9, 2.25, nightFactor),
+    sunDiskHdrScale: isV2 ? lerp(2.7, 3.3, twilight) : isNeo ? lerp(2.45, 3.0, twilight) : isVibrant ? lerp(2.35, 2.85, twilight) : lerp(2.25, 2.75, twilight),
     exposure: input.underwater
       ? isVibrant
-        ? 1.04
-        : 1.02
-      : isNeo
-        ? lerp(1.04, 1.02, nightFactor)
-        : isVibrant
-          ? lerp(1.03, 1.01, nightFactor)
-          : lerp(1.05, 1.02, nightFactor),
+        ? 1.0
+        : 0.98
+      : isV2
+        ? lerp(0.99, 0.97, nightFactor)
+        : isNeo
+          ? lerp(0.98, 0.96, nightFactor)
+          : isVibrant
+            ? lerp(0.98, 0.96, nightFactor)
+            : lerp(1.0, 0.98, nightFactor),
     warmthTint,
-    vibrance: isNeo
+    vibrance: isV2
       ? input.underwater
-        ? 0.31
-        : lerp(0.39, 0.27, weather)
-      : isVibrant
+        ? 0.18
+        : lerp(0.14, 0.08, weather)
+      : isNeo
         ? input.underwater
-          ? 0.28
-          : lerp(0.36, 0.24, weather)
-        : 0.06,
-    contrast: isNeo ? lerp(1.13, 1.06, weather) : isVibrant ? lerp(1.11, 1.05, weather) : 1.02,
-    clarityStrength: isNeo ? 0.28 : isVibrant ? 0.24 : 0,
-    aerialScatter: isNeo
-      ? lerp(0.54, 0.40, nightFactor) * (1 - weather * 0.28)
-      : isVibrant
-        ? lerp(0.46, 0.34, nightFactor) * (1 - weather * 0.3)
-        : 0.12,
-    skyBounceStrength: isNeo ? lerp(0.50, 0.34, nightFactor) : isVibrant ? lerp(0.44, 0.28, nightFactor) : 0.12,
-    pixelSpecularStrength: isNeo ? lerp(0.94, 0.58, nightFactor) : isVibrant ? lerp(0.88, 0.52, nightFactor) : 0.22,
-    waterReflectionStrength: isNeo ? lerp(0.96, 0.74, weather) : isVibrant ? lerp(0.92, 0.68, weather) : 0.28,
+          ? 0.16
+          : lerp(0.12, 0.06, weather)
+        : isVibrant
+          ? input.underwater
+            ? 0.14
+            : lerp(0.10, 0.05, weather)
+          : 0.04,
+    contrast: isV2 ? lerp(1.06, 1.03, weather) : isNeo ? lerp(1.05, 1.02, weather) : isVibrant ? lerp(1.04, 1.02, weather) : 1.01,
+    clarityStrength: isV2 ? 0.24 : isNeo ? 0.20 : isVibrant ? 0.16 : 0,
+    aerialScatter: isV2
+      ? lerp(0.68, 0.46, nightFactor) * (1 - weather * 0.24)
+      : isNeo
+        ? lerp(0.54, 0.40, nightFactor) * (1 - weather * 0.28)
+        : isVibrant
+          ? lerp(0.46, 0.34, nightFactor) * (1 - weather * 0.3)
+          : 0.12,
+    skyBounceStrength: isV2 ? lerp(0.62, 0.40, nightFactor) : isNeo ? lerp(0.50, 0.34, nightFactor) : isVibrant ? lerp(0.44, 0.28, nightFactor) : 0.12,
+    pixelSpecularStrength: isV2 ? lerp(1.05, 0.64, nightFactor) : isNeo ? lerp(0.94, 0.58, nightFactor) : isVibrant ? lerp(0.88, 0.52, nightFactor) : 0.22,
+    waterReflectionStrength: isV2 ? lerp(0.98, 0.78, weather) : isNeo ? lerp(0.96, 0.74, weather) : isVibrant ? lerp(0.92, 0.68, weather) : 0.28,
     shadowTint,
     highlightTint,
   };
@@ -381,18 +415,15 @@ export function selectBiomeAtmosphere(
   if (underwater) return 'underwater_motes';
   if (weatherBlend >= 0.65) return 'none';
 
-  // Night & late twilight bring glowing fireflies in verdant/wooded/wetland biomes
-  if (daylight < 0.38) {
+  // Night & late twilight bring subtle fireflies in verdant/wooded/wetland biomes
+  if (daylight < 0.34) {
     if (biome === 'Desert' || biome === 'Snowy Peaks') {
       return 'none';
     }
     return 'fireflies';
   }
 
-  // Sunlit Overworld air carries warm floating golden dust motes
-  if (weatherBlend < 0.5) {
-    return 'sun_motes';
-  }
+  // Keep clear Overworld daylight crisp and clean without artificial floating bokeh dots
   return 'none';
 }
 

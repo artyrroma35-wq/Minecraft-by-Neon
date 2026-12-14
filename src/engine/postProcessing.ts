@@ -46,6 +46,7 @@ export class ShaderPostPipeline {
 
   private readonly uSunScreenPos = uniform(new THREE.Vector2(0.5, 0.5));
   private readonly uVibrantStrength = uniform(1.0);
+  private readonly uV2Strength = uniform(1.0);
   private readonly uGodRaysStrength = uniform(0.0);
   private readonly uGodRaysColor = uniform(new THREE.Color(1.0, 0.78, 0.45));
   private readonly uWarmthTint = uniform(new THREE.Vector3(1.0, 1.0, 1.0));
@@ -78,16 +79,29 @@ export class ShaderPostPipeline {
     try {
       const scenePass = pass(this.scene, this.camera);
       const scenePassColor = scenePass.getTextureNode('output');
-      const bloomPass = bloom(scenePassColor, 0.34, 1.08, 0.54);
+      const bloomPass = bloom(scenePassColor, 0.36, 1.06, 0.58);
       this.bloomNode = bloomPass;
 
       let col = scenePassColor.rgb.add(bloomPass.rgb);
 
-      // Sun atmospheric scatter halo
-      const sunDist = length(sub(screenUV, this.uSunScreenPos));
-      const tightCorona = exp(sunDist.mul(-6.2)).mul(this.uVibrantStrength.mul(0.1).add(0.2));
-      const wideScatter = exp(sunDist.mul(-2.3)).mul(this.uVibrantStrength.mul(0.05).add(0.05));
-      col = col.add(this.uGodRaysColor.mul(tightCorona.add(wideScatter)).mul(this.uGodRaysStrength));
+      // Graphics V2 Sun Atmospheric Scatter Halo + Radial Volumetric Rays + Anamorphic Sun Streak
+      const sunDelta = sub(screenUV, this.uSunScreenPos);
+      const sunDist = length(sunDelta);
+      const tightCorona = exp(sunDist.mul(-6.2)).mul(this.uVibrantStrength.mul(0.12).add(0.22));
+      const wideScatter = exp(sunDist.mul(-2.1)).mul(this.uVibrantStrength.mul(0.06).add(0.06));
+      const rayAngle = sin(sunDelta.x.mul(18.0).sub(sunDelta.y.mul(11.0)).add(this.uTime.mul(0.22)))
+        .mul(0.5)
+        .add(0.5);
+      const rayShafts = exp(sunDist.mul(-2.9)).mul(pow(rayAngle, 2.4)).mul(this.uV2Strength).mul(0.22);
+      const anamorphicStreak = exp(sunDelta.y.mul(sunDelta.y).mul(-420.0))
+        .mul(exp(sunDelta.x.mul(sunDelta.x).mul(-12.0)))
+        .mul(this.uV2Strength)
+        .mul(0.24);
+      col = col.add(
+        this.uGodRaysColor
+          .mul(tightCorona.add(wideScatter).add(rayShafts).add(anamorphicStreak))
+          .mul(this.uGodRaysStrength),
+      );
 
       // Underwater volumetric depth tint & shimmering surface light curtains
       const depthGrad = clamp(float(1.0).sub(screenUV.y), 0.0, 1.0);
@@ -108,8 +122,8 @@ export class ShaderPostPipeline {
       const lumaPre = dot(max(col, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
       const shadowW = smoothstep(0.55, 0.04, lumaPre);
       const highW = smoothstep(0.36, 0.96, lumaPre);
-      const splitTone = mix(vec3(1.0), this.uShadowTint, shadowW.mul(0.82)).mul(
-        mix(vec3(1.0), this.uHighlightTint, highW.mul(0.68)),
+      const splitTone = mix(vec3(1.0), this.uShadowTint, shadowW.mul(0.84)).mul(
+        mix(vec3(1.0), this.uHighlightTint, highW.mul(0.72)),
       );
       col = col.mul(mix(vec3(1.0), splitTone, this.uVibrantStrength));
 
@@ -126,7 +140,7 @@ export class ShaderPostPipeline {
       col = col.sub(vec3(0.38)).mul(this.uContrast).add(vec3(0.38));
       col = col.mul(this.uWarmthTint);
       const centered = screenUV.sub(vec2(0.5, 0.5));
-      const vig = clamp(float(1.0).sub(dot(centered, centered).mul(this.uUnderwater.mul(0.32).add(0.22))), 0.74, 1.0);
+      const vig = clamp(float(1.0).sub(dot(centered, centered).mul(this.uUnderwater.mul(0.32).add(0.20))), 0.76, 1.0);
       col = max(col.mul(vig), vec3(0.0));
 
       const pipeline = new THREE.RenderPipeline(this.renderer);
@@ -173,6 +187,7 @@ export class ShaderPostPipeline {
 
     this.uSunScreenPos.value.set(sunScreenX, sunScreenY);
     this.uVibrantStrength.value = params.vibrantStrength;
+    this.uV2Strength.value = params.v2Strength;
     this.uGodRaysStrength.value = godRaysStrength;
     this.uGodRaysColor.value.setRGB(
       params.godRaysColor[0],

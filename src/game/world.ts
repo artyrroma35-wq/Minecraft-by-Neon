@@ -1386,8 +1386,8 @@ export class VoxelWorld {
       blocks[blockIndex(lx, y, lz)] = id;
     };
 
-    // 1. Cozy Explorer Starter Cabin in chunk (-1, -1), clearly visible from spawn!
-    if (cx === -1 && cz === -1) {
+    // 1. Explorer Wooden Cabin in chunk (-3, 2) — natural exploration landmark southwest of spawn
+    if (cx === -3 && cz === 2) {
       const baseY = Math.max(SEA_LEVEL + 2, heights[8 * CHUNK_SIZE + 8]);
       const x0 = 5;
       const z0 = 5;
@@ -1464,8 +1464,8 @@ export class VoxelWorld {
       return;
     }
 
-    // 1b. Village Trading Post in chunk (1, -1) — Hay bales, Farm plot, Lanterns & Villager spawn!
-    if (cx === 1 && cz === -1) {
+    // 1b. Village Trading Post in chunk (3, -2) — Hay bales, Farm plot, Lanterns & Villager spawn
+    if (cx === 3 && cz === -2) {
       const baseY = Math.max(SEA_LEVEL + 2, heights[7 * CHUNK_SIZE + 8]);
       const x0 = 5;
       const z0 = 5;
@@ -1479,7 +1479,7 @@ export class VoxelWorld {
           }
         }
       }
-      // Open-front Market Trading Stall with Wool awning & Lanterns
+      // Authentic timber village post with Spruce beams & Oak plank roof
       for (let dy = 1; dy <= 3; dy++) {
         setLocal(x0, baseY + dy, z0, BlockId.SpruceLog);
         setLocal(x0 + 5, baseY + dy, z0, BlockId.SpruceLog);
@@ -1491,7 +1491,8 @@ export class VoxelWorld {
       }
       for (let dz = 0; dz < 6; dz++) {
         for (let dx = 0; dx < 6; dx++) {
-          setLocal(x0 + dx, baseY + 4, z0 + dz, (dx + dz) % 2 === 0 ? BlockId.WoolRed : BlockId.WoolWhite);
+          const isBorder = dx === 0 || dx === 5 || dz === 0 || dz === 5;
+          setLocal(x0 + dx, baseY + 4, z0 + dz, isBorder ? BlockId.SpruceLog : BlockId.OakPlanks);
         }
       }
       // Counter, Hay Bales, Lanterns, and Emerald display block
@@ -1523,8 +1524,8 @@ export class VoxelWorld {
       return;
     }
 
-    // 1c. Ruined Nether Portal landmark in chunk (0, -2) — North of spawn!
-    if (cx === 0 && cz === -2) {
+    // 1c. Ruined Nether Portal landmark in chunk (-2, -4) — discoverable north of spawn
+    if (cx === -2 && cz === -4) {
       const baseY = Math.max(SEA_LEVEL + 2, heights[8 * CHUNK_SIZE + 8]);
       // Netherrack corruption pad
       for (let dz = 5; dz <= 11; dz++) {
@@ -1720,10 +1721,10 @@ export class VoxelWorld {
       return;
     }
 
-    // 2. Procedural Outer Landmarks (Desert Sandstone Pyramid / Stone Watchtower Ruins)
-    if (Math.abs(cx) <= 1 && Math.abs(cz) <= 1) return;
+    // 2. Procedural Outer Landmarks (Desert Sandstone Pyramid / Stone Watchtower Ruins — naturally sparse)
+    if (Math.abs(cx) <= 2 && Math.abs(cz) <= 2) return;
     const structHash = this.detailNoise.coordHash(cx * 17 + 3, 91, cz * 19 - 7);
-    if (structHash < 0.84) return;
+    if (structHash < 0.94) return;
 
     const centerIdx = 8 * CHUNK_SIZE + 8;
     const baseY = heights[centerIdx];

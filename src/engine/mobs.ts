@@ -3,9 +3,28 @@ import { BlockId, isBlockSolid } from '../game/blocks';
 import { canBreedMobWithItem } from '../game/farming';
 import { canHostileSpawnAtLight, sampleWorldBlockLight } from '../game/lighting';
 import { createMobAnimState, MobAnimState, stepMobAnimation } from '../game/mobAnimation';
+import {
+  accumulateMobSeparation,
+  computeEyeContactPitch,
+  computePanicFleeYaw,
+  computeRangedStrafeVelocityInto,
+  isStepSafeForMob,
+  type MobVec2,
+} from '../game/mobAi';
 import { VoxelWorld } from '../game/world';
 import { findEndermanTeleportTarget, isPlayerLookingAtEnderman } from '../game/endDimension';
 import { createPixelSkinNormalTexture, createPixelSkinTexture, PixelSkinStyle } from './textures';
+import { MOB_GLB_MODEL_MAP, type MinecraftGlbModelId } from '../game/ultraAssets';
+import type { ArticulatedMobGlbRig } from './systems/ultraModels';
+
+// Zero-GC scratch vectors for per-frame mob AI steering
+const _mobStrafeVel: MobVec2 = { x: 0, z: 0 };
+const _mobSepVel: MobVec2 = { x: 0, z: 0 };
+
+export interface MobVoxelProvider {
+  isEnabled(): boolean;
+  buildArticulatedMobGlb(modelId: MinecraftGlbModelId): ArticulatedMobGlbRig | null;
+}
 
 export type MobKind =
   | 'pig'
@@ -53,6 +72,11 @@ export interface MobEntity {
   wanderTimer: number;
   wanderYaw: number;
   moving: boolean;
+  panicTimer: number;
+  panicTurnTimer: number;
+  panicYaw: number;
+  strafeSign: number;
+  strafeFlipTimer: number;
   hitFlashTimer: number;
   attackCooldown: number;
   telegraphTimer: number;
@@ -73,6 +97,7 @@ export interface MobEntity {
   baseMaterials: THREE.Material[];
   tintState: number;
   shadowDisc: THREE.Mesh;
+  glbRig?: ArticulatedMobGlbRig | null;
 }
 
 export interface MobArrowShot {
@@ -1112,6 +1137,7 @@ function buildMobMesh(kind: MobKind, variantIdx = 0): {
 export class MobManager {
   readonly mobs: MobEntity[] = [];
   private readonly scene: THREE.Scene;
+  private voxelProvider: MobVoxelProvider | null = null;
   private animFrameTick = 0;
   private readonly updateResult: MobUpdateResult = {
     playerDamage: 0,
@@ -1125,6 +1151,45 @@ export class MobManager {
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
+  }
+
+  setVoxelProvider(provider: MobVoxelProvider): void {
+    this.voxelProvider = provider;
+    this.syncVoxelModels();
+  }
+
+  syncVoxelModels(): void {
+    for (const mob of this.mobs) {
+      this.applyVoxelOverrideToMob(mob);
+    }
+  }
+
+  private applyVoxelOverrideToMob(mob: MobEntity): void {
+    const provider = this.voxelProvider;
+    const mappedId = MOB_GLB_MODEL_MAP[mob.kind];
+    const shouldUseGlb = Boolean(provider && provider.isEnabled() && mappedId);
+
+    if (!shouldUseGlb) {
+      if (mob.glbRig) {
+        mob.mesh.remove(mob.glbRig.root);
+        mob.glbRig = null;
+      }
+      mob.bodyRoot.visible = true;
+      if (mob.collarMesh) mob.collarMesh.visible = mob.tamed;
+      if (mob.saddleMesh) mob.saddleMesh.visible = mob.tamed;
+      return;
+    }
+
+    if (mob.glbRig || !mappedId || !provider) return;
+    const rig = provider.buildArticulatedMobGlb(mappedId);
+    if (!rig) return;
+
+    if (rig.collar) rig.collar.visible = mob.tamed;
+    if (rig.saddle) rig.saddle.visible = mob.tamed;
+
+    mob.bodyRoot.visible = false;
+    mob.mesh.add(rig.root);
+    mob.glbRig = rig;
   }
 
   spawnMob(kind: MobKind, x: number, y: number, z: number, opts?: { isBaby?: boolean; tamed?: boolean }): MobEntity {
@@ -1216,6 +1281,11 @@ export class MobManager {
       wanderTimer: 1 + Math.random() * 4,
       wanderYaw: initialYaw,
       moving: Math.random() > 0.35,
+      panicTimer: 0,
+      panicTurnTimer: 0,
+      panicYaw: initialYaw,
+      strafeSign: Math.random() < 0.5 ? 1 : -1,
+      strafeFlipTimer: 1.8 + Math.random() * 2.4,
       hitFlashTimer: 0,
       attackCooldown: 0,
       telegraphTimer: 0,
@@ -1237,15 +1307,35 @@ export class MobManager {
       tintState: TINT_NONE,
       shadowDisc,
     };
+    this.applyVoxelOverrideToMob(mob);
     this.mobs.push(mob);
     return mob;
   }
 
   spawnInitialPassiveMobs(world: VoxelWorld, centerX: number, centerZ: number): void {
-    const kinds: MobKind[] = ['horse', 'pig', 'sheep', 'horse', 'cow', 'chicken', 'wolf', 'sheep', 'chicken', 'cow'];
+    // Showcase authentic 100x Minecraft GLB passive mobs right across the sunny spawn meadow ahead (-Z)
+    const scenicMeadow: Array<{ kind: MobKind; dx: number; dz: number }> = [
+      { kind: 'sheep', dx: -1.8, dz: -8.5 },
+      { kind: 'pig', dx: 1.6, dz: -7.8 },
+      { kind: 'cow', dx: 4.5, dz: -9.6 },
+      { kind: 'horse', dx: -4.8, dz: -10.4 },
+      { kind: 'chicken', dx: 0.4, dz: -6.4 },
+      { kind: 'wolf', dx: -3.2, dz: -7.6 },
+    ];
+    for (const spot of scenicMeadow) {
+      const mx = Math.floor(centerX + spot.dx);
+      const mz = Math.floor(centerZ + spot.dz);
+      const topY = world.findHighestSolidY(mx, mz);
+      const topBlock = world.getBlock(mx, topY, mz);
+      if (topBlock !== BlockId.Water && topBlock !== BlockId.Lava && topY > 12) {
+        this.spawnMob(spot.kind, mx + 0.5, topY + 1, mz + 0.5);
+      }
+    }
+
+    const kinds: MobKind[] = ['horse', 'pig', 'sheep', 'cow', 'chicken', 'wolf', 'sheep', 'cow'];
     for (let i = 0; i < kinds.length; i++) {
-      const angle = (i / kinds.length) * Math.PI * 2 + 0.35;
-      const dist = kinds[i] === 'horse' ? 8 + (i % 2) * 4 : 10 + (i % 3) * 5;
+      const angle = (i / kinds.length) * Math.PI * 2 + 0.55;
+      const dist = kinds[i] === 'horse' ? 12 + (i % 2) * 4 : 13 + (i % 3) * 5;
       const mx = Math.floor(centerX + Math.cos(angle) * dist);
       const mz = Math.floor(centerZ + Math.sin(angle) * dist);
       const topY = world.findHighestSolidY(mx, mz);
@@ -1317,6 +1407,7 @@ export class MobManager {
         mob.tamed = true;
         mob.hp = mob.maxHp;
         if (mob.collarMesh) mob.collarMesh.visible = true;
+        if (mob.glbRig?.collar) mob.glbRig.collar.visible = true;
         return { outcome: 'tamed', consumed: true };
       }
       if (mob.tamed && (heldItemId === BlockId.RawBeef || heldItemId === BlockId.RawPorkchop || heldItemId === BlockId.RawChicken)) {
@@ -1342,6 +1433,12 @@ export class MobManager {
     if (mob.kind === 'enderman' || mob.kind === 'piglin') {
       mob.angry = true;
       mob.hostile = true;
+    } else if (!mob.hostile && !mob.tamed) {
+      // Authentic Minecraft passive mob hurt panic-sprint!
+      mob.panicTimer = 3.6;
+      mob.panicTurnTimer = 0.7;
+      mob.panicYaw = computePanicFleeYaw(mob.x, mob.z, fromX, fromZ, (Math.random() - 0.5) * 0.45);
+      mob.moving = true;
     }
 
     const dx = mob.x - fromX;
@@ -1526,6 +1623,15 @@ export class MobManager {
         for (let li = 0; li < m.legs.length; li++) {
           m.legs[li].rotation.x = pose.legAngles[li] ?? 0;
         }
+        if (m.glbRig) {
+          m.glbRig.bodyRoot.position.y = pose.bodyBobY;
+          m.glbRig.bodyRoot.rotation.z = pose.bodyRollZ;
+          if (m.glbRig.headPivot) m.glbRig.headPivot.rotation.x = m.headPivot.rotation.x;
+          if (m.glbRig.saddle) m.glbRig.saddle.visible = m.tamed;
+          for (let li = 0; li < m.glbRig.legs.length; li++) {
+            m.glbRig.legs[li].rotation.x = pose.legAngles[li] ?? 0;
+          }
+        }
         continue;
       }
 
@@ -1557,6 +1663,11 @@ export class MobManager {
         m.shadowDisc.visible = nearShadow;
         for (let bi = 0; bi < m.bodyMeshes.length; bi++) {
           m.bodyMeshes[bi].castShadow = nearShadow;
+        }
+        if (m.glbRig) {
+          for (let bi = 0; bi < m.glbRig.meshes.length; bi++) {
+            m.glbRig.meshes[bi].castShadow = nearShadow;
+          }
         }
       }
 
@@ -1732,16 +1843,14 @@ export class MobManager {
             targetVz = (dz / dist) * 2.5;
           }
         } else if (m.kind === 'skeleton') {
-          if (dist > 9) {
-            targetVx = (dx / dist) * 2.6;
-            targetVz = (dz / dist) * 2.6;
-          } else if (dist < 5) {
-            targetVx = -(dx / dist) * 2.1;
-            targetVz = -(dz / dist) * 2.1;
-          } else {
-            targetVx = (-dz / dist) * 1.8;
-            targetVz = (dx / dist) * 1.8;
+          m.strafeFlipTimer -= dt;
+          if (m.strafeFlipTimer <= 0) {
+            m.strafeFlipTimer = 1.6 + Math.random() * 2.2;
+            m.strafeSign = -m.strafeSign;
           }
+          computeRangedStrafeVelocityInto(_mobStrafeVel, dx, dz, dist, 5.2, 9.5, 2.65, 2.15, 1.95, m.strafeSign);
+          targetVx = _mobStrafeVel.x;
+          targetVz = _mobStrafeVel.z;
           if (dist < 14 && m.attackCooldown <= 0) {
             m.telegraphTimer += dt;
             if (m.telegraphTimer >= 0.65) {
@@ -1782,16 +1891,25 @@ export class MobManager {
         } else if (m.kind === 'blaze' || m.kind === 'wither_boss') {
           const isBoss = m.kind === 'wither_boss';
           const idealDist = isBoss ? 11 : 8;
-          if (dist > idealDist + 3) {
-            targetVx = (dx / dist) * (isBoss ? 3.2 : 2.6);
-            targetVz = (dz / dist) * (isBoss ? 3.2 : 2.6);
-          } else if (dist < idealDist - 3) {
-            targetVx = -(dx / dist) * 2.0;
-            targetVz = -(dz / dist) * 2.0;
-          } else {
-            targetVx = (-dz / dist) * 2.2;
-            targetVz = (dx / dist) * 2.2;
+          m.strafeFlipTimer -= dt;
+          if (m.strafeFlipTimer <= 0) {
+            m.strafeFlipTimer = 2.0 + Math.random() * 2.4;
+            m.strafeSign = -m.strafeSign;
           }
+          computeRangedStrafeVelocityInto(
+            _mobStrafeVel,
+            dx,
+            dz,
+            dist,
+            idealDist - 3,
+            idealDist + 3,
+            isBoss ? 3.2 : 2.6,
+            2.0,
+            2.2,
+            m.strafeSign,
+          );
+          targetVx = _mobStrafeVel.x;
+          targetVz = _mobStrafeVel.z;
           if (dist < (isBoss ? 26 : 18) && m.attackCooldown <= 0) {
             m.telegraphTimer += dt;
             if (m.telegraphTimer >= (isBoss ? 0.55 : 0.7)) {
@@ -1872,16 +1990,14 @@ export class MobManager {
           }
         } else if (m.kind === 'pillager' || m.kind === 'evoker') {
           const isEvoker = m.kind === 'evoker';
-          if (dist > 11) {
-            targetVx = (dx / dist) * 2.7;
-            targetVz = (dz / dist) * 2.7;
-          } else if (dist < 5) {
-            targetVx = -(dx / dist) * 2.0;
-            targetVz = -(dz / dist) * 2.0;
-          } else {
-            targetVx = (-dz / dist) * 1.8;
-            targetVz = (dx / dist) * 1.8;
+          m.strafeFlipTimer -= dt;
+          if (m.strafeFlipTimer <= 0) {
+            m.strafeFlipTimer = 1.8 + Math.random() * 2.2;
+            m.strafeSign = -m.strafeSign;
           }
+          computeRangedStrafeVelocityInto(_mobStrafeVel, dx, dz, dist, 5.2, 11.0, 2.75, 2.05, 1.9, m.strafeSign);
+          targetVx = _mobStrafeVel.x;
+          targetVz = _mobStrafeVel.z;
           if (dist < 18 && m.attackCooldown <= 0) {
             m.telegraphTimer += dt;
             if (m.telegraphTimer >= 0.7) {
@@ -1930,30 +2046,67 @@ export class MobManager {
       } else {
         m.telegraphTimer = 0;
         if (!m.isBaby && m.kind !== 'wither_boss' && m.kind !== 'warden') m.mesh.scale.set(1, 1, 1);
-        m.wanderTimer -= dt;
-        if (m.wanderTimer <= 0) {
-          m.wanderTimer = 2 + Math.random() * 4.5;
-          m.moving = Math.random() > 0.32;
-          m.wanderYaw = Math.random() * Math.PI * 2;
-        }
-        if (m.moving) {
-          m.yaw = m.wanderYaw;
-          const speed =
-            m.kind === 'dolphin'
-              ? 3.2
+
+        if (m.panicTimer > 0) {
+          // Authentic Minecraft passive mob hurt panic-flee with erratic zig-zag evasion!
+          m.panicTimer = Math.max(0, m.panicTimer - dt);
+          m.panicTurnTimer -= dt;
+          if (m.panicTurnTimer <= 0) {
+            m.panicTurnTimer = 0.55 + Math.random() * 0.45;
+            m.panicYaw += (Math.random() - 0.5) * 1.25;
+          }
+          m.yaw = m.panicYaw;
+          const panicSpeed =
+            m.kind === 'horse'
+              ? 4.6
               : m.kind === 'chicken'
-                ? 1.55
+                ? 3.1
                 : m.kind === 'wolf'
-                  ? 1.8
-                  : m.kind === 'pig'
-                    ? 1.45
-                    : 1.2;
-          targetVx = Math.sin(m.yaw) * speed;
-          targetVz = Math.cos(m.yaw) * speed;
+                  ? 3.8
+                  : 3.35;
+          targetVx = Math.sin(m.yaw) * panicSpeed;
+          targetVz = Math.cos(m.yaw) * panicSpeed;
+        } else {
+          m.wanderTimer -= dt;
+          if (m.wanderTimer <= 0) {
+            m.wanderTimer = 2 + Math.random() * 4.5;
+            m.moving = Math.random() > 0.32;
+            m.wanderYaw = Math.random() * Math.PI * 2;
+          }
+          if (m.moving) {
+            m.yaw = m.wanderYaw;
+            const speed =
+              m.kind === 'dolphin'
+                ? 3.2
+                : m.kind === 'chicken'
+                  ? 1.55
+                  : m.kind === 'wolf'
+                    ? 1.8
+                    : m.kind === 'pig'
+                      ? 1.45
+                      : 1.2;
+            targetVx = Math.sin(m.yaw) * speed;
+            targetVz = Math.cos(m.yaw) * speed;
+          }
         }
       }
 
       const isHovering = m.kind === 'blaze' || m.kind === 'wither_boss' || m.kind === 'dolphin' || m.kind === 'guardian';
+
+      // Herd & pack soft separation so mobs spread out organically instead of overlapping on one block
+      if (!isHovering && this.mobs.length > 1) {
+        _mobSepVel.x = 0;
+        _mobSepVel.z = 0;
+        for (let oi = 0; oi < this.mobs.length; oi++) {
+          if (oi === i) continue;
+          const other = this.mobs[oi];
+          if (other.dead || other.dyingTimer > 0 || Math.abs(other.y - m.y) > 1.5) continue;
+          accumulateMobSeparation(_mobSepVel, m.x, m.z, other.x, other.z, 1.05, 1.85);
+        }
+        targetVx += _mobSepVel.x;
+        targetVz += _mobSepVel.z;
+      }
+
       const blend = 1 - Math.exp(-8 * dt);
       m.vx += (targetVx - m.vx) * blend;
       m.vz += (targetVz - m.vz) * blend;
@@ -1969,29 +2122,44 @@ export class MobManager {
 
       const nx = m.x + m.vx * dt;
       const nz = m.z + m.vz * dt;
-      const blocked =
-        !isHovering &&
-        (isBlockSolid(world.getBlock(Math.floor(nx), Math.floor(m.y + 0.2), Math.floor(nz))) ||
-          world.getBlock(Math.floor(nx), Math.floor(m.y - 0.1), Math.floor(nz)) === BlockId.Water ||
-          world.getBlock(Math.floor(nx), Math.floor(m.y - 0.1), Math.floor(nz)) === BlockId.Lava);
+      const maxSafeDrop = m.kind === 'chicken' ? 8 : canAggro ? 4 : 3;
+      const stepSafe =
+        isHovering ||
+        isStepSafeForMob(
+          nx,
+          m.y,
+          nz,
+          (bx, by, bz) => world.getBlock(bx, by, bz),
+          maxSafeDrop,
+        );
+      const blockedByWall =
+        !isHovering && isBlockSolid(world.getBlock(Math.floor(nx), Math.floor(m.y + 0.2), Math.floor(nz)));
 
-      if (!blocked) {
+      if (stepSafe) {
         m.x = nx;
         m.z = nz;
-      } else if (m.kind === 'spider' && canAggro) {
+      } else if (blockedByWall && m.kind === 'spider' && canAggro) {
         // Spider climbs vertical solid walls while pursuing!
         m.vy = 4.2;
-      } else {
+      } else if (blockedByWall) {
         const canStepUp =
           !isBlockSolid(world.getBlock(Math.floor(nx), Math.floor(m.y + 1.2), Math.floor(nz))) &&
           !isBlockSolid(world.getBlock(Math.floor(nx), Math.floor(m.y + 2.1), Math.floor(nz)));
         if (canStepUp && Math.abs(m.vy) < 0.5) {
           m.vy = 8.4;
         } else {
-          m.wanderYaw += Math.PI * 0.7;
+          m.wanderYaw += Math.PI * 0.72;
+          m.panicYaw += Math.PI * 0.65;
           m.vx = 0;
           m.vz = 0;
         }
+      } else {
+        // Cliff drop, water, or lava pit ahead: smoothly steer away instead of walking into hazard!
+        m.wanderYaw += Math.PI * 0.85;
+        m.panicYaw += Math.PI * 0.85;
+        m.strafeSign = -m.strafeSign;
+        m.vx *= -0.25;
+        m.vz *= -0.25;
       }
 
       const ny = m.y + m.vy * dt;
@@ -2024,12 +2192,16 @@ export class MobManager {
         );
         m.walkPhase = m.anim.walkPhase;
 
+        const mobEyeY = m.y + (m.kind === 'enderman' ? 2.5 : m.kind === 'chicken' ? 0.55 : m.hostile || m.kind === 'villager' ? 1.55 : 0.95);
+        const eyeContactPitch = computeEyeContactPitch(mobEyeY, playerY + 1.62, distToPlayer, 8.5);
+        const finalHeadPitch = pose.headPitch * 0.45 + eyeContactPitch;
+
         m.mesh.rotation.y = pose.visualYaw;
         m.bodyRoot.position.y = pose.bodyBobY;
         m.bodyRoot.rotation.z = pose.bodyRollZ;
         m.torsoMesh.scale.y = pose.bodyBreathScaleY;
         m.headPivot.rotation.y = pose.headYaw;
-        m.headPivot.rotation.x = pose.headPitch;
+        m.headPivot.rotation.x = finalHeadPitch;
 
         for (let li = 0; li < m.legs.length; li++) {
           if (m.kind === 'spider') {
@@ -2047,6 +2219,47 @@ export class MobManager {
             m.arms[ai].rotation.y = pose.armAngles[ai] ?? 0;
           } else {
             m.arms[ai].rotation.x = pose.armAngles[ai] ?? 0;
+          }
+        }
+
+        // Drive the articulated 100x Minecraft Blender .glb rig in full lockstep!
+        if (m.glbRig) {
+          const rig = m.glbRig;
+          rig.bodyRoot.position.y = pose.bodyBobY;
+          rig.bodyRoot.rotation.z = pose.bodyRollZ;
+          if (rig.torso) rig.torso.scale.y = pose.bodyBreathScaleY;
+          if (rig.headPivot) {
+            rig.headPivot.rotation.y = pose.headYaw;
+            rig.headPivot.rotation.x = finalHeadPitch;
+          }
+          if (rig.collar) rig.collar.visible = m.tamed;
+          if (rig.saddle) rig.saddle.visible = m.tamed;
+
+          for (let li = 0; li < rig.legs.length; li++) {
+            if (m.kind === 'spider') {
+              rig.legs[li].rotation.y = (pose.legAngles[li % 4] ?? 0) * 0.65;
+            } else {
+              rig.legs[li].rotation.x = pose.legAngles[li] ?? 0;
+            }
+          }
+          // Compensate baked iconic Blender rest pose on Villager/Zombie/Skeleton arms
+          const bakedArmRestX =
+            m.kind === 'villager'
+              ? -0.68
+              : m.kind === 'zombie'
+                ? -Math.PI * 0.44
+                : m.kind === 'skeleton'
+                  ? -Math.PI * 0.35
+                  : 0;
+          for (let ai = 0; ai < rig.arms.length; ai++) {
+            if (m.kind === 'chicken') {
+              const sideSign = ai === 0 ? -1 : 1;
+              rig.arms[ai].rotation.z = sideSign * Math.abs(pose.armAngles[ai] ?? 0);
+            } else if (isHovering) {
+              rig.arms[ai].rotation.y = pose.armAngles[ai] ?? 0;
+            } else {
+              rig.arms[ai].rotation.x = (pose.armAngles[ai] ?? 0) - bakedArmRestX;
+            }
           }
         }
       }
@@ -2078,6 +2291,13 @@ export class MobManager {
       // Preserve bright permanent emissive eyes (Enderman magenta eyes / Spider crimson eyes)
       if (m.kind === 'enderman' && orig.color && orig.color.getHex() === 0xf5d0fe) continue;
       meshes[i].material = overlayMat ?? orig;
+    }
+    if (m.glbRig) {
+      const gMeshes = m.glbRig.meshes;
+      const gBase = m.glbRig.baseMaterials;
+      for (let i = 0; i < gMeshes.length; i++) {
+        gMeshes[i].material = overlayMat ?? gBase[i];
+      }
     }
   }
 

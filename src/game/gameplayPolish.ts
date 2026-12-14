@@ -21,6 +21,18 @@ export interface CameraFeelState {
   equipDip: number;
   /** Subtle camera roll angle (radians) when strafing. */
   strafeRoll: number;
+  /** Smoothly interpolated crouch eye offset (meters, 0 standing -> -0.24 sneaking). */
+  crouchOffset: number;
+  /** Smoothly decaying negative offset absorbing slab/stair step-up height. */
+  stepUpOffset: number;
+  /** Decaying Minecraft Java hurt camera roll kick (radians). */
+  damageTilt: number;
+  /** Subtle first-person viewmodel horizontal/vertical inertia sway when looking around. */
+  viewmodelSwayX: number;
+  viewmodelSwayY: number;
+  lastYaw: number;
+  lastPitch: number;
+  hasLookHistory: boolean;
 }
 
 export interface CameraFeelInput {
@@ -34,6 +46,10 @@ export interface CameraFeelInput {
   spyglassZooming: boolean;
   quickZooming: boolean;
   baseFov: number;
+  sneaking?: boolean;
+  stepUpDelta?: number;
+  yaw?: number;
+  pitch?: number;
 }
 
 export interface CameraFeelOutput {
@@ -42,6 +58,8 @@ export interface CameraFeelOutput {
   eyeDipOffset: number;
   viewmodelEquipYOffset: number;
   cameraRollRad: number;
+  viewmodelSwayX: number;
+  viewmodelSwayY: number;
 }
 
 export interface DoubleTapState {
@@ -52,13 +70,12 @@ export interface DoubleTapState {
 export const DOUBLE_TAP_WINDOW_MS = 280;
 
 export const TITLE_SPLASHES_RU: readonly string[] = [
-  'v2.1 NEO · Архипелаг · Шейдеры Neo!',
-  'Нео-Пагода · Обсерватория · Пирамиды!',
-  'Северное сияние · Метеоры · Динамический свет!',
-  'Фоторежим F4 · 4 LUT-фильтра · Журнал J!',
-  '5 типов мира · Скайблок · 32 чанка!',
-  'Незерит, Элитры и Край ждут!',
-  'Кооператив с друзьями онлайн!',
+  'Классическое выживание и строительство',
+  'Пещеры, биомы, Незер и Край',
+  'Динамическая смена дня и погоды',
+  'Одиночная и сетевая игра',
+  'Режим выживания и творчества',
+  'Незерит, элитры и древние крепости',
 ];
 
 export function pickTitleSplash(seedIndex = 0): string {
@@ -105,6 +122,14 @@ export function createCameraFeelState(): CameraFeelState {
     landingDipVel: 0,
     equipDip: 0,
     strafeRoll: 0,
+    crouchOffset: 0,
+    stepUpOffset: 0,
+    damageTilt: 0,
+    viewmodelSwayX: 0,
+    viewmodelSwayY: 0,
+    lastYaw: 0,
+    lastPitch: 0,
+    hasLookHistory: false,
   };
 }
 
@@ -116,8 +141,16 @@ export function triggerEquipDip(state: CameraFeelState): void {
 }
 
 /**
- * Steps smooth spring-damped landing cushion, item equip pop-up, subtle strafe roll,
- * and context-aware dynamic FOV (Spyglass 18°, Quick Zoom 36°, Underwater -4°, Sprint +8°, Elytra +12°).
+ * Triggers Minecraft Java Edition's iconic directional damage camera roll kick (~6.5°).
+ */
+export function triggerDamageTilt(state: CameraFeelState, directionSign = 1): void {
+  const sign = directionSign >= 0 ? 1 : -1;
+  state.damageTilt = sign * 0.115;
+}
+
+/**
+ * Steps smooth spring-damped landing cushion, crouch & slab step-up eye glide, item equip pop-up,
+ * subtle strafe roll + damage tilt, viewmodel turn inertia sway, and context-aware dynamic FOV.
  */
 export function stepCameraFeel(state: CameraFeelState, input: CameraFeelInput): CameraFeelOutput {
   const dt = Math.min(Math.max(input.dt, 0), 0.05);
@@ -140,10 +173,30 @@ export function stepCameraFeel(state: CameraFeelState, input: CameraFeelInput): 
     state.landingDipVel = 0;
   }
 
-  // 2. Smooth exponential decay for first-person hotbar equip raise
+  // 1b. Smooth crouch/sneak eye interpolation & slab/stair step-up camera glide
+  const targetCrouch = input.sneaking ? -0.24 : 0;
+  const crouchBlend = 1 - Math.exp(-16.5 * dt);
+  state.crouchOffset += (targetCrouch - state.crouchOffset) * crouchBlend;
+  if (Math.abs(state.crouchOffset - targetCrouch) < 0.0005) {
+    state.crouchOffset = targetCrouch;
+  }
+
+  if (input.stepUpDelta && input.stepUpDelta > 0.001) {
+    state.stepUpOffset = Math.max(-0.58, state.stepUpOffset - input.stepUpDelta);
+  }
+  if (Math.abs(state.stepUpOffset) > 0.0005) {
+    state.stepUpOffset *= Math.exp(-18.0 * dt);
+    if (Math.abs(state.stepUpOffset) < 0.0006) state.stepUpOffset = 0;
+  }
+
+  // 2. Smooth exponential decay for first-person hotbar equip raise & damage tilt
   if (state.equipDip > 0.001) {
     state.equipDip *= Math.exp(-13.5 * dt);
     if (state.equipDip < 0.002) state.equipDip = 0;
+  }
+  if (Math.abs(state.damageTilt) > 0.0005) {
+    state.damageTilt *= Math.exp(-11.5 * dt);
+    if (Math.abs(state.damageTilt) < 0.0006) state.damageTilt = 0;
   }
 
   // 3. Subtle tactile camera roll when strafing or banking on Elytra
@@ -152,6 +205,26 @@ export function stepCameraFeel(state: CameraFeelState, input: CameraFeelInput): 
   const rollBlend = 1 - Math.exp(-10.5 * dt);
   state.strafeRoll += (targetRoll - state.strafeRoll) * rollBlend;
   if (Math.abs(state.strafeRoll) < 0.0002) state.strafeRoll = 0;
+
+  // 3b. Subtle weighted first-person viewmodel look inertia sway
+  if (input.yaw !== undefined && input.pitch !== undefined) {
+    if (state.hasLookHistory) {
+      let dYaw = input.yaw - state.lastYaw;
+      if (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      else if (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      const dPitch = input.pitch - state.lastPitch;
+      state.viewmodelSwayX = Math.max(-0.045, Math.min(0.045, state.viewmodelSwayX - dYaw * 0.095));
+      state.viewmodelSwayY = Math.max(-0.036, Math.min(0.036, state.viewmodelSwayY - dPitch * 0.085));
+    }
+    state.lastYaw = input.yaw;
+    state.lastPitch = input.pitch;
+    state.hasLookHistory = true;
+  }
+  const swayDecay = Math.exp(-13.0 * dt);
+  state.viewmodelSwayX *= swayDecay;
+  state.viewmodelSwayY *= swayDecay;
+  if (Math.abs(state.viewmodelSwayX) < 0.0002) state.viewmodelSwayX = 0;
+  if (Math.abs(state.viewmodelSwayY) < 0.0002) state.viewmodelSwayY = 0;
 
   // 4. Context-aware dynamic FOV
   let targetFov = input.baseFov;
@@ -176,9 +249,11 @@ export function stepCameraFeel(state: CameraFeelState, input: CameraFeelInput): 
   return {
     targetFov,
     fovDampRate,
-    eyeDipOffset: state.landingDip,
+    eyeDipOffset: state.landingDip + state.crouchOffset + state.stepUpOffset,
     viewmodelEquipYOffset: -state.equipDip * 0.24,
-    cameraRollRad: state.strafeRoll,
+    cameraRollRad: state.strafeRoll + state.damageTilt,
+    viewmodelSwayX: state.viewmodelSwayX,
+    viewmodelSwayY: state.viewmodelSwayY,
   };
 }
 

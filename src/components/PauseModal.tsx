@@ -49,6 +49,7 @@ interface PauseModalProps {
   onSetWeather: (weather: WeatherType) => void;
   onToggleMute: () => void;
   onChangeAudioVolume: (channel: AudioChannel, value: number) => void;
+  onToggleSound2?: (enabled: boolean) => void;
   onResume: () => void;
   onSave: () => void;
   onChangeMode: (mode: GameMode) => void;
@@ -58,6 +59,7 @@ interface PauseModalProps {
   onChangeGraphicsQuality: (quality: GraphicsQuality) => void;
   onChangeShaderMode: (mode: ShaderMode) => void;
   onChangeRenderDistance: (chunks: number) => void;
+  onToggleUltraAsset?: (key: 'enable4kTextures' | 'enableUltraModels' | 'enableFlacAudio', value: boolean) => void;
   onUpdatePlayerSettings: (patch: Partial<PlayerSettings>) => void;
   onReturnToTitle: () => void;
 }
@@ -87,6 +89,7 @@ export function PauseModal({
   onSetWeather,
   onToggleMute,
   onChangeAudioVolume,
+  onToggleSound2,
   onResume,
   onSave,
   onChangeMode,
@@ -96,12 +99,12 @@ export function PauseModal({
   onChangeGraphicsQuality,
   onChangeShaderMode,
   onChangeRenderDistance,
+  onToggleUltraAsset,
   onUpdatePlayerSettings,
   onReturnToTitle,
 }: PauseModalProps) {
   const [activeTab, setActiveTab] = useState<PauseTabId>('main');
   const activeDiff = getDifficultyConfig(hud.difficulty);
-  const isWebGpu = hud.renderBackend === 'WebGPU';
 
   return (
     <div
@@ -119,16 +122,10 @@ export function PauseModal({
             <h2 className="font-pixel text-base sm:text-lg text-[#242424] shrink-0">Пауза</h2>
             <span
               data-testid="pause-perf-badge"
-              className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-mono-num text-white bg-[#1e2430] border border-[#475569] whitespace-nowrap"
+              className="inline-flex items-center px-2 py-0.5 text-[10px] font-mono-num text-[#e2e8f0] bg-[#1a1d22] border border-[#3a3f47] whitespace-nowrap"
               title={hud.renderBackendLabel}
             >
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${isWebGpu ? 'bg-[#4ade80]' : 'bg-[#38bdf8]'}`}
-                aria-hidden="true"
-              />
-              <span>
-                {hud.fps > 0 ? `${hud.fps} FPS` : '… FPS'} · {hud.renderBackend}
-              </span>
+              {hud.fps > 0 ? `${hud.fps} FPS` : '… FPS'} · {hud.renderBackend}
             </span>
           </div>
           <span className="font-mono-num text-[11px] font-semibold text-[#4a4a4a] truncate max-w-[130px]">
@@ -385,46 +382,84 @@ export function PauseModal({
             <>
               {/* Live Renderer Diagnostics Card */}
               <div
-                className="flex items-center justify-between gap-2 px-2.5 py-2 bg-[#1e2430] border-2 border-[#475569] text-white"
+                className="flex items-center justify-between gap-2 px-2.5 py-2 bg-[#1a1d22] border-2 border-[#3a3f47] text-white"
                 data-testid="pause-gpu-info"
               >
                 <div className="flex flex-col min-w-0">
-                  <span className="font-pixel text-[10px] text-[#94a3b8]">Графический движок</span>
-                  <span className="font-mono text-xs font-semibold truncate flex items-center gap-1.5">
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${isWebGpu ? 'bg-[#4ade80]' : 'bg-[#38bdf8]'}`}
-                      aria-hidden="true"
-                    />
+                  <span className="font-pixel text-[10px] text-[#9ca3af]">Рендер</span>
+                  <span className="font-mono text-xs font-semibold truncate">
                     {hud.renderBackendLabel}
                   </span>
                 </div>
                 <div className="text-right font-mono-num shrink-0">
-                  <div className="text-xs font-bold text-[#4ade80]">{hud.fps} FPS</div>
-                  <div className="text-[10px] text-[#cbd5e1]">{hud.frameTimeMs.toFixed(1)} ms</div>
+                  <div className="text-xs font-bold text-[#e5e7eb]">{hud.fps} FPS</div>
+                  <div className="text-[10px] text-[#9ca3af]">{hud.frameTimeMs.toFixed(1)} ms</div>
+                </div>
+              </div>
+
+              {/* Resource Pack (4K PBR + 3D GLB Models + Lossless FLAC Audio) */}
+              <div className="flex flex-col gap-1.5" data-testid="pause-ultra-assets">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-pixel text-[11px] text-[#3b3b3b]">Ресурсы (4K · 3D · FLAC)</span>
+                  <span className="text-[10px] font-mono text-[#4a4a4a]">
+                    {hud.ultraAssets.textures4kResolution} · {hud.ultraAssets.modelsLoaded}/{hud.ultraAssets.modelsTotal} 3D · {hud.ultraAssets.flacLoaded}/{hud.ultraAssets.flacTotal} FLAC
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="toggle-ultra-4k"
+                    aria-pressed={hud.ultraAssets.textures4kEnabled}
+                    onClick={() => onToggleUltraAsset?.('enable4kTextures', !hud.ultraAssets.textures4kEnabled)}
+                    className={`${hud.ultraAssets.textures4kEnabled ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-1.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+                  >
+                    4K PBR: {hud.ultraAssets.textures4kEnabled ? 'ВКЛ' : 'ВЫКЛ'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="toggle-ultra-models"
+                    aria-pressed={hud.ultraAssets.modelsEnabled}
+                    onClick={() => onToggleUltraAsset?.('enableUltraModels', !hud.ultraAssets.modelsEnabled)}
+                    className={`${hud.ultraAssets.modelsEnabled ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-1.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+                  >
+                    3D GLB: {hud.ultraAssets.modelsEnabled ? 'ВКЛ' : 'ВЫКЛ'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="toggle-ultra-flac"
+                    aria-pressed={hud.ultraAssets.flacEnabled}
+                    onClick={() => onToggleUltraAsset?.('enableFlacAudio', !hud.ultraAssets.flacEnabled)}
+                    className={`${hud.ultraAssets.flacEnabled ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-1.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+                  >
+                    FLAC: {hud.ultraAssets.flacEnabled ? 'ВКЛ' : 'ВЫКЛ'}
+                  </button>
                 </div>
               </div>
 
               {/* Shaders */}
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-pixel text-[11px] text-[#3b3b3b]">Шейдеры (TSL / WebGPU)</span>
+                  <span className="font-pixel text-[11px] text-[#3b3b3b]">Шейдеры</span>
                   <span className="text-[10px] font-medium text-[#4a4a4a]">
-                    {hud.shaderMode === 'neo'
-                      ? 'Neo 2.0 Cinema'
-                      : hud.shaderMode === 'vibrant'
-                        ? 'Vibrant Visuals'
-                        : hud.shaderMode === 'standard'
-                          ? 'BSL Classic'
-                          : 'Без шейдеров'}
+                    {hud.shaderMode === 'v2'
+                      ? 'Реализм (4K POM)'
+                      : hud.shaderMode === 'neo'
+                        ? 'Кинематограф'
+                        : hud.shaderMode === 'vibrant'
+                          ? 'Улучшенные'
+                          : hud.shaderMode === 'standard'
+                            ? 'Классика (BSL)'
+                            : 'Выключены'}
                   </span>
                 </div>
-                <div className="grid grid-cols-4 gap-1.5" data-testid="shader-mode-selector">
+                <div className="grid grid-cols-5 gap-1" data-testid="shader-mode-selector">
                   {(
                     [
                       ['off', 'ВЫКЛ'],
                       ['standard', 'BSL'],
-                      ['vibrant', 'Vibrant'],
-                      ['neo', 'Neo 2.0'],
+                      ['vibrant', 'Улучш.'],
+                      ['neo', 'Кино'],
+                      ['v2', 'Реализм'],
                     ] as const
                   ).map(([m, label]) => (
                     <button
@@ -433,7 +468,7 @@ export function PauseModal({
                       onClick={() => onChangeShaderMode(m)}
                       aria-pressed={hud.shaderMode === m}
                       data-testid={`shader-mode-${m}`}
-                      className={`${hud.shaderMode === m ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-1.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+                      className={`${hud.shaderMode === m ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-1 font-pixel text-[9px] sm:text-[10px] cursor-pointer whitespace-nowrap`}
                     >
                       {label}
                     </button>
@@ -648,15 +683,35 @@ export function PauseModal({
 
               {/* Audio Mixer */}
               <div className="flex flex-col gap-1.5 pt-1.5 border-t border-[#8a8a8a]/50">
-                <div className="flex items-center justify-between">
-                  <span className="font-pixel text-[11px] text-[#3b3b3b]">Аудио-микшер</span>
-                  <button
-                    type="button"
-                    onClick={onToggleMute}
-                    className={`${hud.muted ? 'mc-btn' : 'mc-btn-primary'} py-1 px-2.5 font-pixel text-[10px] cursor-pointer`}
-                  >
-                    {hud.muted ? 'Звук: ВЫКЛ' : 'Звук: ВКЛ'}
-                  </button>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-pixel text-[11px] text-[#3b3b3b]">Аудио-микшер</span>
+                    <span
+                      className="text-[10px] text-[#4a4a4a] truncate"
+                      data-testid="acoustic-zone-label"
+                    >
+                      Акустика: {hud.acousticZoneLabel}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      data-testid="toggle-sound2-btn"
+                      aria-pressed={hud.sound2Enabled}
+                      onClick={() => onToggleSound2?.(!hud.sound2Enabled)}
+                      className={`${hud.sound2Enabled ? 'mc-btn-primary' : 'mc-btn'} py-1 px-2 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+                      title="Звук 2.0: 3D HRTF, трассировка стен, реверберация пещер/комнат, мастеринг"
+                    >
+                      Звук 2.0: {hud.sound2Enabled ? 'ВКЛ' : 'ВЫКЛ'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onToggleMute}
+                      className={`${hud.muted ? 'mc-btn' : 'mc-btn-primary'} py-1 px-2 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+                    >
+                      {hud.muted ? 'ВЫКЛ' : 'ВКЛ'}
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
                   {(
