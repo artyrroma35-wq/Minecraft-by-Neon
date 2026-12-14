@@ -6880,6 +6880,7 @@ export class MinecraftEngine {
     }
 
     // Zero-GC Voxel raycast from player eye line
+    const voxelReach = 5.5;
     this.camera.getWorldDirection(_camDir);
     this.currentTarget = raycastVoxelInto(
       this.rayHitScratch,
@@ -6889,7 +6890,7 @@ export class MinecraftEngine {
       _camDir.x,
       _camDir.y,
       _camDir.z,
-      5.5,
+      voxelReach,
       this.boundGetBlock,
     )
       ? this.rayHitScratch
@@ -7332,6 +7333,7 @@ export class MinecraftEngine {
     this.waterReflectionUniform.value = params.waterReflectionStrength;
     this.causticsIntensityUniform.value = params.causticsIntensity;
     this.underwaterUniform.value = params.underwaterGrade;
+
     this.sky.getSkyColors(
       this.skyZenithColorUniform.value,
       this.skyHorizonColorUniform.value,

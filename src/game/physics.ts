@@ -276,9 +276,9 @@ export function stepPlayerPhysics(
   const onSoulSand = state.onGround && !state.flying && supportBlock === BlockId.SoulSand;
   const surfaceSpeedMult = state.inCobweb ? 0.25 : onSoulSand ? 0.42 : onIce ? 1.12 : 1.0;
 
-  const potionBoost = Math.max(0.5, input.speedMultiplier ?? 1);
+  const potionBoost = Math.max(0.25, input.speedMultiplier ?? 1);
   const speed = state.flying
-    ? FLY_SPEED * (input.sprint ? 1.5 : 1)
+    ? FLY_SPEED * (input.sprint ? 1.5 : 1) * potionBoost
     : state.inLava
       ? WALK_SPEED * 0.45
       : state.inWater
