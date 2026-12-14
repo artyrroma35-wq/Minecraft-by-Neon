@@ -13,6 +13,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6.svg)](https://www.typescriptlang.org/)
 [![Three.js](https://img.shields.io/badge/Three.js-WebGPU%20%2F%20WebGL2-111827.svg)](https://threejs.org/)
 [![React](https://img.shields.io/badge/React-19-0ea5e9.svg)](https://react.dev/)
+![Rust](https://img.shields.io/badge/Rust-is%20coming-dea584.svg)
 
 **[Играть онлайн (Демо)](https://minecraft-by-neon.ai.studio)** · **[Архитектура и диаграммы](docs/ARCHITECTURE.md)** · **[Контракты модулей](docs/CONTRACTS.md)** · **[Разработчикам](docs/DEVELOPMENT.md)** · **[История изменений](CHANGELOG.md)** · **[Контрибьюторам](CONTRIBUTING.md)**
 
@@ -21,6 +22,9 @@
 ---
 
 Серьёзный воксельный клон Minecraft Java Edition прямо в браузере: **Графика Vibrant Visuals (V2)** на **Three.js WebGPU / WebGL2 TSL** с **физической атмосферой неба, оптикой воды (Beer-Lambert, Френель, окно Снелла, каустики)**, **3-канальным цветным RGB-светом блоков**, **4K PBR + POM** текстурами, **26 артикулированными Blender `.glb` воксельными моделями**, **Звуковым движком 2.0** (44 lossless FLAC-трека, 3D HRTF-акустика, пещерная реверберация и подводный фильтр), честным **4-соседним сглаженным освещением (Smooth Lighting)**, **аутентичной физикой блоков**, **умным ИИ мобов**, тремя измерениями (**Обычный мир**, **Незер** с Долиной душ, **Край** с Эндер-драконом), **5 типами генерации мира**, дальней прорисовкой до **32 чанков** (Distant Horizons), многопоточным Greedy Mesher в **Web Workers**, **30 слэш-командами**, офлайн PWA, WebSocket-мультиплеером, PostgreSQL и Google Maps.
+
+> [!NOTE]
+> **🦀 Rust is coming.** В разработке находится экспериментальное ядро нового поколения на **Rust + WebAssembly (`simd128`)** — для многократного ускорения цветного 3D RGB-освещения, Greedy Meshing и генерации мира. Версия на TypeScript остаётся основной по умолчанию.
 
 ---
 

@@ -11,3 +11,6 @@ docs/
 !.env.example
 *.pem
 *.key
+local/
+rust/
+

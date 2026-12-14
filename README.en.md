@@ -13,6 +13,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6.svg)](https://www.typescriptlang.org/)
 [![Three.js](https://img.shields.io/badge/Three.js-WebGPU%20%2F%20WebGL2-111827.svg)](https://threejs.org/)
 [![React](https://img.shields.io/badge/React-19-0ea5e9.svg)](https://react.dev/)
+![Rust](https://img.shields.io/badge/Rust-is%20coming-dea584.svg)
 
 **[Play Live Demo](https://minecraft-by-neon.ai.studio)** · **[Architecture & Diagrams](docs/ARCHITECTURE.md)** · **[Module Contracts](docs/CONTRACTS.md)** · **[Developer Guide](docs/DEVELOPMENT.md)** · **[Changelog](CHANGELOG.md)** · **[Contributing](CONTRIBUTING.md)**
 
@@ -21,6 +22,9 @@
 ---
 
 An authentic, serious Minecraft Java Edition clone in the browser featuring **Vibrant Visuals (V2)** on **Three.js WebGPU / WebGL2 TSL** with **linear-calibrated Rayleigh/Mie sky, Beer-Lambert + Fresnel + Snell's Window water optics, 3-channel RGB colored block lighting**, **4K PBR + POM** textures, **26 articulated cubic Blender `.glb` models**, **Sound Engine 2.0** (44 lossless FLAC tracks, 3D HRTF spatial audio, cave reverb & underwater filtering), true **4-neighbor Smooth Lighting** with anisotropy-free AO diagonal flipping, **authentic block physics**, **upgraded Mob AI**, three playable dimensions (**Overworld**, **The Nether** with Soul Sand Valley, **The End** with the Ender Dragon), **5 World Generation Presets**, up to **32-chunk Distant Horizons LOD**, multi-threaded **Web Worker** Greedy Meshing, **30 slash commands**, offline PWA, WebSocket multiplayer, PostgreSQL, and Google Maps Geo-Worlds.
+
+> [!NOTE]
+> **🦀 Rust is coming.** A next-generation **Rust + WebAssembly (`simd128`)** voxel acceleration core is in the works for dramatically faster 3D RGB lighting, Greedy Meshing, and world generation. The TypeScript edition remains the default.
 
 ---
 
