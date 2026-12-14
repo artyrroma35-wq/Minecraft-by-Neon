@@ -1,8 +1,8 @@
 {
   "name": "minecraft",
-  "description": "3D voxel sandbox in the browser built with Three.js, React, TypeScript, Web Workers, Neo 2.0 shaders, LUT color grading, Distant Horizons LODs, and WebSocket multiplayer.",
+  "description": "3D Minecraft voxel sandbox in the browser built with Three.js WebGPU/WebGL2 TSL, 4K PBR+POM textures, 26 articulated Blender .glb models, 44 lossless FLAC tracks, 4-neighbor Smooth Lighting, Web Workers, Distant Horizons LODs, and WebSocket multiplayer.",
   "private": true,
-  "version": "2.1.0",
+  "version": "3.0.0",
   "license": "MIT",
   "homepage": "https://minecraft-by-neon.ai.studio",
   "repository": {

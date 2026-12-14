@@ -22,10 +22,12 @@
 | --- | --- | --- |
 | `blocks.ts` | Каталог блоков и предметов | `BlockId`, `ITEMS`, `getItemDef`, `getMiningDuration`, `computeAttackDamage` |
 | `world.ts` | Воксельный мир и генератор биомов | `VoxelWorld`, `CHUNK_SIZE`, `SEA_LEVEL`, `worldToChunk`, `WorldModification` |
-| `chunkMesherCore.ts` | Greedy Meshing + `aTileRect` | `extractChunkMeshSnapshot`, `buildChunkMeshBuffersFromSnapshot` |
-| `lighting.ts` | 3D BFS-освещение (небо + блоки) | `computeChunkBlockLightFromNeighbors`, `getBlockEmission` |
-| `physics.ts` | AABB-физика игрока, полёт, элитры | `stepPlayerPhysics`, `blockIntersectsPlayer`, `PLAYER_EYE_HEIGHT` |
-| `spatialAudio.ts` | 3D-затухание и стереопанорама | `computeSpatialAudioParams(listener, source, maxDistance)` -> `{ audible, gainScale, pan, distance }` |
+| `chunkMesherCore.ts` | Greedy Meshing + 4-соседнее Smooth Lighting + AO flip | `extractChunkMeshSnapshot`, `buildChunkMeshBuffersFromSnapshot` |
+| `lighting.ts` | 3D BFS-освещение + сглаженные углы + чёрнотельный свет | `computeChunkBlockLightFromNeighbors`, `computeSmoothCornerLight`, `shouldFlipQuadDiagonal`, `getBlockEmission` |
+| `physics.ts` | AABB-физика игрока, блоки (лёд, сено, паутина, кровать), элитры | `stepPlayerPhysics`, `blockIntersectsPlayer`, `isPlayerTouchingLava`, `PLAYER_EYE_HEIGHT` |
+| `mobAi.ts` | Чистое ИИ-руление мобов (обрывы/лава, паника, стрейф, взгляд) | `isStepSafeForMob`, `computePanicFleeYaw`, `computeRangedStrafeVelocityInto`, `accumulateMobSeparation`, `computeEyeContactPitch` |
+| `ultraAssets.ts` | Каталоги 4K PBR+POM текстур, 26 Blender `.glb` и 44 FLAC | `ULTRA_TEXTURE_CATALOG`, `ULTRA_GLB_MODEL_CATALOG`, `ULTRA_FLAC_SOUND_CATALOG` |
+| `spatialAudio.ts` | 3D-затухание и стереопанорама для Звука 2.0 | `computeSpatialAudioParams(listener, source, maxDistance)` -> `{ audible, gainScale, pan, distance }` |
 | `difficulty.ts` | 4 уровня сложности мира | `DifficultyId`, `getDifficultyConfig`, `parseDifficultyToken`, `nextDifficulty` |
 | `gamerules.ts` | Правила мира `/gamerule` | `GameRulesState`, `createDefaultGameRules`, `parseGameRuleName`, `parseGameRuleBoolean`, `listNonDefaultGameRules` |
 | `waypointNav.ts` | Компасная навигация по меткам | `computeWaypointNavigation`, `formatWaypointDistance`, `formatElevationDelta`, `TrackedWaypointTarget` |
@@ -58,35 +60,36 @@
 
 `MinecraftEngine.ts` выступает тонким координатором цикла кадра и ввода, делегируя доменную логику в 16 модулей:
 
-1. `terrainMaterials.ts` — процедурные LabPBR-материалы, вода и `onBeforeCompile` шейдерные вставки.
-2. `dropSystem.ts` — 3D-дропы, слияние стаков и магнит подбора.
-3. `mapSampler.ts` — кэшируемая выборка миникарты и полноэкранной карты мира.
-4. `tntSystem.ts` — физика и фитиль активированного ТНТ.
-5. `explosionLightSystem.ts` — кратеры взрывов, цепная детонация ТНТ и динамический свет факелов.
-6. `chatCommandSystem.ts` — маршрутизация локального/сетевого чата и всех слэш-команд (`/seed`, `/heal`, `/spawn`, `/clear`, `/tp`, `/give`, ...).
-7. `projectileSystem.ts` — стрелы, огненные шары и Жемчуг Края (общий пул геометрии).
-8. `vehicleSystem.ts` — лодки на воде и вагонетки на рельсах.
-9. `horseSystem.ts` — верховая езда, заряд прыжка и автоподъём.
-10. `campfireJukeboxSystem.ts` — жарка еды на кострах, дым и проигрыватель пластинок.
-11. `endDimensionSystem.ts` — Эндер-дракон (`EndBossSceneController`), кристаллы Края, фейерверки и портал возврата.
-12. `worldSimulationSystem.ts` — рост культур, клеточные жидкости и тики редстоуна.
-13. `beaconSystem.ts` — 3D-лучи маяков и расчёт аур.
-14. `geoMarkers.ts` — 3D-маяки Google Maps мест в гео-мирах.
-15. `savePersistence.ts` — структура `SavedWorldData` и быстрое сохранение.
-16. `worldStorage.ts` — `MultiWorldStorage` на IndexedDB с прозрачным fallback, миграцией старых сохранений и локальным экспортом/импортом `.mcworld.json`.
+1. `terrainMaterials.ts` — WebGPU/WebGL2 TSL Графика V2 (4K PBR+POM, микрофаски, оптика воды Бера — Ламберта, каустика).
+2. `ultraModels.ts` — загрузчик и скелетный риггинг 26 артикулированных Blender `.glb` воксельных моделей.
+3. `dropSystem.ts` — 3D-дропы, слияние стаков и магнит подбора.
+4. `mapSampler.ts` — кэшируемая выборка миникарты и полноэкранной карты мира.
+5. `tntSystem.ts` — физика и фитиль активированного ТНТ.
+6. `explosionLightSystem.ts` — кратеры взрывов, цепная детонация ТНТ и динамический свет факелов.
+7. `chatCommandSystem.ts` — маршрутизация локального/сетевого чата и всех 30 слэш-команд.
+8. `projectileSystem.ts` — стрелы, огненные шары и Жемчуг Края (общий пул геометрии).
+9. `vehicleSystem.ts` — лодки на воде и вагонетки на рельсах.
+10. `horseSystem.ts` — верховая езда, заряд прыжка и автоподъём.
+11. `campfireJukeboxSystem.ts` — жарка еды на кострах, дым и проигрыватель пластинок.
+12. `endDimensionSystem.ts` — Эндер-дракон (`EndBossSceneController`), кристаллы Края, фейерверки и портал возврата.
+13. `worldSimulationSystem.ts` — рост культур, клеточные жидкости и тики редстоуна.
+14. `beaconSystem.ts` — 3D-лучи маяков и расчёт аур.
+15. `geoMarkers.ts` — 3D-маяки Google Maps мест в гео-мирах.
+16. `savePersistence.ts` — структура `SavedWorldData` и быстрое сохранение.
+17. `worldStorage.ts` — `MultiWorldStorage` на IndexedDB с прозрачным fallback, миграцией старых сохранений и локальным экспортом/импортом `.mcworld.json`.
 
 ---
 
 ## 5. Контракт UI и ленивой загрузки (`src/App.tsx` + `src/components/*`)
 
-- **WebGL изоляция**: `<div ref={canvasMountRef} />` монтируется ровно один раз; HUD и модалки никогда не размонтируют WebGL-контекст и не используют CSS `backdrop-blur` поверх живого 3D-канваса.
+- **WebGPU/WebGL изоляция**: `<div ref={canvasMountRef} />` монтируется ровно один раз; HUD и модалки никогда не размонтируют графический контекст и не используют CSS `backdrop-blur` поверх живого 3D-канваса.
 - **Ленивые бандлы**: `vendor-firebase`, `vendor-maps`, мультиплеер, `DebugOverlay` (`F3`), `AdvancementsModal` (`L`), `WorldsModal`, `ControlsModal` (`H`) и все Google-модалки загружаются строго через `React.lazy` / динамический `import()`.
 - **CI-бюджеты (`scripts/check-project.ts` / `.github/workflows/ci.yml`)**:
   - `dist/assets/chunkWorker-*.js <= 130 KB`
   - `dist/assets/index-*.js <= 680 KB`
   - отсутствие `vendor-firebase` и `vendor-maps` в `dist/index.html`
   - наличие и валидность `public/manifest.webmanifest`, `public/sw.js` и `public/robots.txt`
-  - синхронность версии (`package.json`, `CHANGELOG.md`, `public/sw.js`, `DebugOverlay.tsx`, `README.md`, `README.en.md`), покрытие всех 27 слэш-команд из `SLASH_COMMAND_CATALOG` в обоих README и целостность всех локальных ссылок
+  - синхронность версии (`package.json`, `CHANGELOG.md`, `public/sw.js`, `DebugOverlay.tsx`, `README.md`, `README.en.md`), покрытие всех 30 слэш-команд из `SLASH_COMMAND_CATALOG` в обоих README и целостность всех локальных ссылок
   - отсутствие случайных скриншотов и изображений в `public/`
 
 ---

@@ -89,7 +89,7 @@ export const DebugOverlay = memo(function DebugOverlay({
   const liveMs = hud.frameTimeMs > 0 ? hud.frameTimeMs : perf ? perf.avgFrameMs : 0;
   const backendBadge = `${hud.renderBackend}${hud.isSoftwareRenderer ? ' · SW' : ''}`;
   const leftLines: string[] = [
-    `Minecraft by Neon v2.1.0 Neo (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
+    `Minecraft v3.0.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
     liveFps > 0
       ? `${liveFps} FPS (${liveMs.toFixed(1)} ms) · ${backendBadge}${perf ? ` · DPR ${perf.pixelRatio.toFixed(2)}` : ''}`
       : `FPS: измерение... · ${backendBadge}`,

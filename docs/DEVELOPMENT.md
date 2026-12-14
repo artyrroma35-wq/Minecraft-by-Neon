@@ -50,7 +50,7 @@ npm run check
 # Отдельные проверки
 npm run typecheck    # Проверка типов TypeScript (tsc --noEmit)
 npm run lint:rules   # Аудит правил безопасности firestore.rules
-npm test             # Все модульные и E2E HTTP/WS тесты (175+ тестов)
+npm test             # Все модульные и E2E HTTP/WS тесты (203+ тестов)
 npm run bench        # Бенчмарк генерации миров, мешера и миникарты
 npm run build        # Продакшен-сборка Vite 8 / Rolldown
 ```
@@ -58,6 +58,7 @@ npm run build        # Продакшен-сборка Vite 8 / Rolldown
 Запуск одного конкретного тест-файла:
 
 ```bash
+npx tsx --test src/game/engineUpgrade.test.ts
 npx tsx --test src/engine/chunkWorker.test.ts
 npx tsx --test src/engine/systems/systems.test.ts
 ```
