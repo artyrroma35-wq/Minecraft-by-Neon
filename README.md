@@ -6,7 +6,7 @@
 
 **🇷🇺 Русский** · [🇬🇧 English](README.en.md)
 
-[![Version](https://img.shields.io/badge/Version-v3.1.0-0ea5e9.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v3.2.0-0ea5e9.svg)](CHANGELOG.md)
 [![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
@@ -25,12 +25,14 @@
 
 > [!NOTE]
 > **🦀 Rust is coming.** В разработке находится экспериментальное ядро нового поколения на **Rust + WebAssembly (`simd128`)** — для многократного ускорения цветного 3D RGB-освещения, Greedy Meshing и генерации мира. Версия на TypeScript остаётся основной по умолчанию.
+>
+> **🙏 Извините за ожидание — открытый апдейт v3.2.0 уже здесь!** Пока готовится переход на Rust, мы выпустили большое обновление **v3.2.0** с ультра-оптимизацией TypeScript-движка (**1.60× быстрее мешинг чанков** — `225.6 → 141.2 ms` на холодном старте и **`5.81 ms/чанк` / `172 чанка/с`** в прогретом воркере, **+11.8%** к генерации Обычного мира), разделением тяжёлых монолитов (`chunkMesherCore`, `world`, `MinecraftEngine`) на чистые системы и полным порядком в репозитории. Подробности в [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
 ## Скриншоты
 
-### Главное меню и живая 3D-панорама (v3.1.0)
+### Главное меню и живая 3D-панорама (v3.2.0)
 ![Главное меню Minecraft by Neon](docs/screenshots/title-screen.png)
 
 ### Обычный мир — Vibrant Visuals, 4K PBR, оптика воды и Blender `.glb` мобы
@@ -52,7 +54,7 @@
 - **26 артикулированных Blender `.glb` воксельных моделей (`ultraModels.ts`, `mobs.ts`)**: высокодетализированные кубические модели мобов и окружения с независимой скелетной анимацией конечностей и головы.
 - **Звуковой движок 2.0 (Lossless FLAC + 3D-акустика)**: 44 оригинальных звуковых дорожки без потерь (`.flac`), аутентичные звуки интерфейса и достижений, дистанционное затухание, 3D-панорамирование, пещерная реверберация и подводный low-pass фильтр.
 - **Дальняя прорисовка до 32 чанков (`distantHorizons.ts`)**: многоуровневые LOD-кольца с согласованной Ми-дымкой и плавным растворением гор и морей в горизонте + адаптивный контроллер бюджета кадра (`AdaptivePerformanceController`).
-- **Оптимизированная загрузка и PWA**: Vite 8 / Rolldown code splitting (`game-textures`, `game-worldgen`, `game-entities`, `game-catalog`); `vendor-firebase`, `vendor-maps`, мультиплеер и все модалки подгружаются лениво, а продакшен-сборка кэшируется офлайн-готовым Service Worker (`public/sw.js` `v3.1.0`).
+- **Оптимизированная загрузка и PWA**: Vite 8 / Rolldown code splitting (`game-textures`, `game-worldgen`, `game-entities`, `game-catalog`); `vendor-firebase`, `vendor-maps`, мультиплеер и все модалки подгружаются лениво, а продакшен-сборка кэшируется офлайн-готовым Service Worker (`public/sw.js` `v3.2.0`).
 
 | Профиль графики | Назначение | Дальность LOD | Тени / Пост-обработка / Графика V2 |
 | --- | --- | --- | --- |
@@ -99,7 +101,7 @@
 | Фоторежим (солнце, погода, FOV, LUT, шейдеры) | `F4` |
 | Кинематографический режим (скрыть HUD) | `F1` |
 | Быстрый скриншот (PNG) | `F2` |
-| Экран отладки v3.1.0 (FPS, график, чанки, воркеры, WebGPU/WebGL2) | `F3` |
+| Экран отладки v3.2.0 (FPS, график, чанки, воркеры, WebGPU/WebGL2) | `F3` |
 | Камера (1-е / 3-е лицо) | `F5` |
 | Приближение (Зум) | `Z` или `C` |
 | Переключить звук | `N` |
@@ -148,30 +150,31 @@
 ```text
 ├── .github/workflows/               # CI (npm run check:all), CodeQL v4 и авто-релизы v3
 ├── docker-compose.yml               # Стек разработки и продакшена с PostgreSQL 16
-├── public/                          # 4K PBR текстуры, 26 .glb моделей, 44 .flac трека, PWA (sw.js v3.1.0)
+├── public/                          # 4K PBR текстуры, 26 .glb моделей, 44 .flac трека, PWA (sw.js v3.2.0)
 ├── server.ts                        # Express + WebSocket сервер (heartbeat, graceful shutdown, облачные сейвы)
 ├── firestore.rules                  # Строгие правила безопасности Firestore (default-deny)
 ├── src/
 │   ├── App.tsx                      # React UI, ленивая загрузка модалок, F1–F5, H, K, J, M, L
-│   ├── components/                  # Классический Minecraft HUD, DebugOverlay v3.1.0 (F3), модалки
+│   ├── components/                  # Классический Minecraft HUD, DebugOverlay v3.2.0 (F3), модалки
 │   ├── game/                        # Чистая игровая логика (0 зависимостей от Three.js и DOM)
-│   │   ├── chunkMesherCore.ts       # Greedy Meshing + 4-соседнее RGB Smooth Lighting + AO diagonal flip
-│   │   ├── lighting.ts              # 3-канальный цветной RGB 3D BFS-свет + сглаженные углы
+│   │   ├── chunkMesherCore.ts       # Padded 18×66×18 halo, Greedy Meshing + 4-соседнее RGB Smooth Lighting
+│   │   ├── mesher/                  # mesherConstants.ts (FACE_TILE_LUT, AO) и specialBlocks.ts (некубические блоки)
+│   │   ├── lighting.ts              # 3-канальный цветной RGB 3D BFS-свет с fast-path hasBlockLight и LUT
 │   │   ├── graphicsMath.ts          # Линейные палитры неба/Незера, Beer-Lambert, окно Снелла, Френель
 │   │   ├── physics.ts               # AABB-физика: лёд, песок душ, паутина, сено, кровать, спринт-прыжок, плавание
 │   │   ├── mobAi.ts                 # Обход обрывов/лавы, паника мирных мобов, стрейф, разделение стад, взгляд
 │   │   ├── gameplayPolish.ts        # Плавное приседание, подъём по ступенькам, наклон при уроне, инерция руки
 │   │   ├── ultraAssets.ts           # Каталоги 4K PBR+POM текстур, 26 Blender .glb моделей и 44 FLAC звуков
 │   │   ├── spatialAudio.ts          # 3D-затухание и стереопанорамирование для Звука 2.0
-│   │   └── world.ts / blocks.ts     # Генератор мира, биомы, структуры, 5 пресетов, каталог блоков
+│   │   └── world.ts / worldStructures.ts / worldGeoStructures.ts / blocks.ts # Мир, структуры, гео-здания, блоки
 │   ├── engine/                      # 3D-движок на Three.js WebGPU / WebGL2 TSL
-│   │   ├── MinecraftEngine.ts       # Координатор сцены, ввода, физики и zero-GC цикла кадра
-│   │   ├── chunkWorker.ts           # Выделенный Web Worker (~90 КБ, без Three.js)
+│   │   ├── MinecraftEngine.ts       # Координатор сцены, физики и zero-GC цикла кадра
+│   │   ├── chunkWorker.ts           # Выделенный Web Worker (~95 КБ, без Three.js)
 │   │   ├── ChunkWorkerManager.ts    # Пул воркеров, приоритет по дистанции, Transferables, generation-fencing
 │   │   ├── distantHorizons.ts       # Дальние LOD-кольца до 32 чанков с плавным горизонтом
 │   │   ├── sky.ts / postProcessing.ts # Рэлеевско-Ми небо, 3D-облака, солнце/луна, анти-бандинг дизеринг
 │   │   ├── mobs.ts / audio.ts       # Живой ИИ + Blender .glb риги / Звуковой движок 2.0 (FLAC + 3D)
-│   │   └── systems/                 # Изолированные подсистемы (terrainMaterials V2, ultraModels, explosionLight...)
+│   │   └── systems/                 # 19 подсистем (inputBinding, blockInteraction, terrainMaterials V2, ultraModels...)
 │   ├── services/                    # Облачные сохранения, санитайзеры, Google-интеграции
 │   └── db/                          # Схема PostgreSQL + Drizzle ORM
 ├── scripts/                         # bench.ts (бенчмарк движка) и check-project.ts (6-этапный quality gate)
@@ -196,9 +199,9 @@ docker compose up --build
 
 ### Основные команды
 ```bash
-npm run check:all   # Полный quality gate: типы, 208+ тестов, правила Firestore, бенчмарк, сборка, бюджеты, PWA и сверка версий
+npm run check:all   # Полный quality gate: типы, 212 тестов, правила Firestore, бенчмарк, сборка, бюджеты, PWA и сверка версий
 npm run check       # Проверка: TypeScript, правила Firestore, все unit/HTTP/WS тесты и сборка
-npm test            # Запуск всех 208+ модульных и интеграционных тестов (node:test через tsx)
+npm test            # Запуск всех 212 модульных и интеграционных тестов (node:test через tsx)
 npm run bench       # Бенчмарк генерации миров, Greedy Mesher + 3D BFS-освещения и миникарты
 npm run typecheck   # Проверка типов TypeScript (tsc --noEmit)
 npm run lint:rules  # Аудит правил безопасности firestore.rules (ESLint)

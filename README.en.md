@@ -6,7 +6,7 @@
 
 [🇷🇺 Русский](README.md) · **🇬🇧 English**
 
-[![Version](https://img.shields.io/badge/Version-v3.1.0-0ea5e9.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v3.2.0-0ea5e9.svg)](CHANGELOG.md)
 [![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
@@ -25,12 +25,14 @@ An authentic, serious Minecraft Java Edition clone in the browser featuring **Vi
 
 > [!NOTE]
 > **🦀 Rust is coming.** A next-generation **Rust + WebAssembly (`simd128`)** voxel acceleration core is in the works for dramatically faster 3D RGB lighting, Greedy Meshing, and world generation. The TypeScript edition remains the default.
+>
+> **🙏 Thank you for your patience — open update v3.2.0 is live!** While the Rust engine is being built, we shipped **v3.2.0** as a thank-you and apology for the wait: ultra-optimized TypeScript hot paths (**1.60× faster chunk meshing** — `225.6 → 141.2 ms` cold start and **`5.81 ms/chunk` / `172 chunks/s`** steady-state worker throughput, **+11.8%** faster Overworld generation), heavy monoliths (`chunkMesherCore`, `world`, `MinecraftEngine`) cleanly split into focused systems, and full workspace hygiene. See [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
 ## Screenshots
 
-### Title Screen & Live 3D Panorama (v3.1.0)
+### Title Screen & Live 3D Panorama (v3.2.0)
 ![Minecraft by Neon Title Screen](docs/screenshots/title-screen.png)
 
 ### Overworld — Vibrant Visuals, 4K PBR, Water Optics & Blender `.glb` Mobs
@@ -52,7 +54,7 @@ An authentic, serious Minecraft Java Edition clone in the browser featuring **Vi
 - **26 Articulated Blender `.glb` Voxel Models (`ultraModels.ts`, `mobs.ts`)**: Cubic Minecraft-authentic `.glb` models with independent skeletal limb and head animation.
 - **Sound Engine 2.0 (Lossless FLAC + 3D Acoustics)**: 44 lossless `.flac` tracks, authentic UI/advancement audio, 3D spatial attenuation, stereo/HRTF panning, cave reverb, and underwater low-pass filtering.
 - **Distant Horizons (Up to 32 Chunks)**: Multi-ring distant LOD terrain (`distantHorizons.ts`) with sky-matched Mie atmospheric blending and an `AdaptivePerformanceController` targeting smooth 60 FPS.
-- **Strict Bundle Discipline & Offline-Ready PWA**: Vite 8 / Rolldown code splitting keeps `vendor-firebase`, `vendor-maps`, multiplayer, and all modals strictly lazy-loaded on demand, while `public/sw.js` (`v3.1.0`) caches static assets for offline play.
+- **Strict Bundle Discipline & Offline-Ready PWA**: Vite 8 / Rolldown code splitting keeps `vendor-firebase`, `vendor-maps`, multiplayer, and all modals strictly lazy-loaded on demand, while `public/sw.js` (`v3.2.0`) caches static assets for offline play.
 
 ### Gameplay, Physics, Mob AI & Full-Stack
 - **Authentic Minecraft Block Physics (`physics.ts`)**: Low-friction Ice gliding, Soul Sand slowdown, Cobweb snare & MLG fall negation, Hay Bale (`-80%`) and Bed (`-50%` + bounce) fall cushioning, sprint-jump forward impulse, pitch-directed underwater sprint-swimming, and smooth exact slab/stair step-up.
@@ -90,7 +92,7 @@ An authentic, serious Minecraft Java Edition clone in the browser featuring **Vi
 | Photo Mode (Sun, Weather, FOV, LUTs, Shaders) | `F4` |
 | Cinematic Mode (Hide HUD) | `F1` |
 | Instant PNG Screenshot | `F2` |
-| Debug Overlay v3.1.0 (FPS, sparkline, chunks, workers, WebGPU/WebGL2) | `F3` |
+| Debug Overlay v3.2.0 (FPS, sparkline, chunks, workers, WebGPU/WebGL2) | `F3` |
 | Camera (1st / 3rd Person) | `F5` |
 | Zoom | `Z` or `C` |
 | Mute Audio | `N` |
@@ -148,9 +150,9 @@ docker compose up --build
 
 ### Verification & Benchmarks
 ```bash
-npm run check:all   # Full quality gate: TypeScript, 208+ tests, Firestore rules, benchmark, build, bundle budgets, PWA/SEO & version/command parity
+npm run check:all   # Full quality gate: TypeScript, 212 tests, Firestore rules, benchmark, build, bundle budgets, PWA/SEO & version/command parity
 npm run check       # CI gate: TypeScript, Firestore rules, all unit & HTTP/WS tests, production build
-npm test            # Run all 208+ unit & live HTTP/WebSocket integration tests (node:test via tsx)
+npm test            # Run all 212 unit & live HTTP/WebSocket integration tests (node:test via tsx)
 npm run bench       # Run deterministic Voxel World, Greedy Mesher & Minimap throughput benchmarks
 npm run typecheck   # TypeScript type checking (tsc --noEmit)
 npm run lint:rules  # Firestore security rules audit (ESLint)

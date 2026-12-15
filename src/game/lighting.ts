@@ -6,10 +6,15 @@ export const MAX_BLOCK_LIGHT = 15;
 /** Hostile mobs only spawn in dark areas at or below this block-light level. */
 export const HOSTILE_SPAWN_MAX_LIGHT = 7;
 
-const HALO = 4; // 4-block border around chunk so torches & skylights cross chunk seams cleanly
-const GRID_W = CHUNK_SIZE + HALO * 2; // 24
-const GRID_SLICE = GRID_W * GRID_W; // 576
-const GRID_TOTAL = CHUNK_HEIGHT * GRID_SLICE; // 36864
+export const LIGHT_HALO = 4; // 4-block border around chunk so torches & skylights cross chunk seams cleanly
+export const LIGHT_GRID_W = CHUNK_SIZE + LIGHT_HALO * 2; // 24
+export const LIGHT_GRID_SLICE = LIGHT_GRID_W * LIGHT_GRID_W; // 576
+export const LIGHT_GRID_TOTAL = CHUNK_HEIGHT * LIGHT_GRID_SLICE; // 36864
+
+const HALO = LIGHT_HALO;
+const GRID_W = LIGHT_GRID_W;
+const GRID_SLICE = LIGHT_GRID_SLICE;
+const GRID_TOTAL = LIGHT_GRID_TOTAL;
 
 // Zero-GC reusable scratch buffers for chunk light computation (eliminates per-build allocations)
 const POOLED_BLOCK_LEVELS = new Uint8Array(GRID_TOTAL);
@@ -19,13 +24,24 @@ const POOLED_LIGHT_B = new Uint8Array(GRID_TOTAL);
 const POOLED_SKY_LEVELS = new Uint8Array(GRID_TOTAL);
 const POOLED_QUEUE = new Int32Array(GRID_TOTAL);
 
+// Precomputed flat-index -> (gx, gz, y) coordinate LUTs eliminate integer divisions in hot BFS loops
+const IDX_TO_GX = new Uint8Array(GRID_TOTAL);
+const IDX_TO_GZ = new Uint8Array(GRID_TOTAL);
+const IDX_TO_Y = new Uint8Array(GRID_TOTAL);
+for (let y = 0; y < CHUNK_HEIGHT; y++) {
+  const yOff = y * GRID_SLICE;
+  for (let gz = 0; gz < GRID_W; gz++) {
+    const zOff = yOff + gz * GRID_W;
+    for (let gx = 0; gx < GRID_W; gx++) {
+      const idx = zOff + gx;
+      IDX_TO_GX[idx] = gx;
+      IDX_TO_GZ[idx] = gz;
+      IDX_TO_Y[idx] = y;
+    }
+  }
+}
+
 // O(1) RGB Colored Block-Light LUT (3 bytes per BlockId: [R, G, B] each in 0..15)
-// Calibrated to 100-ref Vibrant Visuals colored lighting (#001, #002, #004, #009, #016, #033, #056, #066):
-// - Torch / Lantern / Campfire / Glowstone / Lava / Glow Berries: warm amber-gold (#FFA034)
-// - Sea Lantern / Beacon / Conduit: crisp oceanic aqua-cyan (#3EE8F5 / #9CEEFF)
-// - Sculk Sensor: bioluminescent deep-dark teal (#2CE8FF)
-// - Nether Portal / Amethyst Cluster / Enchanting Table / End Portal / Dragon Egg: violet-magenta (#9A4DFF)
-// - Redstone Torch / Redstone Ore: crimson-ruby (#E83A28)
 const BLOCK_LIGHT_RGB_LUT = new Uint8Array(256 * 3);
 const BLOCK_LIGHT_HEX_LUT = new Uint32Array(256);
 
@@ -42,13 +58,11 @@ function initBlockLightRgbLut(): void {
     let hex = 0xffa83e;
 
     if (id === BlockId.SeaLantern || id === BlockId.Beacon || id === BlockId.Conduit) {
-      // Icy oceanic cyan-aqua (#6AEBFF / #9CEEFF)
       rf = 0.48;
       gf = 0.94;
       bf = 1.0;
       hex = 0x72ebff;
     } else if (id === BlockId.SculkSensor) {
-      // Deep Dark bioluminescent cyan-teal (#2CE8FF)
       rf = 0.20;
       gf = 0.92;
       bf = 1.0;
@@ -60,25 +74,21 @@ function initBlockLightRgbLut(): void {
       id === BlockId.EndPortal ||
       id === BlockId.DragonEgg
     ) {
-      // Mystical violet-magenta (#9A4DFF)
       rf = 0.74;
       gf = 0.36;
       bf = 1.0;
       hex = 0xa254ff;
     } else if (id === BlockId.RedstoneTorch || id === BlockId.RedstoneOre) {
-      // Crimson redstone glow (#E83A28)
       rf = 1.0;
       gf = 0.28;
       bf = 0.18;
       hex = 0xef4432;
     } else if (id === BlockId.Lava) {
-      // Molten volcanic orange (#FF7A1C)
       rf = 1.0;
       gf = 0.56;
       bf = 0.16;
       hex = 0xff7a1c;
     } else if (id === BlockId.GlowVines || id === BlockId.GlowBerries) {
-      // Lush Cave warm honey-gold (#FFC252)
       rf = 1.0;
       gf = 0.78;
       bf = 0.36;
@@ -136,11 +146,6 @@ for (let g = 0; g < GRID_W; g++) {
   }
 }
 
-const DIRS_X = new Int8Array([1, -1, 0, 0, 0, 0]);
-const DIRS_Y = new Int8Array([0, 0, 1, -1, 0, 0]);
-const DIRS_Z = new Int8Array([0, 0, 0, 0, 1, -1]);
-const DIR_STRIDE = new Int32Array([1, -1, GRID_SLICE, -GRID_SLICE, GRID_W, -GRID_W]);
-
 export interface ChunkLightGrid {
   /** Scalar block light levels [0..15] (max of RGB channels) indexed by (y * GRID_SLICE + (lz + HALO) * GRID_W + (lx + HALO)). */
   levels: Uint8Array;
@@ -152,6 +157,8 @@ export interface ChunkLightGrid {
   lightB: Uint8Array;
   /** Sky light levels [0..15] for natural cave & overhang shadowing. */
   skyLevels: Uint8Array;
+  /** True iff at least one emissive voxel contributed block light inside this chunk's 24x24 halo. */
+  hasBlockLight: boolean;
   sample(lx: number, y: number, lz: number): number;
   sampleR(lx: number, y: number, lz: number): number;
   sampleG(lx: number, y: number, lz: number): number;
@@ -167,6 +174,7 @@ const REUSABLE_LIGHT_GRID: ChunkLightGrid = {
   lightG: POOLED_LIGHT_G,
   lightB: POOLED_LIGHT_B,
   skyLevels: POOLED_SKY_LEVELS,
+  hasBlockLight: false,
   sample(lx: number, y: number, lz: number): number {
     if (y < 0 || y >= CHUNK_HEIGHT) return 0;
     const gx = lx + HALO;
@@ -226,7 +234,7 @@ export interface ChunkLightNeighborMeta {
 /**
  * Computes BOTH a chunk's 3D RGB Colored BFS block-light field (R/G/B 0..15) AND 3D skylight field (0..15)
  * using 3x3 chunk prefetch LUTs, emissive Y-band skipping, dirty-range clearing,
- * frontier-gated skylight BFS, and zero-GC pooled typed buffers.
+ * division-free coordinate LUTs, unrolled 6-neighbor BFS, and zero-GC pooled typed buffers.
  */
 export function computeChunkBlockLight(world: VoxelWorld, cx: number, cz: number): ChunkLightGrid {
   const isNether = world.dimension === 'nether';
@@ -287,22 +295,38 @@ function computeChunkBlockLightInternal(
   haloMaxEmY: number,
 ): ChunkLightGrid {
   activeIsNether = isNether;
+  REUSABLE_LIGHT_GRID.hasBlockLight = false;
 
-  const scanTop = Math.min(CHUNK_HEIGHT - 1, maxY + 2);
-  const topY = Math.min(CHUNK_HEIGHT - 1, scanTop + 1);
+  const opaqueLut = BLOCK_OPAQUE_LUT;
+  const emissionLut = BLOCK_EMISSION_LUT;
+  const chunkHeight = CHUNK_HEIGHT;
+  const oakLeavesId = BlockId.OakLeaves;
+  const birchLeavesId = BlockId.BirchLeaves;
+  const spruceLeavesId = BlockId.SpruceLeaves;
+  const waterId = BlockId.Water;
+  const neighbors = LIGHT_NEIGHBORS;
+  const blockLevels = POOLED_BLOCK_LEVELS;
+  const lightR = POOLED_LIGHT_R;
+  const lightG = POOLED_LIGHT_G;
+  const lightB = POOLED_LIGHT_B;
+  const skyLevels = POOLED_SKY_LEVELS;
+  const queue = POOLED_QUEUE;
+
+  const scanTop = Math.min(chunkHeight - 1, maxY + 2);
+  const topY = Math.min(chunkHeight - 1, scanTop + 1);
   const activeClearEnd = Math.min(GRID_TOTAL, (topY + 2) * GRID_SLICE);
 
   // Only zero previously dirtied block-light range (O(0) across consecutive emitter-free chunks!)
   if (lastBlockLightDirtyEnd > 0) {
-    POOLED_BLOCK_LEVELS.fill(0, 0, lastBlockLightDirtyEnd);
-    POOLED_LIGHT_R.fill(0, 0, lastBlockLightDirtyEnd);
-    POOLED_LIGHT_G.fill(0, 0, lastBlockLightDirtyEnd);
-    POOLED_LIGHT_B.fill(0, 0, lastBlockLightDirtyEnd);
+    blockLevels.fill(0, 0, lastBlockLightDirtyEnd);
+    lightR.fill(0, 0, lastBlockLightDirtyEnd);
+    lightG.fill(0, 0, lastBlockLightDirtyEnd);
+    lightB.fill(0, 0, lastBlockLightDirtyEnd);
     lastBlockLightDirtyEnd = 0;
   }
-  POOLED_SKY_LEVELS.fill(isNether ? 5 : 0, 0, activeClearEnd);
+  skyLevels.fill(isNether ? 5 : 0, 0, activeClearEnd);
 
-  // 1. Seed & propagate 3D RGB Colored BFS Block Light ONLY inside the exact vertical band containing emissives!
+  // 1. Seed & propagate 3D RGB Colored BFS Block Light ONLY inside the exact vertical band containing emissives
   if (haloMaxEmY >= haloMinEmY) {
     let head = 0;
     let tail = 0;
@@ -318,22 +342,22 @@ function computeChunkBlockLightInternal(
         const lz4 = GZ_TO_LZ4[gz];
         const zOff = yOff + gz * GRID_W;
         for (let gx = 0; gx < GRID_W; gx++) {
-          const chBlocks = LIGHT_NEIGHBORS[dz3 + GX_TO_DX[gx]];
+          const chBlocks = neighbors[dz3 + GX_TO_DX[gx]];
           if (!chBlocks) continue;
           const id = chBlocks[yShift | lz4 | GX_TO_LX[gx]];
           if (id === 0) continue;
-          const em = BLOCK_EMISSION_LUT[id];
+          const em = emissionLut[id];
           if (em > 0) {
             const idx = zOff + gx;
             const rgbOff = id * 3;
             const er = BLOCK_LIGHT_RGB_LUT[rgbOff];
             const eg = BLOCK_LIGHT_RGB_LUT[rgbOff + 1];
             const eb = BLOCK_LIGHT_RGB_LUT[rgbOff + 2];
-            if (em > POOLED_BLOCK_LEVELS[idx]) POOLED_BLOCK_LEVELS[idx] = em;
-            if (er > POOLED_LIGHT_R[idx]) POOLED_LIGHT_R[idx] = er;
-            if (eg > POOLED_LIGHT_G[idx]) POOLED_LIGHT_G[idx] = eg;
-            if (eb > POOLED_LIGHT_B[idx]) POOLED_LIGHT_B[idx] = eb;
-            POOLED_QUEUE[tail++] = idx;
+            if (em > blockLevels[idx]) blockLevels[idx] = em;
+            if (er > lightR[idx]) lightR[idx] = er;
+            if (eg > lightG[idx]) lightG[idx] = eg;
+            if (eb > lightB[idx]) lightB[idx] = eb;
+            queue[tail++] = idx;
             if (idx > maxTouchedIdx) maxTouchedIdx = idx;
           }
         }
@@ -341,55 +365,60 @@ function computeChunkBlockLightInternal(
     }
 
     if (tail > 0) {
+      REUSABLE_LIGHT_GRID.hasBlockLight = true;
+
+      const tryRelaxBlockLight = (
+        nIdx: number,
+        nx: number,
+        ny: number,
+        nz: number,
+        nextLvl: number,
+        nextR: number,
+        nextG: number,
+        nextB: number,
+      ): void => {
+        if (
+          blockLevels[nIdx] >= nextLvl &&
+          lightR[nIdx] >= nextR &&
+          lightG[nIdx] >= nextG &&
+          lightB[nIdx] >= nextB
+        ) {
+          return;
+        }
+        const ch = neighbors[GZ_TO_DZ3[nz] + GX_TO_DX[nx]];
+        if (ch !== null && opaqueLut[ch[(ny << 8) | GZ_TO_LZ4[nz] | GX_TO_LX[nx]]] === 1) return;
+        if (nextLvl > blockLevels[nIdx]) blockLevels[nIdx] = nextLvl;
+        if (nextR > lightR[nIdx]) lightR[nIdx] = nextR;
+        if (nextG > lightG[nIdx]) lightG[nIdx] = nextG;
+        if (nextB > lightB[nIdx]) lightB[nIdx] = nextB;
+        if (tail < GRID_TOTAL) {
+          queue[tail++] = nIdx;
+        }
+        if (nIdx > maxTouchedIdx) maxTouchedIdx = nIdx;
+      };
+
       while (head < tail) {
-        const idx = POOLED_QUEUE[head++];
-        const curLvl = POOLED_BLOCK_LEVELS[idx];
-        const curR = POOLED_LIGHT_R[idx];
-        const curG = POOLED_LIGHT_G[idx];
-        const curB = POOLED_LIGHT_B[idx];
+        const idx = queue[head++];
+        const curLvl = blockLevels[idx];
+        const curR = lightR[idx];
+        const curG = lightG[idx];
+        const curB = lightB[idx];
         if (curLvl <= 1 && curR <= 1 && curG <= 1 && curB <= 1) continue;
 
-        const y = (idx / GRID_SLICE) | 0;
-        const rem = idx - y * GRID_SLICE;
-        const gz = (rem / GRID_W) | 0;
-        const gx = rem - gz * GRID_W;
+        const gx = IDX_TO_GX[idx];
+        const gz = IDX_TO_GZ[idx];
+        const y = IDX_TO_Y[idx];
         const nextLvl = curLvl > 0 ? curLvl - 1 : 0;
         const nextR = curR > 0 ? curR - 1 : 0;
         const nextG = curG > 0 ? curG - 1 : 0;
         const nextB = curB > 0 ? curB - 1 : 0;
 
-        for (let d = 0; d < 6; d++) {
-          const nx = gx + DIRS_X[d];
-          const ny = y + DIRS_Y[d];
-          const nz = gz + DIRS_Z[d];
-          if (nx < 0 || nx >= GRID_W || nz < 0 || nz >= GRID_W || ny < 0 || ny >= CHUNK_HEIGHT) {
-            continue;
-          }
-          const nIdx = idx + DIR_STRIDE[d];
-          if (
-            POOLED_BLOCK_LEVELS[nIdx] >= nextLvl &&
-            POOLED_LIGHT_R[nIdx] >= nextR &&
-            POOLED_LIGHT_G[nIdx] >= nextG &&
-            POOLED_LIGHT_B[nIdx] >= nextB
-          ) {
-            continue;
-          }
-
-          const chBlocks = LIGHT_NEIGHBORS[GZ_TO_DZ3[nz] + GX_TO_DX[nx]];
-          if (chBlocks) {
-            const nid = chBlocks[(ny << 8) | GZ_TO_LZ4[nz] | GX_TO_LX[nx]];
-            if (BLOCK_OPAQUE_LUT[nid] === 1) continue;
-          }
-
-          if (nextLvl > POOLED_BLOCK_LEVELS[nIdx]) POOLED_BLOCK_LEVELS[nIdx] = nextLvl;
-          if (nextR > POOLED_LIGHT_R[nIdx]) POOLED_LIGHT_R[nIdx] = nextR;
-          if (nextG > POOLED_LIGHT_G[nIdx]) POOLED_LIGHT_G[nIdx] = nextG;
-          if (nextB > POOLED_LIGHT_B[nIdx]) POOLED_LIGHT_B[nIdx] = nextB;
-          if (tail < GRID_TOTAL) {
-            POOLED_QUEUE[tail++] = nIdx;
-          }
-          if (nIdx > maxTouchedIdx) maxTouchedIdx = nIdx;
-        }
+        if (gx + 1 < GRID_W) tryRelaxBlockLight(idx + 1, gx + 1, y, gz, nextLvl, nextR, nextG, nextB);
+        if (gx > 0) tryRelaxBlockLight(idx - 1, gx - 1, y, gz, nextLvl, nextR, nextG, nextB);
+        if (y + 1 < chunkHeight) tryRelaxBlockLight(idx + GRID_SLICE, gx, y + 1, gz, nextLvl, nextR, nextG, nextB);
+        if (y > 0) tryRelaxBlockLight(idx - GRID_SLICE, gx, y - 1, gz, nextLvl, nextR, nextG, nextB);
+        if (gz + 1 < GRID_W) tryRelaxBlockLight(idx + GRID_W, gx, y, gz + 1, nextLvl, nextR, nextG, nextB);
+        if (gz > 0) tryRelaxBlockLight(idx - GRID_W, gx, y, gz - 1, nextLvl, nextR, nextG, nextB);
       }
       lastBlockLightDirtyEnd = Math.min(GRID_TOTAL, maxTouchedIdx + 1);
     }
@@ -397,38 +426,35 @@ function computeChunkBlockLightInternal(
 
   // 2. Compute Overworld Vertical Skylight Columns + Frontier-Gated Lateral Spill into caves & overhangs
   if (!isNether) {
-    POOLED_SKY_LEVELS.fill(MAX_BLOCK_LIGHT, topY * GRID_SLICE, GRID_TOTAL);
+    skyLevels.fill(MAX_BLOCK_LIGHT, topY * GRID_SLICE, GRID_TOTAL);
 
+    const topBase = topY * GRID_SLICE;
     for (let gz = 0; gz < GRID_W; gz++) {
       const dz3 = GZ_TO_DZ3[gz];
       const lz4 = GZ_TO_LZ4[gz];
       const zOff = gz * GRID_W;
       for (let gx = 0; gx < GRID_W; gx++) {
-        const chBlocks = LIGHT_NEIGHBORS[dz3 + GX_TO_DX[gx]];
-        const lx = GX_TO_LX[gx];
-        let sky = MAX_BLOCK_LIGHT;
+        const chBlocks = neighbors[dz3 + GX_TO_DX[gx]];
+        let idx = topBase + zOff + gx;
         if (!chBlocks) {
-          for (let y = topY; y >= 0; y--) {
-            POOLED_SKY_LEVELS[y * GRID_SLICE + zOff + gx] = MAX_BLOCK_LIGHT;
+          for (let y = topY; y >= 0; y--, idx -= GRID_SLICE) {
+            skyLevels[idx] = MAX_BLOCK_LIGHT;
           }
           continue;
         }
-        for (let y = topY; y >= 0; y--) {
-          const id = chBlocks[(y << 8) | lz4 | lx];
+        const col = lz4 | GX_TO_LX[gx];
+        let sky = MAX_BLOCK_LIGHT;
+        for (let y = topY; y >= 0; y--, idx -= GRID_SLICE) {
+          const id = chBlocks[(y << 8) | col];
           if (id !== 0) {
-            if (BLOCK_OPAQUE_LUT[id] === 1) {
+            if (opaqueLut[id] === 1) {
               break;
             }
-            if (
-              id === BlockId.OakLeaves ||
-              id === BlockId.BirchLeaves ||
-              id === BlockId.SpruceLeaves ||
-              id === BlockId.Water
-            ) {
+            if (id === oakLeavesId || id === birchLeavesId || id === spruceLeavesId || id === waterId) {
               sky = sky > 2 ? sky - 2 : 0;
             }
           }
-          POOLED_SKY_LEVELS[y * GRID_SLICE + zOff + gx] = sky;
+          skyLevels[idx] = sky;
         }
       }
     }
@@ -437,53 +463,104 @@ function computeChunkBlockLightInternal(
     let skyTail = 0;
     for (let y = 0; y <= scanTop; y++) {
       const yOff = y * GRID_SLICE;
+      const hasDown = y > 0;
       for (let gz = 0; gz < GRID_W; gz++) {
         const zOff = yOff + gz * GRID_W;
+        const hasZPlus = gz + 1 < GRID_W;
+        const hasZMinus = gz > 0;
         for (let gx = 0; gx < GRID_W; gx++) {
           const idx = zOff + gx;
-          const curSky = POOLED_SKY_LEVELS[idx];
+          const curSky = skyLevels[idx];
           if (curSky <= 2) continue;
           const threshold = curSky - 2;
           if (
-            (gx + 1 < GRID_W && POOLED_SKY_LEVELS[idx + 1] < threshold) ||
-            (gx > 0 && POOLED_SKY_LEVELS[idx - 1] < threshold) ||
-            (gz + 1 < GRID_W && POOLED_SKY_LEVELS[idx + GRID_W] < threshold) ||
-            (gz > 0 && POOLED_SKY_LEVELS[idx - GRID_W] < threshold) ||
-            (y > 0 && POOLED_SKY_LEVELS[idx - GRID_SLICE] < threshold)
+            (gx + 1 < GRID_W && skyLevels[idx + 1] < threshold) ||
+            (gx > 0 && skyLevels[idx - 1] < threshold) ||
+            (hasZPlus && skyLevels[idx + GRID_W] < threshold) ||
+            (hasZMinus && skyLevels[idx - GRID_W] < threshold) ||
+            (hasDown && skyLevels[idx - GRID_SLICE] < threshold)
           ) {
-            POOLED_QUEUE[skyTail++] = idx;
+            queue[skyTail++] = idx;
           }
         }
       }
     }
 
     while (skyHead < skyTail) {
-      const idx = POOLED_QUEUE[skyHead++];
-      const curSky = POOLED_SKY_LEVELS[idx];
+      const idx = queue[skyHead++];
+      const curSky = skyLevels[idx];
       if (curSky <= 2) continue;
-      const y = (idx / GRID_SLICE) | 0;
-      const rem = idx - y * GRID_SLICE;
-      const gz = (rem / GRID_W) | 0;
-      const gx = rem - gz * GRID_W;
+      const gx = IDX_TO_GX[idx];
+      const gz = IDX_TO_GZ[idx];
+      const y = IDX_TO_Y[idx];
       const nextSky = curSky - 2;
+      const yShift = y << 8;
+      const dz3 = GZ_TO_DZ3[gz];
+      const lz4 = GZ_TO_LZ4[gz];
 
-      for (let d = 0; d < 6; d++) {
-        const nx = gx + DIRS_X[d];
-        const ny = y + DIRS_Y[d];
-        const nz = gz + DIRS_Z[d];
-        if (nx < 0 || nx >= GRID_W || nz < 0 || nz >= GRID_W || ny < 0 || ny > scanTop) continue;
-        const nIdx = idx + DIR_STRIDE[d];
-        if (POOLED_SKY_LEVELS[nIdx] >= nextSky) continue;
-        const chBlocks = LIGHT_NEIGHBORS[GZ_TO_DZ3[nz] + GX_TO_DX[nx]];
-        if (chBlocks && BLOCK_OPAQUE_LUT[chBlocks[(ny << 8) | GZ_TO_LZ4[nz] | GX_TO_LX[nx]]] === 1) {
-          continue;
+      if (gx + 1 < GRID_W) {
+        const nIdx = idx + 1;
+        if (skyLevels[nIdx] < nextSky) {
+          const ch = neighbors[dz3 + GX_TO_DX[gx + 1]];
+          if (ch === null || opaqueLut[ch[yShift | lz4 | GX_TO_LX[gx + 1]]] === 0) {
+            skyLevels[nIdx] = nextSky;
+            queue[skyTail++] = nIdx;
+          }
         }
-        POOLED_SKY_LEVELS[nIdx] = nextSky;
-        POOLED_QUEUE[skyTail++] = nIdx;
+      }
+      if (gx > 0) {
+        const nIdx = idx - 1;
+        if (skyLevels[nIdx] < nextSky) {
+          const ch = neighbors[dz3 + GX_TO_DX[gx - 1]];
+          if (ch === null || opaqueLut[ch[yShift | lz4 | GX_TO_LX[gx - 1]]] === 0) {
+            skyLevels[nIdx] = nextSky;
+            queue[skyTail++] = nIdx;
+          }
+        }
+      }
+      if (y + 1 <= scanTop) {
+        const nIdx = idx + GRID_SLICE;
+        if (skyLevels[nIdx] < nextSky) {
+          const ch = neighbors[dz3 + GX_TO_DX[gx]];
+          if (ch === null || opaqueLut[ch[((y + 1) << 8) | lz4 | GX_TO_LX[gx]]] === 0) {
+            skyLevels[nIdx] = nextSky;
+            queue[skyTail++] = nIdx;
+          }
+        }
+      }
+      if (y > 0) {
+        const nIdx = idx - GRID_SLICE;
+        if (skyLevels[nIdx] < nextSky) {
+          const ch = neighbors[dz3 + GX_TO_DX[gx]];
+          if (ch === null || opaqueLut[ch[((y - 1) << 8) | lz4 | GX_TO_LX[gx]]] === 0) {
+            skyLevels[nIdx] = nextSky;
+            queue[skyTail++] = nIdx;
+          }
+        }
+      }
+      if (gz + 1 < GRID_W) {
+        const nIdx = idx + GRID_W;
+        if (skyLevels[nIdx] < nextSky) {
+          const ch = neighbors[GZ_TO_DZ3[gz + 1] + GX_TO_DX[gx]];
+          if (ch === null || opaqueLut[ch[yShift | GZ_TO_LZ4[gz + 1] | GX_TO_LX[gx]]] === 0) {
+            skyLevels[nIdx] = nextSky;
+            queue[skyTail++] = nIdx;
+          }
+        }
+      }
+      if (gz > 0) {
+        const nIdx = idx - GRID_W;
+        if (skyLevels[nIdx] < nextSky) {
+          const ch = neighbors[GZ_TO_DZ3[gz - 1] + GX_TO_DX[gx]];
+          if (ch === null || opaqueLut[ch[yShift | GZ_TO_LZ4[gz - 1] | GX_TO_LX[gx]]] === 0) {
+            skyLevels[nIdx] = nextSky;
+            queue[skyTail++] = nIdx;
+          }
+        }
       }
     }
   } else if (activeClearEnd < GRID_TOTAL) {
-    POOLED_SKY_LEVELS.fill(5, activeClearEnd);
+    skyLevels.fill(5, activeClearEnd);
   }
 
   return REUSABLE_LIGHT_GRID;
@@ -590,8 +667,7 @@ export function shouldFlipQuadDiagonal(l0: number, l1: number, l2: number, l3: n
 }
 
 /**
- * Zero-allocation in-place RGB Colored block-light tinting onto `rgb[0..2]` (#001, #002, #004, #016, #033).
- * Preserves authentic hues across warm torches, cyan sea lanterns/beacons/sculk, violet portals/amethyst, and redstone!
+ * Zero-allocation in-place RGB Colored block-light tinting onto `rgb[0..2]`.
  */
 export function applyColoredBlockLightTintInto(
   rgb: Float32Array,
@@ -604,7 +680,6 @@ export function applyColoredBlockLightTintInto(
   const tr = lightR >= MAX_BLOCK_LIGHT ? 1 : lightR <= 0 ? 0 : lightR * invMax;
   const tg = lightG >= MAX_BLOCK_LIGHT ? 1 : lightG <= 0 ? 0 : lightG * invMax;
   const tb = lightB >= MAX_BLOCK_LIGHT ? 1 : lightB <= 0 ? 0 : lightB * invMax;
-  // Non-linear perceptual glow falloff per channel
   const gr = tr * tr * 0.62 + tr * 0.16;
   const gg = tg * tg * 0.62 + tg * 0.16;
   const gb = tb * tb * 0.62 + tb * 0.16;
@@ -651,7 +726,6 @@ export function applyColoredBlockLightTint(
 export function applyBlockLightTintInto(rgb: Float32Array, blockLight: number): void {
   if (blockLight <= 0) return;
   const t = blockLight >= MAX_BLOCK_LIGHT ? 1 : blockLight * (1 / MAX_BLOCK_LIGHT);
-  // Warm blackbody falloff: richer amber at mid-distance, clean warm white-gold close to emitter
   const glow = t * t * 0.64 + t * 0.17;
   const nr = rgb[0] + glow * 0.58;
   const ng = rgb[1] + glow * 0.40;

@@ -24,5 +24,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", "local", "rust"]
+  "exclude": ["dist", "rust"]
 }

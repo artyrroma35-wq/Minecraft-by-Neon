@@ -354,10 +354,15 @@ export class TypedMeshBuilder {
     const p3 = vi * 3;
     const p2 = vi * 2;
     const p4 = vi * 4;
+    const pos = this.positions;
+    const norm = this.normals;
+    const uvs = this.uvs;
+    const tr = this.tileRects;
+    const col = this.colors;
 
-    this.positions[p3] = px;
-    this.positions[p3 + 1] = py;
-    this.positions[p3 + 2] = pz;
+    pos[p3] = px;
+    pos[p3 + 1] = py;
+    pos[p3 + 2] = pz;
 
     if (px < this.minX) this.minX = px;
     if (px > this.maxX) this.maxX = px;
@@ -366,21 +371,21 @@ export class TypedMeshBuilder {
     if (pz < this.minZ) this.minZ = pz;
     if (pz > this.maxZ) this.maxZ = pz;
 
-    this.normals[p3] = nx;
-    this.normals[p3 + 1] = ny;
-    this.normals[p3 + 2] = nz;
+    norm[p3] = nx;
+    norm[p3 + 1] = ny;
+    norm[p3 + 2] = nz;
 
-    this.uvs[p2] = u;
-    this.uvs[p2 + 1] = v;
+    uvs[p2] = u;
+    uvs[p2 + 1] = v;
 
-    this.tileRects[p4] = trU0;
-    this.tileRects[p4 + 1] = trV0;
-    this.tileRects[p4 + 2] = trUSpan;
-    this.tileRects[p4 + 3] = trVSpan;
+    tr[p4] = trU0;
+    tr[p4 + 1] = trV0;
+    tr[p4 + 2] = trUSpan;
+    tr[p4 + 3] = trVSpan;
 
-    this.colors[p3] = r;
-    this.colors[p3 + 1] = g;
-    this.colors[p3 + 2] = b;
+    col[p3] = r;
+    col[p3 + 1] = g;
+    col[p3 + 2] = b;
 
     this.sways[vi] = sway;
     this.vertexCount = vi + 1;

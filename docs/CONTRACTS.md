@@ -22,8 +22,12 @@
 | --- | --- | --- |
 | `blocks.ts` | Каталог блоков и предметов | `BlockId`, `ITEMS`, `getItemDef`, `getMiningDuration`, `computeAttackDamage` |
 | `world.ts` | Воксельный мир и генератор биомов | `VoxelWorld`, `CHUNK_SIZE`, `SEA_LEVEL`, `worldToChunk`, `WorldModification` |
-| `chunkMesherCore.ts` | Greedy Meshing + 4-соседнее RGB Smooth Lighting + AO flip | `extractChunkMeshSnapshot`, `buildChunkMeshBuffersFromSnapshot` |
-| `lighting.ts` | 3-канальный цветной RGB 3D BFS-свет + сглаженные углы | `computeChunkBlockLightFromNeighbors`, `getBlockEmissionRGB`, `getBlockLightColorHex`, `applyColoredBlockLightTintInto`, `computeSmoothCornerLight`, `shouldFlipQuadDiagonal` |
+| `worldStructures.ts` | Процедурные структуры и подземелья | `placeStructuresInChunk`, `placeUndergroundDungeonsInChunk` |
+| `worldGeoStructures.ts` | Дороги, мосты, площадь и 3D-здания гео-миров | `placeGeoWorldFeaturesInChunk`, `GeoStructureContext` |
+| `chunkMesherCore.ts` | Padded 18×66×18 halo, 3-проходный Greedy Mesher + RGB Smooth Lighting | `extractChunkMeshSnapshot`, `buildChunkMeshBuffersFromSnapshot` |
+| `mesher/mesherConstants.ts` | Константы граней, AO-кривая, UV-таблицы и `FACE_TILE_LUT` | `FACES`, `FACE_TILE_LUT`, `AO_CURVE`, `TILE_U0..VSPAN`, `vertexAOIndex` |
+| `mesher/specialBlocks.ts` | Геометрия некубических блоков (ступени, плиты, двери, факелы, редстоун) | `emitSpecialBlockGeometry` |
+| `lighting.ts` | 3-канальный цветной RGB 3D BFS-свет с `hasBlockLight` и LUT | `computeChunkBlockLightFromNeighbors`, `ChunkLightGrid`, `getBlockEmissionRGB`, `applyColoredBlockLightTintInto`, `computeSmoothCornerLight`, `shouldFlipQuadDiagonal` |
 | `graphicsMath.ts` | Линейные палитры неба/Незера, Beer-Lambert, окно Снелла, Френель | `computeSkyAtmosphere`, `computeNetherAtmosphere`, `computeBeerLambertTransmittance`, `computeSnellsWindowFactor`, `computeWaterSchlickFresnel`, `fastChunkKey` |
 | `physics.ts` | AABB-физика игрока, блоки (лёд, сено, паутина, кровать), элитры | `stepPlayerPhysics`, `blockIntersectsPlayer`, `isPlayerTouchingLava`, `PLAYER_EYE_HEIGHT` |
 | `mobAi.ts` | Чистое ИИ-руление мобов (обрывы/лава, паника, стрейф, взгляд) | `isStepSafeForMob`, `computePanicFleeYaw`, `computeRangedStrafeVelocityInto`, `accumulateMobSeparation`, `computeEyeContactPitch` |
@@ -57,27 +61,29 @@
 
 ---
 
-## 4. 17 изолированных подсистем движка (`src/engine/systems/*`)
+## 4. 19 изолированных подсистем движка (`src/engine/systems/*`)
 
-`MinecraftEngine.ts` выступает тонким координатором цикла кадра и ввода, делегируя доменную логику в 17 модулей:
+`MinecraftEngine.ts` выступает координатором цикла кадра и сцены, делегируя доменную логику в 19 модулей:
 
-1. `terrainMaterials.ts` — WebGPU/WebGL2 TSL Графика Vibrant Visuals (V2): 4K PBR+POM, микрофаски, Snow SSS, Beer-Lambert, Френель Шлика, окно Снелла, подводные каустики и двойные солнечные/лунные блики.
-2. `ultraModels.ts` — загрузчик и скелетный риггинг 26 артикулированных Blender `.glb` воксельных моделей.
-3. `dropSystem.ts` — 3D-дропы, слияние стаков и магнит подбора.
-4. `mapSampler.ts` — кэшируемая выборка миникарты и полноэкранной карты мира.
-5. `tntSystem.ts` — физика и фитиль активированного ТНТ.
-6. `explosionLightSystem.ts` — кратеры взрывов, цепная детонация ТНТ и динамический цветной RGB-свет ближайших источников.
-7. `chatCommandSystem.ts` — маршрутизация локального/сетевого чата и всех 30 слэш-команд.
-8. `projectileSystem.ts` — стрелы, огненные шары и Жемчуг Края (общий пул геометрии).
-9. `vehicleSystem.ts` — лодки на воде и вагонетки на рельсах.
-10. `horseSystem.ts` — верховая езда, заряд прыжка и автоподъём.
-11. `campfireJukeboxSystem.ts` — жарка еды на кострах, дым и проигрыватель пластинок.
-12. `endDimensionSystem.ts` — Эндер-дракон (`EndBossSceneController`), кристаллы Края, фейерверки и портал возврата.
-13. `worldSimulationSystem.ts` — рост культур, клеточные жидкости и тики редстоуна.
-14. `beaconSystem.ts` — 3D-лучи маяков и расчёт аур.
-15. `geoMarkers.ts` — 3D-маяки Google Maps мест в гео-мирах.
-16. `savePersistence.ts` — структура `SavedWorldData` и быстрое сохранение.
-17. `worldStorage.ts` — `MultiWorldStorage` на IndexedDB с прозрачным fallback, миграцией старых сохранений и локальным экспортом/импортом `.mcworld.json`.
+1. `inputBindingSystem.ts` — привязка клавиатуры, мыши, Pointer Lock, сенсорного управления и гарантированная очистка слушателей (`bind` / `unbind`).
+2. `blockInteractionSystem.ts` — вся логика ПКМ: взаимодействие с блоками, дверями, сундуками, крафтом, транспортом, предметами и установка блоков.
+3. `terrainMaterials.ts` — WebGPU/WebGL2 TSL Графика Vibrant Visuals (V2): 4K PBR+POM, микрофаски, Snow SSS, Beer-Lambert, Френель Шлика, окно Снелла, подводные каустики и двойные солнечные/лунные блики.
+4. `ultraModels.ts` — загрузчик и скелетный риггинг 26 артикулированных Blender `.glb` воксельных моделей.
+5. `dropSystem.ts` — 3D-дропы, слияние стаков и магнит подбора.
+6. `mapSampler.ts` — кэшируемая выборка миникарты и полноэкранной карты мира.
+7. `tntSystem.ts` — физика и фитиль активированного ТНТ.
+8. `explosionLightSystem.ts` — кратеры взрывов, цепная детонация ТНТ и динамический цветной RGB-свет ближайших источников.
+9. `chatCommandSystem.ts` — маршрутизация локального/сетевого чата и всех 30 слэш-команд.
+10. `projectileSystem.ts` — стрелы, огненные шары и Жемчуг Края (общий пул геометрии).
+11. `vehicleSystem.ts` — лодки на воде и вагонетки на рельсах.
+12. `horseSystem.ts` — верховая езда, заряд прыжка и автоподъём.
+13. `campfireJukeboxSystem.ts` — жарка еды на кострах, дым и проигрыватель пластинок.
+14. `endDimensionSystem.ts` — Эндер-дракон (`EndBossSceneController`), кристаллы Края, фейерверки и портал возврата.
+15. `worldSimulationSystem.ts` — рост культур, клеточные жидкости и тики редстоуна.
+16. `beaconSystem.ts` — 3D-лучи маяков и расчёт аур.
+17. `geoMarkers.ts` — 3D-маяки Google Maps мест в гео-мирах.
+18. `savePersistence.ts` — структура `SavedWorldData` и быстрое сохранение.
+19. `worldStorage.ts` — `MultiWorldStorage` на IndexedDB с прозрачным fallback, миграцией старых сохранений и локальным экспортом/импортом `.mcworld.json`.
 
 ---
 

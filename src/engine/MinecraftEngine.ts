@@ -203,6 +203,7 @@ import {
 } from './mesher';
 import { ChunkWorkerManager } from './ChunkWorkerManager';
 import { BeaconSystem } from './systems/beaconSystem';
+import { executeRightClickAction } from './systems/blockInteractionSystem';
 import { CampfireJukeboxSystem } from './systems/campfireJukeboxSystem';
 import { ChatCommandSystem } from './systems/chatCommandSystem';
 import { DropSystem } from './systems/dropSystem';
@@ -211,6 +212,7 @@ import { ExplosionLightSystem } from './systems/explosionLightSystem';
 import { GeoPlaceMarkerSystem } from './systems/geoMarkers';
 import { UltraModelSystem } from './systems/ultraModels';
 import { HorseRidingSystem } from './systems/horseSystem';
+import { InputBindingSystem } from './systems/inputBindingSystem';
 import { type MinimapData, MinimapSampler, sampleWorldMapGrid } from './systems/mapSampler';
 import { ProjectileSystem } from './systems/projectileSystem';
 import {
@@ -855,10 +857,8 @@ export class MinecraftEngine {
   private leftMouseDown = false;
   private rightMouseHeld = false;
   private rightMouseJustPressed = false;
-  private dragLooking = false;
-  private lastPointerX = 0;
-  private lastPointerY = 0;
   private pointerLocked = false;
+  private inputBindings!: InputBindingSystem;
 
   // Virtual touch controls state (mobile / tablet)
   private touchMode = false;
@@ -868,9 +868,6 @@ export class MinecraftEngine {
   private virtualSprint = false;
   private virtualSneak = false;
   private virtualMining = false;
-  private lookTouchId: number | null = null;
-  private lastTouchX = 0;
-  private lastTouchY = 0;
 
   // Loop lifecycle
   private frameId = 0;
@@ -1535,7 +1532,7 @@ export class MinecraftEngine {
     this.virtualStrafe = 0;
     this.virtualJumpHeld = false;
     this.virtualMining = false;
-    this.lookTouchId = null;
+    this.inputBindings?.clearPointerAndTouch();
     this.resetMining();
   }
 
@@ -3674,410 +3671,120 @@ export class MinecraftEngine {
     document.body.dataset.backend = this.backendInfo.kind.toLowerCase();
   }
 
-  // --- Input Events ---
-
-  private readonly onKeyDown = (e: KeyboardEvent) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    this.sound.unlock();
-
-    if (this.appState === 'title') {
-      if (e.code === 'Enter' || e.code === 'Space') {
-        e.preventDefault();
-        this.startGame();
-      }
-      return;
-    }
-
-    if (e.code === 'Escape') {
-      e.preventDefault();
-      if (this.chatOpen) {
-        this.setChatOpen(false);
-        return;
-      }
-      if (
-        this.appState === 'inventory' ||
-        this.appState === 'furnace' ||
-        this.appState === 'chest' ||
-        this.appState === 'enchant' ||
-        this.appState === 'trade' ||
-        this.appState === 'anvil' ||
-        this.appState === 'beacon' ||
-        this.appState === 'smithing' ||
-        this.appState === 'worldmap' ||
-        this.appState === 'advancements' ||
-        this.appState === 'multiplayer' ||
-        this.appState === 'gdrive' ||
-        this.appState === 'gsheets' ||
-        this.appState === 'gmail' ||
-        this.appState === 'gmaps' ||
-        this.appState === 'workspace'
-      ) {
-        this.resumeGame();
-      } else if (this.appState === 'playing') {
-        this.pauseGame();
-      } else if (this.appState === 'paused') {
-        this.resumeGame();
-      }
-      return;
-    }
-
-    if (this.chatOpen) return;
-
-    if (e.code === 'KeyP' && (this.appState === 'playing' || this.appState === 'paused')) {
-      e.preventDefault();
-      if (this.appState === 'playing') this.pauseGame();
-      else this.resumeGame();
-      return;
-    }
-
-    if (
-      e.code === 'KeyE' &&
-      (this.appState === 'playing' ||
-        this.appState === 'inventory' ||
-        this.appState === 'furnace' ||
-        this.appState === 'chest' ||
-        this.appState === 'enchant' ||
-        this.appState === 'trade' ||
-        this.appState === 'anvil' ||
-        this.appState === 'beacon' ||
-        this.appState === 'smithing' ||
-        this.appState === 'worldmap' ||
-        this.appState === 'advancements' ||
-        this.appState === 'multiplayer')
-    ) {
-      e.preventDefault();
-      this.openInventory(false);
-      return;
-    }
-
-    if (e.code === 'KeyM' && (this.appState === 'playing' || this.appState === 'worldmap')) {
-      e.preventDefault();
-      this.openWorldMap();
-      return;
-    }
-
-    if (e.code === 'KeyL' && (this.appState === 'playing' || this.appState === 'advancements')) {
-      e.preventDefault();
-      this.openAdvancements();
-      return;
-    }
-
-    if ((e.code === 'KeyT' || e.code === 'Slash') && this.appState === 'playing') {
-      e.preventDefault();
-      this.setChatOpen(true);
-      return;
-    }
-
-    if (e.code === 'F5' && this.appState === 'playing') {
-      e.preventDefault();
-      this.toggleCameraView();
-      return;
-    }
-
-    if (e.code === 'KeyV' && this.appState === 'playing' && !e.repeat) {
-      e.preventDefault();
-      const next: WeatherType = this.sky.weather === 'clear' ? 'rain' : this.sky.weather === 'rain' ? 'snow' : 'clear';
-      this.setWeather(next);
-      return;
-    }
-
-    if (e.code === 'KeyN') {
-      this.toggleMute();
-      return;
-    }
-
-    if (this.appState !== 'playing') return;
-
-    // Hotbar 1-9
-    if (e.code.startsWith('Digit')) {
-      const num = parseInt(e.code.slice(5), 10);
-      if (num >= 1 && num <= 9) {
-        this.selectHotbarSlot(num - 1);
-      }
-    }
-
-    // Classic Minecraft Offhand swap ('F')
-    if (e.code === 'KeyF' && !e.repeat) {
-      e.preventDefault();
-      this.swapOffhand();
-    }
-
-    // Trackpad-friendly place/use key ('G')
-    if (e.code === 'KeyG' && !e.repeat) {
-      this.rightMouseJustPressed = true;
-    }
-
-    // Toss 1 item from active hotbar slot ('Q')
-    if (e.code === 'KeyQ' && !e.repeat) {
-      e.preventDefault();
-      this.dropActiveItem();
-    }
-
-    // Quick-toggle BSL Shaderpack mode ('O')
-    if (e.code === 'KeyO' && !e.repeat) {
-      e.preventDefault();
-      this.toggleShaderPack();
-    }
-
-    // Pick Block under crosshair ('X' key, complements Middle Mouse Button)
-    if (e.code === 'KeyX' && !e.repeat) {
-      e.preventDefault();
-      this.pickTargetBlock();
-    }
-
-    // Undo last /build structure ('Ctrl+Z' / 'Cmd+Z')
-    if (e.code === 'KeyZ' && (e.ctrlKey || e.metaKey) && !e.repeat) {
-      e.preventDefault();
-      this.undoLastBuild();
-    }
-
-    // Space: charge Horse high-jump when riding, or normal jump / Creative flight toggle
-    if (e.code === 'Space' && !e.repeat) {
-      if (this.horseSystem.isRiding) {
-        this.horseSystem.beginJumpCharge();
-      } else {
-        const now = performance.now();
-        if (this.mode === 'creative' && now - this.lastSpaceTapTime < 280) {
-          this.player.flying = !this.player.flying;
-          this.player.vy = 0;
-          this.lastSpaceTapTime = 0;
-          this.showToast(this.player.flying ? 'Полёт включён' : 'Полёт выключен');
-        } else {
-          this.lastSpaceTapTime = now;
-          this.jumpJustPressed = true;
-        }
-      }
-    }
-
-    // Classic Minecraft Double-Tap W to Sprint
-    if (e.code === 'KeyW' && !e.repeat) {
-      this.doubleTapSprint = registerForwardTap(this.doubleTapSprint, performance.now());
-    }
-
-    this.keys.add(e.code);
-  };
-
-  private readonly onKeyUp = (e: KeyboardEvent) => {
-    if (e.code === 'KeyW') {
-      this.doubleTapSprint = releaseForwardKey(this.doubleTapSprint);
-    }
-    if (e.code === 'Space' && this.horseSystem.jumpCharging && this.horseSystem.isRiding) {
-      this.releaseHorseJump();
-    }
-    this.keys.delete(e.code);
-  };
-
-  private readonly onMouseDown = (e: MouseEvent) => {
-    this.sound.unlock();
-    if (this.appState !== 'playing') return;
-    if (e.target !== this.renderer.domElement) return;
-
-    if (this.touchMode) {
-      if (e.button === 0) {
-        this.dragLooking = true;
-        this.lastPointerX = e.clientX;
-        this.lastPointerY = e.clientY;
-      }
-      return;
-    }
-
-    if (!this.pointerLocked) {
-      this.requestPointerLockSafe();
-    }
-
-    if (e.button === 0) {
-      this.leftMouseDown = true;
-      this.swingTimer = 0.24;
-      this.sound.playSwing();
-      if (!this.tryBreakMinecart()) {
-        this.tryAttackMob();
-      }
-      // Allow drag-look when PointerLock isn't active (great for sandbox/headless/trackpads)
-      if (!this.pointerLocked) {
-        this.dragLooking = true;
-        this.lastPointerX = e.clientX;
-        this.lastPointerY = e.clientY;
-      }
-    } else if (e.button === 2) {
-      e.preventDefault();
-      this.rightMouseHeld = true;
-      const heldId = this.getHeldItem();
-      if (heldId === BlockId.Bow) {
-        this.bowCharging = true;
-        this.bowCharge = 0.15;
-      } else if (heldId === BlockId.Spyglass) {
-        // Spyglass zoom is driven by rightMouseHeld in step()
-      } else {
-        this.rightMouseJustPressed = true;
-      }
-    } else if (e.button === 1 && this.currentTarget) {
-      // Middle-click pick-block (Survival backpack swap + Creative stack give)
-      e.preventDefault();
-      this.pickTargetBlock();
-    }
-  };
-
-  private readonly onMouseUp = (e: MouseEvent) => {
-    if (e.button === 0) {
-      this.leftMouseDown = false;
-      this.dragLooking = false;
-      this.resetMining();
-    } else if (e.button === 2) {
-      this.rightMouseHeld = false;
-      if (this.bowCharging && this.appState === 'playing' && this.getHeldItem() === BlockId.Bow) {
-        this.shootArrow(Math.max(0.25, this.bowCharge));
-      }
-      this.bowCharging = false;
-      this.bowCharge = 0;
-    }
-  };
-
-  private readonly onMouseMove = (e: MouseEvent) => {
-    if (this.appState !== 'playing') return;
-    const zoomMode = this.spyglassZooming ? 'spyglass' : this.quickZooming ? 'quick' : 'none';
-    const { yawRadPerPx, pitchRadPerPx } = computeMouseLookStep(this.playerSettings, zoomMode);
-    if (this.pointerLocked) {
-      if (this.pointerLockGraceMoves > 0) {
-        this.pointerLockGraceMoves--;
-        return;
-      }
-      if (Math.abs(e.movementX) > 180 || Math.abs(e.movementY) > 180) {
-        return;
-      }
-      this.player.yaw -= e.movementX * yawRadPerPx;
-      this.player.pitch = THREE.MathUtils.clamp(
-        this.player.pitch - e.movementY * pitchRadPerPx,
-        -Math.PI / 2 + 0.03,
-        Math.PI / 2 - 0.03,
-      );
-    } else if (this.dragLooking) {
-      const dx = e.clientX - this.lastPointerX;
-      const dy = e.clientY - this.lastPointerY;
-      this.lastPointerX = e.clientX;
-      this.lastPointerY = e.clientY;
-      this.player.yaw -= dx * yawRadPerPx * 1.4;
-      this.player.pitch = THREE.MathUtils.clamp(
-        this.player.pitch - dy * pitchRadPerPx * 1.4,
-        -Math.PI / 2 + 0.03,
-        Math.PI / 2 - 0.03,
-      );
-    }
-  };
-
-  private readonly onWheel = (e: WheelEvent) => {
-    if (this.appState !== 'playing') return;
-    const dir = e.deltaY > 0 ? 1 : -1;
-    this.selectHotbarSlot((this.selectedSlot + dir + HOTBAR_SIZE) % HOTBAR_SIZE);
-  };
-
-  private readonly onContextMenu = (e: MouseEvent) => {
-    if (this.appState === 'playing') {
-      e.preventDefault();
-    }
-  };
-
-  private pointerLockGraceMoves = 0;
-
-  private readonly onPointerLockChange = () => {
-    const locked = document.pointerLockElement === this.renderer.domElement;
-    if (locked && !this.pointerLocked) {
-      this.pointerLockGraceMoves = 2;
-    }
-    this.pointerLocked = locked;
-    this.emitHud(true);
-  };
-
-  private readonly onWindowBlur = () => {
-    this.clearAllInputs();
-    this.doubleTapSprint = { lastTapMs: 0, active: false };
-    this.quickZooming = false;
-    this.dragLooking = false;
-  };
-
-  private readonly onTouchStart = (e: TouchEvent) => {
-    this.sound.unlock();
-    if (this.appState !== 'playing') return;
-    if (e.target !== this.renderer.domElement) return;
-    e.preventDefault();
-    if (this.lookTouchId === null && e.changedTouches.length > 0) {
-      const t = e.changedTouches[0];
-      this.lookTouchId = t.identifier;
-      this.lastTouchX = t.clientX;
-      this.lastTouchY = t.clientY;
-    }
-  };
-
-  private readonly onTouchMove = (e: TouchEvent) => {
-    if (this.appState !== 'playing' || this.lookTouchId === null) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
-      if (t.identifier === this.lookTouchId) {
-        e.preventDefault();
-        const dx = t.clientX - this.lastTouchX;
-        const dy = t.clientY - this.lastTouchY;
-        this.lastTouchX = t.clientX;
-        this.lastTouchY = t.clientY;
-        const sens = 0.0046;
-        this.player.yaw -= dx * sens;
-        this.player.pitch = THREE.MathUtils.clamp(
-          this.player.pitch - dy * sens,
-          -Math.PI / 2 + 0.03,
-          Math.PI / 2 - 0.03,
-        );
-        break;
-      }
-    }
-  };
-
-  private readonly onTouchEnd = (e: TouchEvent) => {
-    if (this.lookTouchId === null) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      if (e.changedTouches[i].identifier === this.lookTouchId) {
-        this.lookTouchId = null;
-        break;
-      }
-    }
-  };
-
-  private readonly onContextLost = (e: Event) => {
-    e.preventDefault();
-  };
-
-  private readonly onVisibilityChange = () => {
-    this.tabHidden = document.hidden;
-    if (this.tabHidden) {
-      this.sound.silenceAmbient();
-      if (this.frameId !== 0) {
-        cancelAnimationFrame(this.frameId);
-        clearTimeout(this.frameId);
-        this.frameId = 0;
-      }
-    } else {
-      this.lastFrameTime = performance.now();
-      if (!this.disposed && this.frameId === 0) {
-        this.frameId = this.isSoftwareGl
-          ? window.setTimeout(this.tick, 0)
-          : requestAnimationFrame(this.tick);
-      }
-    }
-  };
+  // --- Input Events (delegated to InputBindingSystem) ---
 
   private bindEvents(): void {
-    window.addEventListener('keydown', this.onKeyDown);
-    window.addEventListener('keyup', this.onKeyUp);
-    window.addEventListener('mousedown', this.onMouseDown);
-    window.addEventListener('mouseup', this.onMouseUp);
-    window.addEventListener('mousemove', this.onMouseMove);
-    window.addEventListener('wheel', this.onWheel, { passive: true });
-    window.addEventListener('contextmenu', this.onContextMenu);
-    window.addEventListener('blur', this.onWindowBlur);
-    document.addEventListener('pointerlockchange', this.onPointerLockChange);
-    document.addEventListener('visibilitychange', this.onVisibilityChange);
-    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
-    this.renderer.domElement.addEventListener('touchstart', this.onTouchStart, { passive: false });
-    this.renderer.domElement.addEventListener('touchmove', this.onTouchMove, { passive: false });
-    this.renderer.domElement.addEventListener('touchend', this.onTouchEnd);
-    this.renderer.domElement.addEventListener('touchcancel', this.onTouchEnd);
+    const self = this;
+    this.inputBindings = new InputBindingSystem({
+      domElement: this.renderer.domElement,
+      keys: this.keys,
+      player: this.player,
+      playerSettings: this.playerSettings,
+      get touchMode() {
+        return self.touchMode;
+      },
+      isSoftwareGl: this.isSoftwareGl,
+      get disposed() {
+        return self.disposed;
+      },
+      getAppState: () => this.appState,
+      getMode: () => this.mode,
+      getChatOpen: () => this.chatOpen,
+      getSelectedSlot: () => this.selectedSlot,
+      getHeldItem: () => this.getHeldItem(),
+      getCurrentTarget: () => this.currentTarget,
+      getPointerLocked: () => this.pointerLocked,
+      setPointerLocked: (locked) => {
+        this.pointerLocked = locked;
+      },
+      getWeather: () => this.sky.weather,
+      setWeather: (weather) => this.setWeather(weather),
+      getSpyglassZooming: () => this.spyglassZooming,
+      getQuickZooming: () => this.quickZooming,
+      setQuickZooming: (active) => {
+        this.quickZooming = active;
+      },
+      getDoubleTapSprint: () => this.doubleTapSprint,
+      setDoubleTapSprint: (state) => {
+        this.doubleTapSprint = state;
+      },
+      getLastSpaceTapTime: () => this.lastSpaceTapTime,
+      setLastSpaceTapTime: (ms) => {
+        this.lastSpaceTapTime = ms;
+      },
+      setLeftMouseDown: (down) => {
+        this.leftMouseDown = down;
+      },
+      setRightMouseHeld: (held) => {
+        this.rightMouseHeld = held;
+      },
+      setRightMouseJustPressed: (pressed) => {
+        this.rightMouseJustPressed = pressed;
+      },
+      setJumpJustPressed: (pressed) => {
+        this.jumpJustPressed = pressed;
+      },
+      setSwingTimer: (t) => {
+        this.swingTimer = t;
+      },
+      getBowCharging: () => this.bowCharging,
+      setBowCharging: (charging) => {
+        this.bowCharging = charging;
+      },
+      getBowCharge: () => this.bowCharge,
+      setBowCharge: (charge) => {
+        this.bowCharge = charge;
+      },
+      isRidingHorse: () => this.horseSystem.isRiding,
+      isHorseJumpCharging: () => this.horseSystem.jumpCharging,
+      beginHorseJumpCharge: () => this.horseSystem.beginJumpCharge(),
+      releaseHorseJump: () => this.releaseHorseJump(),
+      unlockSound: () => this.sound.unlock(),
+      playSwingSound: () => this.sound.playSwing(),
+      silenceAmbientSound: () => this.sound.silenceAmbient(),
+      startGame: () => this.startGame(),
+      pauseGame: () => this.pauseGame(),
+      resumeGame: () => this.resumeGame(),
+      setChatOpen: (open) => this.setChatOpen(open),
+      openInventory: (craftingTable) => this.openInventory(craftingTable),
+      openWorldMap: () => this.openWorldMap(),
+      openAdvancements: () => this.openAdvancements(),
+      toggleCameraView: () => this.toggleCameraView(),
+      toggleMute: () => this.toggleMute(),
+      selectHotbarSlot: (slot) => this.selectHotbarSlot(slot),
+      swapOffhand: () => this.swapOffhand(),
+      dropActiveItem: () => this.dropActiveItem(),
+      toggleShaderPack: () => this.toggleShaderPack(),
+      pickTargetBlock: () => this.pickTargetBlock(),
+      undoLastBuild: () => this.undoLastBuild(),
+      showToast: (msg) => this.showToast(msg),
+      requestPointerLockSafe: () => this.requestPointerLockSafe(),
+      tryBreakMinecart: () => this.tryBreakMinecart(),
+      tryAttackMob: () => this.tryAttackMob(),
+      resetMining: () => this.resetMining(),
+      shootArrow: (charge) => this.shootArrow(charge),
+      clearAllInputs: () => this.clearAllInputs(),
+      emitHud: (force) => this.emitHud(force),
+      onTabVisibilityChanged: (hidden) => {
+        this.tabHidden = hidden;
+        if (this.tabHidden) {
+          this.sound.silenceAmbient();
+          if (this.frameId !== 0) {
+            cancelAnimationFrame(this.frameId);
+            clearTimeout(this.frameId);
+            this.frameId = 0;
+          }
+        } else {
+          this.lastFrameTime = performance.now();
+          if (!this.disposed && this.frameId === 0) {
+            this.frameId = this.isSoftwareGl
+              ? window.setTimeout(this.tick, 0)
+              : requestAnimationFrame(this.tick);
+          }
+        }
+      },
+    });
+    this.inputBindings.bind();
   }
 
   private handleResize(): void {
@@ -4405,911 +4112,97 @@ export class MinecraftEngine {
   }
 
   private handleRightClickAction(): void {
-    const heldStack = this.inventory[this.selectedSlot];
-    const heldId = heldStack?.id ?? null;
-
-    // 0. Dismount active vehicle or mount nearby Boat / Minecart
-    if (this.ridingHorseId !== null) {
-      this.dismountHorse();
-      return;
-    }
-    if (this.ridingMinecartId !== null) {
-      this.dismountMinecart();
-      return;
-    }
-    if (this.ridingBoatId !== null) {
-      this.dismountBoat();
-      return;
-    }
-    const mountedVehicle = this.vehicleSystem.tryMountNearby(this.player);
-    if (mountedVehicle === 'minecart') {
-      this.sound.playMinecartClick();
-      this.showToast('Вы сели в вагонетку · W/S — ехать, C или Shift — выйти');
-      this.emitHud(true);
-      return;
-    }
-    if (mountedVehicle === 'boat') {
-      this.showToast('Вы сели в лодку · WASD — грести, Shift/Пробел — выйти');
-      this.emitHud(true);
-      return;
-    }
-
-    // 1. Interact with mobs: Mount Horse, Trade with Villager, Tame Wolf with Bone, heal Wolf, or Breed farm animals
-    {
-      this.camera.getWorldDirection(_camDir);
-      const eyeY = this.player.y + (this.player.sneaking ? PLAYER_EYE_HEIGHT - 0.22 : PLAYER_EYE_HEIGHT);
-      const hitMob = this.mobs.hitTestRay(
-        this.player.x,
-        eyeY,
-        this.player.z,
-        _camDir.x,
-        _camDir.y,
-        _camDir.z,
-        4.4,
-      );
-      if (hitMob) {
-        if (hitMob.kind === 'horse') {
-          if (!hitMob.tamed) {
-            hitMob.tamed = true;
-            if (heldId === BlockId.Saddle && this.mode === 'survival') {
-              consumeSlotItem(this.inventory, this.selectedSlot, 1);
-              this.updateHeldViewmodel();
-            }
-          }
-          if (hitMob.saddleMesh) hitMob.saddleMesh.visible = true;
-          this.horseSystem.mount(hitMob, this.player);
-          this.sound.playHorseNeigh();
-          this.spawnParticles(hitMob.x, hitMob.y + 1.3, hitMob.z, '#facc15', 10);
-          this.unlockAdvancement('saddle_up');
-          this.showToast('Вы оседлали лошадь! WASD — скакать · Зажмите Пробел — прыжок · C — слезть');
-          this.emitHud(true);
-          return;
-        }
-        if (hitMob.kind === 'villager') {
-          this.openTrade();
-          return;
-        }
-        if (hitMob.kind === 'piglin' && heldId === BlockId.GoldIngot) {
-          if (this.mode === 'survival') {
-            consumeSlotItem(this.inventory, this.selectedSlot, 1);
-            this.updateHeldViewmodel();
-          }
-          const reward = rollPiglinBarter();
-          this.spawnDrop(reward.id, reward.count, hitMob.x, hitMob.y + 1.1, hitMob.z);
-          this.sound.playPickup();
-          this.swingTimer = 0.22;
-          this.spawnParticles(hitMob.x, hitMob.y + 1.2, hitMob.z, '#facc15', 14);
-          this.showToast(`Пиглин обменял золото на ${reward.count}× ${tItemName(reward.id)}!`);
-          this.emitHud(true);
-          return;
-        }
-        if (heldId !== null) {
-          const mobAction = this.mobs.tryInteractWithMob(hitMob, heldId);
-          if (mobAction) {
-            if (mobAction.consumed && this.mode === 'survival') {
-              consumeSlotItem(this.inventory, this.selectedSlot, 1);
-              this.updateHeldViewmodel();
-            }
-            this.swingTimer = 0.22;
-            this.sound.playPickup();
-            this.spawnParticles(hitMob.x, hitMob.y + 1.0, hitMob.z, '#ff66a3', 12);
-            if (mobAction.outcome === 'tamed') {
-              this.addXp(0.45);
-              this.showToast('Волк приручён! Верный спутник будет следовать за вами и защищать.');
-            } else if (mobAction.outcome === 'healed') {
-              this.showToast('Приручённый волк исцелён!');
-            } else {
-              this.addXp(0.25);
-              this.showToast('Родился детёныш!');
-            }
-            this.emitHud(true);
-            return;
-          }
-        }
-      }
-    }
-
-    // 1a. Place Minecart directly onto Rail or Powered Rail
-    if (heldId === BlockId.Minecart && this.currentTarget && isRailBlock(this.currentTarget.blockId)) {
-      const rx = this.currentTarget.x + 0.5;
-      const ry = this.currentTarget.y + 0.08;
-      const rz = this.currentTarget.z + 0.5;
-      this.spawnMinecart(rx, ry, rz, this.player.yaw);
-      if (this.mode === 'survival') {
-        consumeSlotItem(this.inventory, this.selectedSlot, 1);
-        this.updateHeldViewmodel();
-      }
-      this.sound.playMinecartClick();
-      this.swingTimer = 0.22;
-      this.unlockAdvancement('iron_rails');
-      this.showToast('Вагонетка установлена на рельсы! ПКМ по вагонетке — сесть.');
-      this.emitHud(true);
-      return;
-    }
-
-    // 1b. Flint & Steel: Ignite TNT or Nether Portal on Obsidian!
-    if (heldId === BlockId.FlintAndSteel && this.currentTarget) {
-      const tx = this.currentTarget.x;
-      const ty = this.currentTarget.y;
-      const tz = this.currentTarget.z;
-      if (this.currentTarget.blockId === BlockId.TNT) {
-        this.igniteTnt(tx, ty, tz);
-        this.wearSelectedSlotDurability(1);
-        return;
-      }
-      if (this.currentTarget.blockId === BlockId.Obsidian) {
-        const res = igniteNetherPortalAt(this.world, tx, ty, tz);
-        if (res.ignited) {
-          this.markLightAreaDirty(tx, tz);
-          this.wearSelectedSlotDurability(1);
-          this.sound.playAdvancement();
-          this.spawnParticles(res.center.x, res.center.y, res.center.z, '#c084fc', 24);
-          this.swingTimer = 0.24;
-          this.showToast(
-            res.frameBuilt
-              ? 'Портал в Незер построен и зажжён! Войдите внутрь для перехода!'
-              : 'Портал в Незер активирован! Войдите внутрь!',
-          );
-          this.emitHud(true);
-          return;
-        }
-      }
-      this.sound.playBlockPlace('stone');
-      this.spawnParticles(tx + 0.5, ty + 1.0, tz + 0.5, '#fb923c', 6);
-      this.showToast('Используйте огниво на обсидиане для портала в Незер или на динамите!');
-      this.emitHud(true);
-      return;
-    }
-
-    // 1c. Ender Pearl: Throw teleportation orb!
-    if (heldId === BlockId.EnderPearl) {
-      this.throwEnderPearl();
-      return;
-    }
-
-    // 1c-aqua. Trident throw (Loyalty return + Channeling lightning strike in rain!)
-    if (heldId === BlockId.Trident) {
-      this.camera.getWorldDirection(_camDir);
-      const eyeY = this.player.y + (this.player.sneaking ? PLAYER_EYE_HEIGHT - 0.22 : PLAYER_EYE_HEIGHT);
-      const throwSpec = computeTridentThrow(_camDir.x, _camDir.y, _camDir.z, this.player.headInWater);
-      this.spawnArrow(
-        this.player.x + _camDir.x * 0.7,
-        eyeY,
-        this.player.z + _camDir.z * 0.7,
-        throwSpec.vx,
-        throwSpec.vy,
-        throwSpec.vz,
-        'player',
-        'arrow',
-        throwSpec.damage,
-      );
-      this.sound.playTridentThrow();
-      this.swingTimer = 0.24;
-      this.wearSelectedSlotDurability(1);
-      // Channeling lightning strike during rain on targeted block or mob!
-      if (shouldTriggerChannelingLightning(this.sky.weather, this.dimension)) {
-        const hitMob = this.mobs.hitTestRay(this.player.x, eyeY, this.player.z, _camDir.x, _camDir.y, _camDir.z, 26);
-        if (hitMob) {
-          this.sound.playLightningThunder();
-          this.spawnParticles(hitMob.x, hitMob.y + 1.4, hitMob.z, '#7dd3fc', 26);
-          const killed = this.mobs.damageMob(hitMob, 10, this.player.x, this.player.z);
-          if (killed) this.handleMobKilled(hitMob);
-          this.showToast('⚡ Громовержец! Молния поразила цель!');
-        }
-      }
-      this.unlockAdvancement('aquatic_explorer');
-      this.emitHud(true);
-      return;
-    }
-
-    // 1c-xbow. Crossbow rapid high-velocity bolt
-    if (heldId === BlockId.Crossbow) {
-      const hasArrow = this.mode === 'creative' || countItemInInventory(this.inventory, BlockId.Arrow) > 0;
-      if (!hasArrow) {
-        this.showToast('Нужны стрелы для арбалета!');
-        this.emitHud(true);
-        return;
-      }
-      if (this.mode === 'survival') {
-        removeItemsFromInventory(this.inventory, BlockId.Arrow, 1);
-      }
-      this.camera.getWorldDirection(_camDir);
-      const eyeY = this.player.y + (this.player.sneaking ? PLAYER_EYE_HEIGHT - 0.22 : PLAYER_EYE_HEIGHT);
-      this.spawnArrow(
-        this.player.x + _camDir.x * 0.7,
-        eyeY,
-        this.player.z + _camDir.z * 0.7,
-        _camDir.x * 34,
-        _camDir.y * 34 + 0.6,
-        _camDir.z * 34,
-        'player',
-        'arrow',
-        9,
-      );
-      this.sound.playBowShoot();
-      this.swingTimer = 0.18;
-      this.wearSelectedSlotDurability(1);
-      this.emitHud(true);
-      return;
-    }
-
-    // 1c-raid. Ominous Banner starts Pillager Raid!
-    if (heldId === BlockId.OminousBanner) {
-      if (this.mode === 'survival') {
-        consumeSlotItem(this.inventory, this.selectedSlot, 1);
-        this.updateHeldViewmodel();
-      }
-      this.startPillagerRaid();
-      return;
-    }
-
-    // 1c2. Eye of Ender: Slot into End Portal Frame (activates End Portal when 12th eye is placed!) or throw to guide toward Stronghold!
-    if (heldId === BlockId.EyeOfEnder) {
-      if (this.currentTarget && this.currentTarget.blockId === BlockId.EndPortalFrame) {
-        const res = placeEyeInPortalFrame(
-          this.world,
-          this.currentTarget.x,
-          this.currentTarget.y,
-          this.currentTarget.z,
-        );
-        if (res.slotted) {
-          this.markLightAreaDirty(this.currentTarget.x, this.currentTarget.z);
-          if (this.mode === 'survival') {
-            consumeSlotItem(this.inventory, this.selectedSlot, 1);
-            this.updateHeldViewmodel();
-          }
-          this.swingTimer = 0.24;
-          if (res.portalActivated) {
-            this.sound.playEndPortalActivate();
-            this.spawnParticles(
-              this.currentTarget.x + 0.5,
-              this.currentTarget.y + 1.0,
-              this.currentTarget.z + 0.5,
-              '#34d399',
-              28,
-            );
-            this.showToast('Портал в Край активирован! Прыгайте внутрь, чтобы отправиться в Край!');
-          } else {
-            this.sound.playAdvancement();
-            this.spawnParticles(
-              this.currentTarget.x + 0.5,
-              this.currentTarget.y + 1.0,
-              this.currentTarget.z + 0.5,
-              '#34d399',
-              12,
-            );
-            this.showToast('Око Края вставлено в рамку портала!');
-          }
-          this.emitHud(true);
-          return;
-        }
-      }
-      // Throw floating Eye of Ender guiding toward the Overworld Stronghold (or End Island center)
-      const eyeY = this.player.y + (this.player.sneaking ? PLAYER_EYE_HEIGHT - 0.22 : PLAYER_EYE_HEIGHT);
-      const destX = this.dimension === 'overworld' ? STRONGHOLD_PORTAL_X : 0;
-      const destZ = this.dimension === 'overworld' ? STRONGHOLD_PORTAL_Z : 0;
-      this.endBoss.spawnThrownEye(this.player.x, eyeY + 0.3, this.player.z, destX, destZ);
-      if (this.mode === 'survival') {
-        consumeSlotItem(this.inventory, this.selectedSlot, 1);
-        this.updateHeldViewmodel();
-      }
-      this.swingTimer = 0.22;
-      this.sound.playSwing();
-      this.showToast(
-        this.dimension === 'overworld'
-          ? `Око Края указывает путь к Крепости (${STRONGHOLD_PORTAL_X}, ${STRONGHOLD_PORTAL_Z})!`
-          : 'Око Края летит к центральному фонтану Дракона!',
-      );
-      this.emitHud(true);
-      return;
-    }
-
-    // 1c3. Firework Rocket: Elytra aerodynamic boost in mid-air OR celebratory colorful sky starburst!
-    if (heldId === BlockId.FireworkRocket) {
-      this.camera.getWorldDirection(_camDir);
-      const colors = computeFireworkBurstColors(Math.floor(performance.now()));
-      const canElytraBoost = !this.player.onGround && (this.player.gliding || isWearingElytra(this.armor));
-      if (canElytraBoost) {
-        this.player.gliding = true;
-        this.player.flying = false;
-        const boosted = applyFireworkBoost(this.player, this.player.yaw, this.player.pitch);
-        this.player.vx = boosted.vx;
-        this.player.vy = boosted.vy;
-        this.player.vz = boosted.vz;
-        this.endBoss.spawnFireworkRocket(
-          this.player.x - _camDir.x * 0.8,
-          this.player.y + 0.9,
-          this.player.z - _camDir.z * 0.8,
-          _camDir.x * 8,
-          _camDir.y * 8 + 2,
-          _camDir.z * 8,
-          0.55,
-          colors,
-        );
-        this.unlockAdvancement('sky_is_the_limit');
-        this.sound.playFireworkLaunch();
-        this.spawnParticles(this.player.x, this.player.y + 0.8, this.player.z, colors[0], 14);
-        this.showToast('Ускорение фейерверком! Полёт на элитрах!');
-      } else {
-        const lx = this.currentTarget ? this.currentTarget.x + 0.5 : this.player.x + _camDir.x * 1.4;
-        const ly = this.currentTarget ? this.currentTarget.y + 1.05 : this.player.y + 1.2;
-        const lz = this.currentTarget ? this.currentTarget.z + 0.5 : this.player.z + _camDir.z * 1.4;
-        this.endBoss.spawnFireworkRocket(
-          lx,
-          ly,
-          lz,
-          (Math.random() - 0.5) * 1.8,
-          15.5,
-          (Math.random() - 0.5) * 1.8,
-          0.95,
-          colors,
-        );
-        this.sound.playFireworkLaunch();
-        this.spawnParticles(lx, ly, lz, '#fef08a', 8);
-      }
-      if (this.mode === 'survival') {
-        consumeSlotItem(this.inventory, this.selectedSlot, 1);
-        this.updateHeldViewmodel();
-      }
-      this.swingTimer = 0.2;
-      this.emitHud(true);
-      return;
-    }
-
-    // 1d. Oak Boat: Place on water or ground & board!
-    if (heldId === BlockId.Boat) {
-      this.camera.getWorldDirection(_camDir);
-      const eyeY = this.player.y + (this.player.sneaking ? PLAYER_EYE_HEIGHT - 0.22 : PLAYER_EYE_HEIGHT);
-      const hit = raycastVoxel(
-        this.player.x,
-        eyeY,
-        this.player.z,
-        _camDir.x,
-        _camDir.y,
-        _camDir.z,
-        6.0,
-        (bx, by, bz) => this.world.getBlock(bx, by, bz),
-        true,
-      );
-      if (hit) {
-        const bx = hit.x + 0.5;
-        const by = hit.y + (hit.blockId === BlockId.Water ? 0.85 : 1.02);
-        const bz = hit.z + 0.5;
-        this.spawnBoat(bx, by, bz, this.player.yaw);
-        if (this.mode === 'survival') {
-          consumeSlotItem(this.inventory, this.selectedSlot, 1);
-          this.updateHeldViewmodel();
-        }
-        this.sound.playWaterSplash(false);
-        this.swingTimer = 0.22;
-        this.showToast('Дубовая лодка спущена! ПКМ — сесть.');
-        this.emitHud(true);
-        return;
-      }
-    }
-
-    // 1e. Golden Apple: Always edible (even at full hunger) with Regeneration + Fire Resistance!
-    if (heldId === BlockId.GoldenApple) {
-      this.hunger = this.maxHunger;
-      this.hp = Math.min(this.maxHp, this.hp + 8);
-      this.statusEffects = upsertStatusEffect(this.statusEffects, 'regeneration', 25);
-      this.statusEffects = upsertStatusEffect(this.statusEffects, 'fire_resistance', 60);
-      if (this.mode === 'survival') {
-        consumeSlotItem(this.inventory, this.selectedSlot, 1);
-        this.updateHeldViewmodel();
-      }
-      this.sound.playEat();
-      this.swingTimer = 0.24;
-      this.spawnParticles(this.player.x, this.player.y + 1.3, this.player.z, '#facc15', 14);
-      this.showToast('Съедено Золотое яблоко! (+8 HP, Регенерация и Огнестойкость)');
-      this.emitHud(true);
-      return;
-    }
-
-    // 2. Interact with functional blocks (Door, Lever, Chest, Enchanting Table, Crafting Table, Furnace, Bed, TNT)
-    if (this.currentTarget && !this.player.sneaking) {
-      const targetId = this.currentTarget.blockId;
-      const tx = this.currentTarget.x;
-      const ty = this.currentTarget.y;
-      const tz = this.currentTarget.z;
-
-      const toggledDoor = toggleDoorBlock(targetId);
-      if (toggledDoor !== null) {
-        this.world.setBlock(tx, ty, tz, toggledDoor);
-        this.sound.playDoorToggle(toggledDoor === BlockId.DoorOpen);
-        this.swingTimer = 0.2;
-        this.emitHud(true);
-        return;
-      }
-
-      if (targetId === BlockId.LeverOff || targetId === BlockId.LeverOn) {
-        const nextLever = targetId === BlockId.LeverOff ? BlockId.LeverOn : BlockId.LeverOff;
-        const powered = nextLever === BlockId.LeverOn;
-        this.world.setBlock(tx, ty, tz, nextLever);
-        const rsRes = this.redstone.evaluateRegion(this.world, [{ x: tx, y: ty, z: tz }]);
-        this.applyRedstoneResult(rsRes);
-        this.sound.playRedstoneClick(powered);
-        this.spawnParticles(tx + 0.5, ty + 0.5, tz + 0.5, powered ? '#ef4444' : '#94a3b8', 8);
-        this.swingTimer = 0.2;
-        this.showToast(
-          rsRes.pistonEvents.length > 0
-            ? `Рычаг ${powered ? 'ВКЛ' : 'ВЫКЛ'} · Поршень ${powered ? 'выдвинут' : 'задвинут'}`
-            : `Рычаг ${powered ? 'ВКЛ' : 'ВЫКЛ'}`,
-        );
-        this.emitHud(true);
-        return;
-      }
-
-      if (targetId === BlockId.StoneButton || targetId === BlockId.StoneButtonPressed) {
-        const rsRes = this.redstone.pressButton(this.world, tx, ty, tz, 1.2);
-        this.applyRedstoneResult(rsRes);
-        this.sound.playRedstoneClick(true);
-        this.spawnParticles(tx + 0.5, ty + 0.2, tz + 0.5, '#ef4444', 6);
-        this.swingTimer = 0.18;
-        this.emitHud(true);
-        return;
-      }
-
-      if (targetId === BlockId.Chest) {
-        this.openChest(tx, ty, tz);
-        return;
-      }
-
-      if (targetId === BlockId.EnchantingTable) {
-        this.openEnchantingTable(tx, ty, tz);
-        return;
-      }
-
-      if (targetId === BlockId.CraftingTable) {
-        this.unlockAdvancement('benchmarking');
-        this.openInventory(true);
-        return;
-      }
-      if (targetId === BlockId.Furnace) {
-        this.openFurnace();
-        return;
-      }
-      if (targetId === BlockId.Bed) {
-        this.customSpawn = {
-          x: tx + 0.5,
-          y: ty + 1.05,
-          z: tz + 0.5,
-        };
-        if (this.sky.isNight() || this.sky.getTimeLabel() === 'Sunset') {
-          this.sky.timeOfDay = 0.08;
-          this.sky.dayCount++;
-          this.sky.setWeather('clear');
-          this.hp = Math.min(this.maxHp, this.hp + 6);
-          for (let i = this.mobs.mobs.length - 1; i >= 0; i--) {
-            if (this.mobs.mobs[i].hostile) {
-              this.mobs.damageMob(this.mobs.mobs[i], 999, this.player.x, this.player.z);
-            }
-          }
-          this.sound.playPickup();
-          this.unlockAdvancement('sweet_dreams');
-          this.showToast('Вы проспали до утра · Точка возрождения установлена!');
-        } else {
-          this.sound.playPickup();
-          this.showToast('Точка возрождения установлена! Спать можно на закате или ночью.');
-        }
-        this.emitHud(true);
-        return;
-      }
-      if (targetId === BlockId.Anvil) {
-        this.openAnvil();
-        return;
-      }
-      if (targetId === BlockId.Beacon) {
-        this.openBeacon(tx, ty, tz);
-        return;
-      }
-      if (targetId === BlockId.Campfire) {
-        const cookedId = getCampfireCookResult(heldId);
-        if (cookedId !== null) {
-          if (this.mode === 'survival') {
-            consumeSlotItem(this.inventory, this.selectedSlot, 1);
-            this.updateHeldViewmodel();
-          }
-          this.campfireJukebox.enqueueCook(tx, ty, tz, cookedId, 3.0);
-          this.sound.playCampfireSizzle();
-          this.swingTimer = 0.2;
-          this.spawnParticles(tx + 0.5, ty + 0.55, tz + 0.5, '#fb923c', 10);
-          this.showToast(`Жарка на костре: ${tItemName(cookedId)} (3с)...`);
-        } else {
-          this.showToast('Возьмите сырое мясо или рыбу, чтобы пожарить на костре!');
-        }
-        this.emitHud(true);
-        return;
-      }
-      if (targetId === BlockId.Jukebox) {
-        if (this.campfireJukebox.isJukeboxAt(tx, ty, tz)) {
-          const info = getMusicDiscInfo(this.campfireJukebox.activeJukebox!.discId);
-          this.stopActiveJukebox(true);
-          this.sound.playPickup();
-          this.showToast(`Извлечена пластинка: ${info ? info.title : 'Пластинка'}`);
-          this.emitHud(true);
-          return;
-        }
-        if (isMusicDisc(heldId)) {
-          if (this.campfireJukebox.activeJukebox) {
-            this.stopActiveJukebox(true);
-          }
-          if (this.mode === 'survival') {
-            consumeSlotItem(this.inventory, this.selectedSlot, 1);
-            this.updateHeldViewmodel();
-          }
-          this.campfireJukebox.startJukebox(tx, ty, tz, heldId);
-          this.sound.startJukeboxTrack(heldId);
-          const info = getMusicDiscInfo(heldId);
-          this.swingTimer = 0.22;
-          this.unlockAdvancement('music_lover');
-          this.spawnParticles(tx + 0.5, ty + 1.15, tz + 0.5, info?.accent ?? '#4ade80', 12);
-          this.showToast(`Сейчас играет: ♪ ${info?.title ?? 'Пластинка'}`);
-          this.emitHud(true);
-          return;
-        }
-        this.showToast('Возьмите пластинку (Cat, Stal или Pigstep), чтобы включить проигрыватель!');
-        this.emitHud(true);
-        return;
-      }
-      if (targetId === BlockId.SmithingTable) {
-        this.openSmithing();
-        return;
-      }
-      if (targetId === BlockId.RedstoneRepeater) {
-        const nextDelay = this.redstone.cycleRepeaterDelay(tx, ty, tz);
-        const rsRes = this.redstone.evaluateRegion(this.world, [{ x: tx, y: ty, z: tz }]);
-        this.applyRedstoneResult(rsRes);
-        this.sound.playRedstoneClick(true);
-        this.showToast(`Повторитель: задержка ${nextDelay} тик.`);
-        this.emitHud(true);
-        return;
-      }
-      if (targetId === BlockId.NoteBlock) {
-        const pitch = this.redstone.cycleNoteBlockPitch(tx, ty, tz);
-        this.sound.playNoteBlock(pitch, 'harp');
-        this.spawnParticles(tx + 0.5, ty + 1.1, tz + 0.5, '#f472b6', 8);
-        this.showToast(`Нотный блок: тон ${pitch}`);
-        this.emitHud(true);
-        return;
-      }
-      if (targetId === BlockId.Conduit) {
-        const power = computeConduitPower(this.boundGetBlock, tx, ty, tz);
-        if (power.active) {
-          this.conduitActive = true;
-          this.statusEffects = upsertStatusEffect(this.statusEffects, 'conduit_power', 45);
-          this.sound.playBeaconActivate();
-          this.unlockAdvancement('aquatic_explorer');
-          this.showToast(`Морской проводник активен! (Рамка: ${power.frameBlocks} блоков, радиус ${power.range}м)`);
-        } else {
-          this.showToast(`Окружите проводник водой и призмарином (${power.frameBlocks}/8)`);
-        }
-        this.emitHud(true);
-        return;
-      }
-      if (targetId === BlockId.TNT) {
-        this.igniteTnt(tx, ty, tz);
-        return;
-      }
-    }
-
-    // 3. Drink Potions (Healing, Swiftness, Regeneration, Fire Resistance)
-    if (heldId !== null) {
-      const heldDef = getItemDef(heldId);
-      if (heldDef.potionEffect) {
-        if (heldDef.potionEffect === 'healing') {
-          this.hp = Math.min(this.maxHp, this.hp + 8);
-          this.showToast('Выпито Зелье исцеления (+8 HP)');
-        } else if (heldDef.potionEffect === 'swiftness') {
-          this.statusEffects = upsertStatusEffect(this.statusEffects, 'swiftness', 45);
-          this.showToast('Эффект Скорости на 45с!');
-        } else if (heldDef.potionEffect === 'regeneration') {
-          this.statusEffects = upsertStatusEffect(this.statusEffects, 'regeneration', 25);
-          this.showToast('Эффект Регенерации на 25с!');
-        } else if (heldDef.potionEffect === 'fire_resistance') {
-          this.statusEffects = upsertStatusEffect(this.statusEffects, 'fire_resistance', 60);
-          this.showToast('Эффект Огнестойкости на 60с!');
-        }
-        if (this.mode === 'survival') {
-          consumeSlotItem(this.inventory, this.selectedSlot, 1);
-          this.updateHeldViewmodel();
-        }
-        this.sound.playEat();
-        this.swingTimer = 0.24;
-        this.spawnParticles(this.player.x, this.player.y + 1.3, this.player.z, heldDef.particleColor, 10);
-        this.emitHud(true);
-        return;
-      }
-    }
-
-    // 4. Cast Fishing Rod into Water
-    if (heldId === BlockId.FishingRod) {
-      this.camera.getWorldDirection(_camDir);
-      const eyeY = this.player.y + (this.player.sneaking ? PLAYER_EYE_HEIGHT - 0.22 : PLAYER_EYE_HEIGHT);
-      const liquidHit = raycastVoxel(
-        this.player.x,
-        eyeY,
-        this.player.z,
-        _camDir.x,
-        _camDir.y,
-        _camDir.z,
-        6.5,
-        (bx, by, bz) => this.world.getBlock(bx, by, bz),
-        true,
-      );
-      if (liquidHit && liquidHit.blockId === BlockId.Water) {
-        const caught = rollFishingCatch();
-        const added = addItemToInventory(this.inventory, caught.id, caught.count);
-        if (added < caught.count) {
-          this.spawnDrop(caught.id, caught.count - added, this.player.x, this.player.y + 1.1, this.player.z);
-        }
-        this.wearSelectedSlotDurability(1);
-        this.addXp(0.3);
-        this.sound.playWaterSplash(true);
-        this.spawnParticles(liquidHit.x + 0.5, liquidHit.y + 0.95, liquidHit.z + 0.5, '#60a5fa', 12);
-        this.swingTimer = 0.24;
-        this.showToast(`Улов: ${tItemName(caught.id)}!`);
-        this.emitHud(true);
-      } else {
-        this.showToast('Наведитесь на воду, чтобы забросить удочку');
-        this.emitHud(true);
-      }
-      return;
-    }
-
-    // 5. Buckets: Scoop Water/Lava or Place Liquid with Obsidian/Cobblestone chemistry
-    if (heldId === BlockId.BucketEmpty) {
-      this.camera.getWorldDirection(_camDir);
-      const eyeY = this.player.y + (this.player.sneaking ? PLAYER_EYE_HEIGHT - 0.22 : PLAYER_EYE_HEIGHT);
-      const liquidHit = raycastVoxel(
-        this.player.x,
-        eyeY,
-        this.player.z,
-        _camDir.x,
-        _camDir.y,
-        _camDir.z,
-        5.5,
-        (bx, by, bz) => this.world.getBlock(bx, by, bz),
-        true,
-      );
-      if (liquidHit && (liquidHit.blockId === BlockId.Water || liquidHit.blockId === BlockId.Lava)) {
-        const scooped = liquidHit.blockId;
-        this.world.setBlock(liquidHit.x, liquidHit.y, liquidHit.z, BlockId.Air);
-        this.fluids.onBlockChanged(this.world, liquidHit.x, liquidHit.y, liquidHit.z);
-        if (scooped === BlockId.Lava) {
-          this.markLightAreaDirty(liquidHit.x, liquidHit.z);
-        }
-        const filledBucket = scooped === BlockId.Lava ? BlockId.LavaBucket : BlockId.WaterBucket;
-        if (this.mode === 'survival') {
-          if (heldStack && heldStack.count > 1) {
-            consumeSlotItem(this.inventory, this.selectedSlot, 1);
-            addItemToInventory(this.inventory, filledBucket, 1);
-          } else {
-            this.inventory[this.selectedSlot] = { id: filledBucket, count: 1 };
-          }
-          this.updateHeldViewmodel();
-        }
-        this.sound.playWaterSplash(true);
-        this.swingTimer = 0.22;
-        this.showToast(scooped === BlockId.Lava ? 'Набрано ведро лавы!' : 'Набрано ведро воды!');
-        this.emitHud(true);
-      }
-      return;
-    }
-
-    if ((heldId === BlockId.WaterBucket || heldId === BlockId.LavaBucket) && this.currentTarget) {
-      const px = this.currentTarget.x + this.currentTarget.nx;
-      const py = this.currentTarget.y + this.currentTarget.ny;
-      const pz = this.currentTarget.z + this.currentTarget.nz;
-      if (py >= 1 && py < 63) {
-        const liquidId = heldId === BlockId.LavaBucket ? BlockId.Lava : BlockId.Water;
-        const dirs: readonly [number, number, number][] = [
-          [1, 0, 0],
-          [-1, 0, 0],
-          [0, 1, 0],
-          [0, -1, 0],
-          [0, 0, 1],
-          [0, 0, -1],
-        ];
-        let reacted: BlockId | null = null;
-        for (const [dx, dy, dz] of dirs) {
-          const nid = this.world.getBlock(px + dx, py + dy, pz + dz);
-          const rxn = resolveLiquidReaction(liquidId, nid);
-          if (rxn !== null) {
-            this.world.setBlock(px + dx, py + dy, pz + dz, rxn);
-            this.fluids.onBlockChanged(this.world, px + dx, py + dy, pz + dz);
-            this.markLightAreaDirty(px + dx, pz + dz);
-            reacted = rxn;
-          }
-        }
-        if (reacted !== null) {
-          this.spawnParticles(px + 0.5, py + 0.6, pz + 0.5, '#cbd5e1', 16);
-          this.sound.playSteamHiss();
-          this.unlockAdvancement('hydrodynamics');
-          this.showToast(`Реакция жидкостей: получен ${tItemName(reacted)}!`);
-        } else {
-          this.fluids.placeSource(this.world, px, py, pz, liquidId);
-          if (liquidId === BlockId.Lava) {
-            this.markLightAreaDirty(px, pz);
-          }
-          this.sound.playWaterSplash(false);
-        }
-        if (this.mode === 'survival') {
-          this.inventory[this.selectedSlot] = { id: BlockId.BucketEmpty, count: 1 };
-          this.updateHeldViewmodel();
-        }
-        this.swingTimer = 0.22;
-        this.emitHud(true);
-      }
-      return;
-    }
-
-    // 6. Till Grass/Dirt into Farmland with a Hoe
-    if (heldId !== null && isHoeItem(heldId) && this.currentTarget) {
-      const tx = this.currentTarget.x;
-      const ty = this.currentTarget.y;
-      const tz = this.currentTarget.z;
-      const above = this.world.getBlock(tx, ty + 1, tz);
-      if (canTillBlock(this.currentTarget.blockId, above)) {
-        this.world.setBlock(tx, ty, tz, BlockId.Farmland);
-        this.wearSelectedSlotDurability(1);
-        this.sound.playBlockPlace('grass');
-        this.spawnParticles(tx + 0.5, ty + 1.0, tz + 0.5, '#6b4528', 8);
-        this.swingTimer = 0.22;
-        this.emitHud(true);
-        return;
-      }
-    }
-
-    // 7. Plant Wheat Seeds on Farmland
-    if (heldId === BlockId.WheatSeeds && this.currentTarget) {
-      const tx = this.currentTarget.x;
-      const ty = this.currentTarget.y;
-      const tz = this.currentTarget.z;
-      if (this.currentTarget.blockId === BlockId.Farmland && this.world.getBlock(tx, ty + 1, tz) === BlockId.Air) {
-        this.world.setBlock(tx, ty + 1, tz, BlockId.WheatStage0);
-        if (this.mode === 'survival') {
-          consumeSlotItem(this.inventory, this.selectedSlot, 1);
-          this.updateHeldViewmodel();
-        }
-        this.sound.playBlockPlace('grass');
-        this.spawnParticles(tx + 0.5, ty + 1.15, tz + 0.5, '#86efac', 6);
-        this.swingTimer = 0.2;
-        this.emitHud(true);
-        return;
-      }
-    }
-
-    // Shoot Hunter Bow (uses Arrows in Survival, unlimited in Creative)
-    if (heldId === BlockId.Bow) {
-      this.shootArrow();
-      return;
-    }
-
-    // Quick-equip held armor piece on right-click (preserving enchantments!)
-    if (heldId !== null) {
-      const armorStats = getArmorStats(heldId);
-      if (armorStats) {
-        const equipped = equipArmorPiece(this.armor, heldId);
-        if (equipped) {
-          const prevEnchants = this.armorEnchants[equipped.slot];
-          this.armor = equipped.nextLoadout;
-          this.avatar.updateArmor(this.armor);
-          this.armorEnchants[equipped.slot] = heldStack?.enchants ? { ...heldStack.enchants } : undefined;
-          if (this.mode === 'survival') {
-            this.inventory[this.selectedSlot] = equipped.previousId
-              ? {
-                  id: equipped.previousId,
-                  count: 1,
-                  enchants: prevEnchants ? { ...prevEnchants } : undefined,
-                }
-              : null;
-            this.updateHeldViewmodel();
-          }
-          this.swingTimer = 0.2;
-          this.sound.playPickup();
-          const toughSuffix = armorStats.toughness > 0 ? `, +${armorStats.toughness} прочн.` : '';
-          this.showToast(`Надето: ${tItemName(heldId)} (+${armorStats.defense} защ.${toughSuffix})`);
-          this.emitHud(true);
-          return;
-        }
-      }
-    }
-
-    // Eat food in Survival mode if hungry
-    if (heldId !== null && this.mode === 'survival') {
-      const def = getItemDef(heldId);
-      if (def.foodRestore && this.hunger < this.maxHunger) {
-        this.hunger = Math.min(this.maxHunger, this.hunger + def.foodRestore);
-        this.hp = Math.min(this.maxHp, this.hp + (def.foodRestore >= 6 ? 4 : 2));
-        consumeSlotItem(this.inventory, this.selectedSlot, 1);
-        this.sound.playEat();
-        this.swingTimer = 0.24;
-        this.updateHeldViewmodel();
-        this.emitHud(true);
-        return;
-      }
-    }
-
-    // Place block on adjacent face
-    if (!this.currentTarget || heldId === null) return;
-    const def = getItemDef(heldId);
-    if (!def.isBlock) return;
-
-    const px = this.currentTarget.x + this.currentTarget.nx;
-    const py = this.currentTarget.y + this.currentTarget.ny;
-    const pz = this.currentTarget.z + this.currentTarget.nz;
-
-    if (py < 1 || py >= 63) return;
-    if (def.solid && blockIntersectsPlayer(px, py, pz, this.player.x, this.player.y, this.player.z)) {
-      return;
-    }
-
-    if (this.world.setBlock(px, py, pz, heldId)) {
-      if (!this.remoteBlockApplying) {
-        this.multiplayer?.sendBlockDelta(this.dimension, px, py, pz, heldId);
-      }
-      if (isPistonBlock(heldId)) {
-        this.camera.getWorldDirection(_camDir);
-        this.redstone.registerPiston(px, py, pz, facingFromLook(_camDir.x, _camDir.y, _camDir.z));
-      } else if (heldId === BlockId.RedstoneRepeater) {
-        this.camera.getWorldDirection(_camDir);
-        this.redstone.registerRepeater(px, py, pz, facingFromLook(_camDir.x, 0, _camDir.z));
-      } else if (heldId === BlockId.RedstoneObserver) {
-        this.camera.getWorldDirection(_camDir);
-        this.redstone.registerObserver(px, py, pz, facingFromLook(_camDir.x, _camDir.y, _camDir.z));
-        this.unlockAdvancement('redstone_master');
-      } else if (heldId === BlockId.Hopper || heldId === BlockId.Dispenser || heldId === BlockId.NoteBlock) {
-        this.unlockAdvancement('redstone_master');
-      }
-      if (getBlockEmission(heldId) > 0) {
-        this.markLightAreaDirty(px, pz);
-      }
-      if (heldId === BlockId.Beacon) {
-        this.syncBeaconAt(px, py, pz);
-      } else {
-        this.refreshBeaconsNear(px, py, pz);
-      }
-      this.fluids.onBlockChanged(this.world, px, py, pz);
-      const rsPlaced = this.redstone.evaluateRegion(this.world, [{ x: px, y: py, z: pz }]);
-      this.applyRedstoneResult(rsPlaced);
-      const obsPlaced = this.redstone.notifyBlockChanged(this.world, px, py, pz);
-      this.applyRedstoneResult(obsPlaced);
-      this.triggerAcousticVibration(px + 0.5, py + 0.5, pz + 0.5, 'place');
-      this.blocksPlaced++;
-      if (this.blocksPlaced >= 10) {
-        this.unlockAdvancement('master_builder');
-      }
-      this.swingTimer = 0.2;
-      const placeListener = {
-        x: this.player.x,
-        y: this.player.y + PLAYER_EYE_HEIGHT,
-        z: this.player.z,
-        yaw: this.player.yaw,
-      };
-      this.sound.playSpatial(
-        placeListener,
-        { x: px + 0.5, y: py + 0.5, z: pz + 0.5 },
-        16,
-        () => {
-          if (heldId === BlockId.AmethystBlock || heldId === BlockId.AmethystCluster) {
-            this.sound.playAmethystChime();
-          } else {
-            this.sound.playBlockPlace(def.sound);
-          }
-        },
-        this.boundGetBlock,
-      );
-      this.particleSystem.emitBlockPlace(px, py, pz, heldId);
-      if (isGravityBlock(heldId)) {
-        this.settleGravityAt(px, py, pz);
-      }
-      if (this.mode === 'survival') {
-        consumeSlotItem(this.inventory, this.selectedSlot, 1);
-        this.updateHeldViewmodel();
-      }
-      this.emitHud(true);
-    }
+    executeRightClickAction({
+      camera: this.camera,
+      world: this.world,
+      dimension: this.dimension,
+      mode: this.mode,
+      player: this.player,
+      inventory: this.inventory,
+      selectedSlot: this.selectedSlot,
+      currentTarget: this.currentTarget,
+      maxHp: this.maxHp,
+      maxHunger: this.maxHunger,
+      sound: this.sound,
+      sky: this.sky,
+      mobs: this.mobs,
+      redstone: this.redstone,
+      fluids: this.fluids,
+      endBoss: this.endBoss,
+      avatar: this.avatar,
+      particleSystem: this.particleSystem,
+      vehicleSystem: this.vehicleSystem,
+      horseSystem: this.horseSystem,
+      campfireJukebox: this.campfireJukebox,
+      multiplayer: this.multiplayer,
+      remoteBlockApplying: this.remoteBlockApplying,
+      boundGetBlock: this.boundGetBlock,
+      ridingHorseId: this.ridingHorseId,
+      ridingMinecartId: this.ridingMinecartId,
+      ridingBoatId: this.ridingBoatId,
+      getHp: () => this.hp,
+      setHp: (hp) => {
+        this.hp = hp;
+      },
+      getHunger: () => this.hunger,
+      setHunger: (hunger) => {
+        this.hunger = hunger;
+      },
+      getArmor: () => this.armor,
+      setArmor: (loadout) => {
+        this.armor = loadout;
+      },
+      armorEnchants: this.armorEnchants,
+      getStatusEffects: () => this.statusEffects,
+      setStatusEffects: (effects) => {
+        this.statusEffects = effects;
+      },
+      setSwingTimer: (t) => {
+        this.swingTimer = t;
+      },
+      setCustomSpawn: (pos) => {
+        this.customSpawn = pos;
+      },
+      setConduitActive: (active) => {
+        this.conduitActive = active;
+      },
+      incrementBlocksPlaced: () => ++this.blocksPlaced,
+      dismountHorse: () => this.dismountHorse(),
+      dismountMinecart: () => this.dismountMinecart(),
+      dismountBoat: () => this.dismountBoat(),
+      openTrade: () => this.openTrade(),
+      openChest: (x, y, z) => this.openChest(x, y, z),
+      openEnchantingTable: (x, y, z) => this.openEnchantingTable(x, y, z),
+      openInventory: (craftingTable) => this.openInventory(craftingTable),
+      openFurnace: () => this.openFurnace(),
+      openAnvil: () => this.openAnvil(),
+      openBeacon: (x, y, z) => this.openBeacon(x, y, z),
+      openSmithing: () => this.openSmithing(),
+      updateHeldViewmodel: () => this.updateHeldViewmodel(),
+      wearSelectedSlotDurability: (amount) => this.wearSelectedSlotDurability(amount),
+      spawnParticles: (x, y, z, color, count) => this.spawnParticles(x, y, z, color, count),
+      spawnDrop: (id, count, x, y, z) => this.spawnDrop(id, count, x, y, z),
+      spawnMinecart: (x, y, z, yaw) => this.spawnMinecart(x, y, z, yaw),
+      spawnBoat: (x, y, z, yaw) => this.spawnBoat(x, y, z, yaw),
+      spawnArrow: (x, y, z, vx, vy, vz, owner, kind, damage) =>
+        this.spawnArrow(x, y, z, vx, vy, vz, owner, kind, damage),
+      shootArrow: (charge) => this.shootArrow(charge),
+      throwEnderPearl: () => this.throwEnderPearl(),
+      igniteTnt: (x, y, z) => this.igniteTnt(x, y, z),
+      startPillagerRaid: () => this.startPillagerRaid(),
+      handleMobKilled: (mob) => this.handleMobKilled(mob),
+      markLightAreaDirty: (x, z) => this.markLightAreaDirty(x, z),
+      applyRedstoneResult: (res) => this.applyRedstoneResult(res),
+      stopActiveJukebox: (dropDisc) => this.stopActiveJukebox(dropDisc),
+      syncBeaconAt: (x, y, z) => this.syncBeaconAt(x, y, z),
+      refreshBeaconsNear: (x, y, z) => this.refreshBeaconsNear(x, y, z),
+      triggerAcousticVibration: (x, y, z, kind) => this.triggerAcousticVibration(x, y, z, kind),
+      settleGravityAt: (x, y, z) => this.settleGravityAt(x, y, z),
+      addXp: (amount) => this.addXp(amount),
+      unlockAdvancement: (id) => this.unlockAdvancement(id),
+      showToast: (msg) => this.showToast(msg),
+      emitHud: (force) => this.emitHud(force),
+    });
   }
 
   private settleGravityAt(x: number, startY: number, z: number): void {
@@ -7675,21 +6568,7 @@ export class MinecraftEngine {
     clearTimeout(this.frameId);
     this.resizeObserver.disconnect();
 
-    window.removeEventListener('keydown', this.onKeyDown);
-    window.removeEventListener('keyup', this.onKeyUp);
-    window.removeEventListener('mousedown', this.onMouseDown);
-    window.removeEventListener('mouseup', this.onMouseUp);
-    window.removeEventListener('mousemove', this.onMouseMove);
-    window.removeEventListener('wheel', this.onWheel);
-    window.removeEventListener('contextmenu', this.onContextMenu);
-    window.removeEventListener('blur', this.onWindowBlur);
-    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
-    document.removeEventListener('visibilitychange', this.onVisibilityChange);
-    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
-    this.renderer.domElement.removeEventListener('touchstart', this.onTouchStart);
-    this.renderer.domElement.removeEventListener('touchmove', this.onTouchMove);
-    this.renderer.domElement.removeEventListener('touchend', this.onTouchEnd);
-    this.renderer.domElement.removeEventListener('touchcancel', this.onTouchEnd);
+    this.inputBindings?.unbind();
 
     this.chunkWorkers.dispose();
     for (const rec of this.chunkMeshes.values()) {
