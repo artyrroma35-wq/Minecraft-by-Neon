@@ -95,6 +95,7 @@ export class ChunkWorkerManager {
   private readonly queue: QueuedChunkJob[] = [];
   private readonly lodQueue: QueuedLodRingJob[] = [];
   private readonly inFlightKeys = new Set<number>();
+  private readonly completedKeys = new Set<number>();
   private readonly completed: CompletedChunkMeshJob[] = [];
   private readonly completedLod: CompletedLodRingJob[] = [];
   private generation = 1;
@@ -171,7 +172,8 @@ export class ChunkWorkerManager {
   }
 
   hasInFlight(cx: number, cz: number): boolean {
-    return this.inFlightKeys.has(fastChunkKey(cx, cz));
+    const key = fastChunkKey(cx, cz);
+    return this.inFlightKeys.has(key) || this.completedKeys.has(key);
   }
 
   getStats(): ChunkWorkerPoolStats {
@@ -199,6 +201,7 @@ export class ChunkWorkerManager {
     this.queue.length = 0;
     this.lodQueue.length = 0;
     this.inFlightKeys.clear();
+    this.completedKeys.clear();
     this.completed.length = 0;
     this.completedLod.length = 0;
     for (let i = 0; i < this.slots.length; i++) {
@@ -248,6 +251,7 @@ export class ChunkWorkerManager {
       const dx = c.cx - pcx;
       const dz = c.cz - pcz;
       if (dx * dx + dz * dz > maxDistSq) {
+        this.completedKeys.delete(c.key);
         this.completed.splice(i, 1);
       }
     }
@@ -260,7 +264,7 @@ export class ChunkWorkerManager {
   enqueue(snapshot: ChunkMeshSnapshot): boolean {
     if (!this.isAvailable) return false;
     const key = fastChunkKey(snapshot.cx, snapshot.cz);
-    if (this.inFlightKeys.has(key)) return false;
+    if (this.inFlightKeys.has(key) || this.completedKeys.has(key)) return false;
 
     this.inFlightKeys.add(key);
     this.queue.push({
@@ -282,7 +286,7 @@ export class ChunkWorkerManager {
   enqueueGenerateAndMesh(cx: number, cz: number, worldConfig: WorldWorkerConfig): boolean {
     if (!this.isAvailable) return false;
     const key = fastChunkKey(cx, cz);
-    if (this.inFlightKeys.has(key)) return false;
+    if (this.inFlightKeys.has(key) || this.completedKeys.has(key)) return false;
 
     this.inFlightKeys.add(key);
     this.queue.push({
@@ -326,10 +330,14 @@ export class ChunkWorkerManager {
    */
   drainCompleted(maxCount = 4): CompletedChunkMeshJob[] {
     if (this.completed.length === 0) return [];
-    if (this.completed.length <= maxCount) {
-      return this.completed.splice(0, this.completed.length);
+    const batch =
+      this.completed.length <= maxCount
+        ? this.completed.splice(0, this.completed.length)
+        : this.completed.splice(0, maxCount);
+    for (let i = 0; i < batch.length; i++) {
+      this.completedKeys.delete(batch[i].key);
     }
-    return this.completed.splice(0, maxCount);
+    return batch;
   }
 
   /**
@@ -340,6 +348,52 @@ export class ChunkWorkerManager {
     return this.completedLod.splice(0, this.completedLod.length);
   }
 
+  private preferredRegionSlot(cx: number, cz: number): number {
+    const count = this.slots.length;
+    if (count <= 1) return 0;
+    const rx = cx >> 2;
+    const rz = cz >> 2;
+    const h = (Math.imul(rx, 73856093) ^ Math.imul(rz, 19349663)) >>> 0;
+    return h % count;
+  }
+
+  private takeNextJobForSlot(slotIndex: number): QueuedChunkJob | null {
+    // Drop any stale generation jobs at the head first
+    while (this.queue.length > 0 && this.queue[0].generation !== this.generation) {
+      const stale = this.queue.shift()!;
+      this.inFlightKeys.delete(stale.key);
+    }
+    if (this.queue.length === 0) return null;
+
+    // Prefer a genMesh job in the same 4x4 chunk super-region so this worker reuses its cached neighbors.
+    // Limit scan window to the closest front jobs so near-to-far streaming priority is strictly preserved.
+    const scanLimit = Math.min(this.queue.length, this.slots.length * 4);
+    for (let idx = 0; idx < scanLimit; idx++) {
+      const candidate = this.queue[idx];
+      if (candidate.generation !== this.generation) {
+        this.inFlightKeys.delete(candidate.key);
+        this.queue.splice(idx, 1);
+        idx--;
+        continue;
+      }
+      if (candidate.kind === 'genMesh' && this.preferredRegionSlot(candidate.cx, candidate.cz) === slotIndex) {
+        this.queue.splice(idx, 1);
+        return candidate;
+      }
+    }
+
+    // Work-stealing fallback: never leave a worker core idle
+    while (this.queue.length > 0) {
+      const next = this.queue.shift()!;
+      if (next.generation !== this.generation) {
+        this.inFlightKeys.delete(next.key);
+        continue;
+      }
+      return next;
+    }
+    return null;
+  }
+
   private drainQueue(): void {
     if (this.disposed) return;
     if (this.lodQueue.length === 0 && this.queue.length === 0) return;
@@ -348,7 +402,7 @@ export class ChunkWorkerManager {
       const slot = this.slots[i];
       if (slot.busy) continue;
 
-      // Prioritize parallel Ultra-Horizon LOD rings first (at most 6 total, so all 6 finish simultaneously!)
+      // Prioritize parallel Ultra-Horizon LOD rings first if any were explicitly queued
       while (this.lodQueue.length > 0) {
         const lodJob = this.lodQueue.shift()!;
         if (lodJob.generation !== this.lodGeneration) continue;
@@ -371,12 +425,8 @@ export class ChunkWorkerManager {
       }
       if (slot.busy) continue;
 
-      while (this.queue.length > 0) {
-        const job = this.queue.shift()!;
-        if (job.generation !== this.generation) {
-          this.inFlightKeys.delete(job.key);
-          continue;
-        }
+      const job = this.takeNextJobForSlot(i);
+      if (job) {
         slot.busy = true;
         slot.activeKey = job.key;
         slot.activeKind = 'mesh';
@@ -409,7 +459,6 @@ export class ChunkWorkerManager {
             transferables,
           );
         }
-        break;
       }
 
       if (this.lodQueue.length === 0 && this.queue.length === 0) break;
@@ -441,7 +490,8 @@ export class ChunkWorkerManager {
     const key = fastChunkKey(data.cx, data.cz);
     this.inFlightKeys.delete(key);
 
-    if (data.generation === this.generation) {
+    if (data.generation === this.generation && !this.completedKeys.has(key)) {
+      this.completedKeys.add(key);
       this.completed.push({
         cx: data.cx,
         cz: data.cz,
@@ -458,6 +508,7 @@ export class ChunkWorkerManager {
     this.queue.length = 0;
     this.lodQueue.length = 0;
     this.inFlightKeys.clear();
+    this.completedKeys.clear();
     this.completed.length = 0;
     this.completedLod.length = 0;
     for (const slot of this.slots) {

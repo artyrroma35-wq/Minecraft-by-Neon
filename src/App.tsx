@@ -262,6 +262,12 @@ const INITIAL_HUD: HudSnapshot = {
     flacLoaded: 0,
     flacTotal: 44,
   },
+  preloadProgress: {
+    ready: false,
+    percent: 4,
+    stage: 'Инициализация движка',
+    detail: 'Запуск графического конвейера...',
+  },
   geoLocation: null,
   multiplayer: {
     connected: false,
@@ -1258,7 +1264,101 @@ function MinecraftGameApp() {
         className="fixed inset-0 w-full h-full touch-game-surface"
       />
 
-      {hud.appState === 'title' && (
+      {/* Startup Preload Screen: completes Rust WASM + 8K PBR + 26 GLB models BEFORE Title/Gameplay */}
+      {!hud.preloadProgress.ready && (
+        <div
+          data-testid="preload-screen"
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center px-6 select-none bg-[#121417] text-[#f5f5f5]"
+          style={{
+            backgroundImage:
+              'radial-gradient(circle at 50% 35%, rgba(44, 62, 48, 0.45) 0%, rgba(16, 18, 22, 0.96) 72%)',
+          }}
+        >
+          <div className="w-full max-w-[540px] border-2 border-[#3c434d] bg-[#1b1f25] shadow-[0_20px_60px_rgba(0,0,0,0.75)] p-7">
+            <div className="flex items-center justify-between border-b-2 border-[#2c323a] pb-4 mb-5">
+              <div>
+                <h1
+                  className="text-3xl font-black tracking-[0.14em] text-[#f4f4f0] uppercase"
+                  style={{ textShadow: '0 3px 0 #1e241d, 0 5px 14px rgba(0,0,0,0.65)' }}
+                >
+                  MINECRAFT
+                </h1>
+                <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.18em] text-[#86efac]">
+                  R BETA STABLE · 100% RUST WASM · 8K PBR
+                </p>
+              </div>
+              <div className="text-right font-mono">
+                <div className="text-2xl font-bold tabular-nums text-[#7ec850]">
+                  {hud.preloadProgress.percent}%
+                </div>
+                <div className="text-[10px] uppercase tracking-wider text-[#9ca3af]">
+                  ЗАГРУЗКА
+                </div>
+              </div>
+            </div>
+
+            <div className="mb-2 flex items-baseline justify-between gap-3">
+              <span className="text-sm font-bold text-[#f3f4f6]">{hud.preloadProgress.stage}</span>
+              <span className="font-mono text-xs text-[#a3b1a8] truncate max-w-[60%] text-right">
+                {hud.preloadProgress.detail}
+              </span>
+            </div>
+
+            {/* Authentic Minecraft-style beveled progress bar */}
+            <div className="h-5 w-full bg-[#0d1013] border-2 border-[#3a4149] p-0.5 mb-5">
+              <div
+                data-testid="preload-progress-bar"
+                className="h-full bg-[#5ea832] transition-[width] duration-150 ease-out relative"
+                style={{
+                  width: `${Math.max(4, hud.preloadProgress.percent)}%`,
+                  boxShadow: 'inset 0 2px 0 rgba(190, 242, 100, 0.45), inset 0 -2px 0 rgba(22, 65, 18, 0.65)',
+                }}
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
+              <div
+                className={`border px-2.5 py-2 ${
+                  hud.preloadProgress.percent >= 22
+                    ? 'border-[#4d7c36] bg-[#1d2b1c] text-[#bbf7d0]'
+                    : 'border-[#2f353d] bg-[#14171c] text-[#9ca3af]'
+                }`}
+              >
+                <div className="font-bold">Rust WASM</div>
+                <div className="text-[10px] opacity-80">
+                  {hud.preloadProgress.percent >= 22 ? 'Готово' : 'Загрузка...'}
+                </div>
+              </div>
+              <div
+                className={`border px-2.5 py-2 ${
+                  hud.ultraAssets.textures4kReady || hud.preloadProgress.percent >= 64
+                    ? 'border-[#4d7c36] bg-[#1d2b1c] text-[#bbf7d0]'
+                    : 'border-[#2f353d] bg-[#14171c] text-[#9ca3af]'
+                }`}
+              >
+                <div className="font-bold">8K PBR</div>
+                <div className="text-[10px] opacity-80 truncate">
+                  {hud.ultraAssets.textures4kReady ? hud.ultraAssets.textures4kResolution : 'Подготовка...'}
+                </div>
+              </div>
+              <div
+                className={`border px-2.5 py-2 ${
+                  hud.ultraAssets.modelsLoaded >= hud.ultraAssets.modelsTotal
+                    ? 'border-[#4d7c36] bg-[#1d2b1c] text-[#bbf7d0]'
+                    : 'border-[#2f353d] bg-[#14171c] text-[#9ca3af]'
+                }`}
+              >
+                <div className="font-bold">3D GLB</div>
+                <div className="text-[10px] opacity-80">
+                  {hud.ultraAssets.modelsLoaded}/{hud.ultraAssets.modelsTotal}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {hud.preloadProgress.ready && hud.appState === 'title' && (
         <TitleScreen
           initialMode={hud.mode}
           initialSeed={hud.seed}
@@ -1285,7 +1385,8 @@ function MinecraftGameApp() {
         />
       )}
 
-      {!cinematicHudHidden &&
+      {hud.preloadProgress.ready &&
+        !cinematicHudHidden &&
         !photoModeOpen &&
         (hud.appState === 'playing' ||
           hud.appState === 'inventory' ||

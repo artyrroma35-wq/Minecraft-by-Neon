@@ -117,6 +117,8 @@ export interface SerializableWorkerChunkData {
 // Reusable zero-GC scratch buffers for Overworld chunk generation & key unpacking
 const GEN_HEIGHTS = new Int16Array(CHUNK_SIZE * CHUNK_SIZE);
 const GEN_BIOMES: BiomeType[] = new Array(CHUNK_SIZE * CHUNK_SIZE);
+// 2x2x2 seamless cave-noise lattice: gx=0..8 (lx=0..16), gy=0..10 (y=2..22), gz=0..8 (lz=0..16)
+const CAVE_LATTICE = new Float32Array(9 * 11 * 9);
 const UNPACK_SCRATCH: UnpackedCoord = { x: 0, y: 0, z: 0 };
 
 export function chunkKey(cx: number, cz: number): string {
@@ -731,8 +733,26 @@ export class VoxelWorld {
     const ironOreId = BlockId.IronOre;
     const coalOreId = BlockId.CoalOre;
 
+    // Pre-sample 3D cave noise on a seamless 2x2x2 lattice (891 samples instead of ~4,608)
+    const caveLat = CAVE_LATTICE;
+    let latIdx = 0;
+    for (let gy = 0; gy <= 10; gy++) {
+      const ny = (2 + (gy << 1)) * 0.095;
+      for (let gz = 0; gz <= 8; gz++) {
+        const nz = (startZ + (gz << 1)) * 0.075;
+        for (let gx = 0; gx <= 8; gx++) {
+          caveLat[latIdx++] = caveNoise.noise3D((startX + (gx << 1)) * 0.075, ny, nz);
+        }
+      }
+    }
+
     for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+      const gz = lz >> 1;
+      const fz = lz & 1;
       for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        const gx = lx >> 1;
+        const fx = lx & 1;
+        const caveXZBase = gz * 9 + gx;
         const wx = startX + lx;
         const wz = startZ + lz;
         const biome = this.getBiomeAt(wx, wz);
@@ -781,8 +801,28 @@ export class VoxelWorld {
                 id = dirtId;
               }
             } else {
-              // Check cave carving before ore hashing so carved air/lava skips underground ore selection
-              if (y > 2 && y < SEA_LEVEL - 1 && caveNoise.noise3D(wx * 0.075, y * 0.095, wz * 0.075) > 0.36) {
+              // Check cave carving using seamless 2x2x2 trilinearly interpolated lattice before ore hashing
+              let isCave = false;
+              if (y > 2 && y < SEA_LEVEL - 1) {
+                const gy = (y - 2) >> 1;
+                const fy = (y - 2) & 1;
+                const b0 = gy * 81 + caveXZBase;
+                const v00 = fx ? 0.5 * (caveLat[b0] + caveLat[b0 + 1]) : caveLat[b0];
+                const c0 = fz
+                  ? 0.5 * (v00 + (fx ? 0.5 * (caveLat[b0 + 9] + caveLat[b0 + 10]) : caveLat[b0 + 9]))
+                  : v00;
+                let caveVal = c0;
+                if (fy) {
+                  const b1 = b0 + 81;
+                  const v10 = fx ? 0.5 * (caveLat[b1] + caveLat[b1 + 1]) : caveLat[b1];
+                  const c1 = fz
+                    ? 0.5 * (v10 + (fx ? 0.5 * (caveLat[b1 + 9] + caveLat[b1 + 10]) : caveLat[b1 + 9]))
+                    : v10;
+                  caveVal = 0.5 * (c0 + c1);
+                }
+                isCave = caveVal > 0.36;
+              }
+              if (isCave) {
                 id = y <= 5 ? lavaId : airId;
               } else if (y > 34) {
                 id = stoneId;

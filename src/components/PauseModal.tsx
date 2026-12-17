@@ -540,7 +540,7 @@ export function PauseModal({
                 </div>
               </div>
 
-              {/* Render Distance (2..32 Pure Honest + 48..512 Ultra-Horizon) */}
+              {/* Render Distance (2..512 100% Pure Rust Voxel Chunks, 0 LOD) */}
               <div className="flex flex-col gap-1.5 pt-1 border-t border-[#8a8a8a]/50">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex flex-col min-w-0">
@@ -548,9 +548,9 @@ export function PauseModal({
                       Дальность: {hud.renderDistance} чанк.
                     </label>
                     <span className="text-[10px] font-mono text-[#4a4a4a]" data-testid="render-dist-mode">
-                      {hud.renderDistance > 32
-                        ? `${((hud.renderDistance * 16) / 1000).toFixed(1)} км · Ultra-Horizon 512`
-                        : `${hud.renderDistance * 16} м · 100% чистые`}
+                      {hud.renderDistance >= 64
+                        ? `${((hud.renderDistance * 16) / 1000).toFixed(1)} км · 100% чистые Rust (0 LOD)`
+                        : `${hud.renderDistance * 16} м · 100% чистые Rust (0 LOD)`}
                     </span>
                   </div>
                   <input

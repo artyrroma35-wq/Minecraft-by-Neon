@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   computeChunkCacheLimit,
   computeHonestFogRange,
+  computePureChunkMeshBudget,
   computeWorkerStreamingCaps,
   countCircularChunksInRadius,
   forEachConcentricCircularChunk,
@@ -10,21 +11,17 @@ import {
   isChunkInCircularRadius,
   isUltraHorizonDistance,
   resolveHonestNearRadius,
-  ULTRA_HORIZON_GPU_NEAR_RADIUS,
-  ULTRA_HORIZON_SW_NEAR_RADIUS,
 } from './chunkStreaming';
 import {
   computeLodRingPlan,
   countTotalChunksInRange,
-  HONEST_MAX_RENDER_DISTANCE,
   MAX_RENDER_DISTANCE,
 } from './distantHorizons';
 import { GRAPHICS_PRESETS } from './dimensions';
 import { CHUNK_SIZE } from './world';
 
-test('resolveHonestNearRadius is 100% pure 1:1 for 2..32 and activates 512-chunk Ultra-Horizon above 32', () => {
-  assert.equal(HONEST_MAX_NEAR_RADIUS, HONEST_MAX_RENDER_DISTANCE);
-  assert.equal(HONEST_MAX_NEAR_RADIUS, 32);
+test('resolveHonestNearRadius is 100% pure 1:1 Rust voxel chunks across 2..512 with zero fake LOD', () => {
+  assert.equal(HONEST_MAX_NEAR_RADIUS, MAX_RENDER_DISTANCE);
   assert.equal(MAX_RENDER_DISTANCE, 512);
   assert.equal(GRAPHICS_PRESETS.ultra_lite.renderDistance, 2);
   assert.equal(GRAPHICS_PRESETS.low.renderDistance, 4);
@@ -32,34 +29,20 @@ test('resolveHonestNearRadius is 100% pure 1:1 for 2..32 and activates 512-chunk
   assert.equal(GRAPHICS_PRESETS.high.renderDistance, 12);
   assert.equal(GRAPHICS_PRESETS.ultra.renderDistance, 32);
 
-  for (const dist of [2, 4, 8, 12, 16, 20, 24, 32]) {
-    // Both GPU and software GL strictly honor the exact selected distance with 0 LOD rings
+  for (const dist of [2, 4, 8, 12, 16, 24, 32, 64, 128, 256, 512]) {
     const gpuNear = resolveHonestNearRadius({ renderDistance: dist, isSoftwareGl: false, avgFrameMs: 11 });
     const swNear = resolveHonestNearRadius({ renderDistance: dist, isSoftwareGl: true, avgFrameMs: 40 });
-    assert.equal(gpuNear, dist, `GPU must render exact ${dist} pure chunks`);
-    assert.equal(swNear, dist, `Software GL must render exact ${dist} pure chunks`);
-    assert.equal(isUltraHorizonDistance(dist), false);
+    assert.equal(gpuNear, dist, `GPU must target exact ${dist} pure voxel chunks`);
+    assert.equal(swNear, dist, `Software GL must target exact ${dist} pure voxel chunks`);
+    assert.equal(isUltraHorizonDistance(dist), false, `Fake LOD must stay disabled at ${dist} chunks`);
     assert.equal(computeLodRingPlan(dist, gpuNear).length, 0, `Distance ${dist} must produce 0 fake LOD rings`);
-  }
-
-  // Ultra-Horizon (33..512): full-detail inner core + Distant Horizons LOD rings up to 512 chunks (8,192m)
-  for (const dist of [64, 128, 256, 512]) {
-    assert.equal(isUltraHorizonDistance(dist), true);
-    const gpuNear = resolveHonestNearRadius({ renderDistance: dist, isSoftwareGl: false });
-    const swNear = resolveHonestNearRadius({ renderDistance: dist, isSoftwareGl: true });
-    assert.equal(gpuNear, ULTRA_HORIZON_GPU_NEAR_RADIUS);
-    assert.equal(swNear, ULTRA_HORIZON_SW_NEAR_RADIUS);
-    const rings = computeLodRingPlan(dist, gpuNear);
-    assert.ok(rings.length >= 3 && rings.length <= 6);
-    assert.equal(rings[rings.length - 1].outerChunks, dist);
-    const fog = computeHonestFogRange(dist, gpuNear, true);
-    assert.ok(fog.far >= dist * CHUNK_SIZE, `Ultra-Horizon fog far (${fog.far}) must reach ${dist} chunks`);
-    assert.ok(fog.near > 0 && fog.near < fog.far);
   }
 
   // Clamping out-of-range inputs safely
   assert.equal(resolveHonestNearRadius({ renderDistance: 0 }), 2);
-  assert.equal(resolveHonestNearRadius({ renderDistance: 999 }), ULTRA_HORIZON_GPU_NEAR_RADIUS);
+  assert.equal(resolveHonestNearRadius({ renderDistance: 999 }), 512);
+  assert.ok(computePureChunkMeshBudget(false) >= 2048);
+  assert.ok(computePureChunkMeshBudget(true) >= 64);
 });
 
 test('circular chunk loading trims >= 20% wasted square corners across radii 8..32 while keeping full cardinal distance', () => {
@@ -80,7 +63,7 @@ test('circular chunk loading trims >= 20% wasted square corners across radii 8..
   }
 });
 
-test('forEachConcentricCircularChunk visits every circular chunk exactly once in outward shell order and supports early exit', () => {
+test('forEachConcentricCircularChunk visits every circular chunk in outward shell order and supports incremental startRing resume', () => {
   const seen = new Set<string>();
   let lastRing = -1;
   forEachConcentricCircularChunk(8, (dx, dz, ring) => {
@@ -94,16 +77,23 @@ test('forEachConcentricCircularChunk visits every circular chunk exactly once in
   });
   assert.equal(seen.size, countCircularChunksInRadius(8));
 
-  // Early exit at R = 32 visits only inner shells instead of all 3,250 chunks!
+  // Incremental resume at R = 512 visits only shells starting from startRing without scanning inner 800K cells!
   let visited = 0;
-  forEachConcentricCircularChunk(32, () => {
-    visited++;
-    return visited < 32;
-  });
-  assert.ok(visited < 120, `Early exit at R=32 should stop on inner shells, visited ${visited}`);
+  let minSeenRing = Infinity;
+  forEachConcentricCircularChunk(
+    512,
+    (_dx, _dz, ring) => {
+      if (ring < minSeenRing) minSeenRing = ring;
+      visited++;
+      return visited < 32;
+    },
+    10,
+  );
+  assert.equal(minSeenRing, 10);
+  assert.ok(visited < 120, `Incremental scan at R=512 should stay O(shell), visited ${visited}`);
 });
 
-test('computeChunkCacheLimit scales cleanly up to R = 32 without thrashing active pure chunks', () => {
+test('computeChunkCacheLimit scales cleanly up to R = 32 and stays memory-bounded at R = 512', () => {
   for (const nearR of [2, 4, 8, 12, 16, 32]) {
     const limit = computeChunkCacheLimit(nearR);
     const activeCount = countCircularChunksInRadius(nearR);
@@ -112,23 +102,25 @@ test('computeChunkCacheLimit scales cleanly up to R = 32 without thrashing activ
       `Cache limit (${limit}) must exceed active circular chunks (${activeCount}) at nearR=${nearR}`,
     );
   }
+  assert.ok(computeChunkCacheLimit(512) <= 4800);
 });
 
-test('computeHonestFogRange aligns atmospheric fog cleanly to pure chunk perimeter at every distance (2..32)', () => {
-  for (const dist of [2, 4, 8, 12, 16, 32]) {
+test('computeHonestFogRange aligns atmospheric fog cleanly to pure chunk perimeter at every distance (2..512)', () => {
+  for (const dist of [2, 4, 8, 12, 16, 32, 128, 512]) {
     const fog = computeHonestFogRange(dist, dist, false);
     assert.ok(fog.far <= dist * CHUNK_SIZE, `Fog far (${fog.far}) must finish inside loaded ${dist}-chunk edge`);
     assert.ok(fog.near < fog.far && fog.near > 0);
   }
 });
 
-test('computeWorkerStreamingCaps offloads 100% of background chunks to workers on GPU without blocking main thread', () => {
+test('computeWorkerStreamingCaps offloads 100% of background chunks to Rust WASM workers without blocking main thread', () => {
   const gpuFast = computeWorkerStreamingCaps(false, 11, 5);
-  assert.ok(gpuFast.maxDrainPerFrame >= 10);
-  assert.ok(gpuFast.maxDispatchPerFrame >= 12);
+  assert.ok(gpuFast.maxDrainPerFrame >= 32);
+  assert.ok(gpuFast.maxDispatchPerFrame >= 32);
   assert.equal(gpuFast.maxSyncMainThreadPerFrame, 0, 'Background chunks on GPU with workers must never block main thread');
 
   const swgl = computeWorkerStreamingCaps(true, 15, 2);
-  assert.ok(swgl.maxDrainPerFrame >= 4);
-  assert.ok(swgl.maxDispatchPerFrame >= 4);
+  assert.ok(swgl.maxDrainPerFrame >= 12);
+  assert.ok(swgl.maxDispatchPerFrame >= 12);
+  assert.equal(swgl.maxSyncMainThreadPerFrame, 0);
 });

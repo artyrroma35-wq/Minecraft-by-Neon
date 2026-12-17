@@ -129,6 +129,7 @@ export class UltraModelSystem {
   private inOverworld = true;
   private disposed = false;
   private loadingStarted = false;
+  private preloadPromise: Promise<void> | null = null;
   private loadedCount = 0;
   private totalTemplateTriangles = 0;
 
@@ -250,15 +251,16 @@ export class UltraModelSystem {
     }
   }
 
-  startLoading(): void {
-    if (this.loadingStarted || this.disposed) return;
-    this.loadingStarted = true;
-
-    for (const spec of ULTRA_3D_MODELS) {
+  private loadSingleGlb(spec: UltraModelSpec): Promise<void> {
+    if (this.templates.has(spec.id) || this.disposed) return Promise.resolve();
+    return new Promise((resolve) => {
       this.loader.load(
         spec.url,
         (gltf) => {
-          if (this.disposed) return;
+          if (this.disposed) {
+            resolve();
+            return;
+          }
           calibrateGlbPbr(gltf.scene);
           const triangles = countSceneTriangles(gltf.scene);
           this.templates.set(spec.id, { spec, scene: gltf.scene, triangles });
@@ -270,13 +272,61 @@ export class UltraModelSystem {
             this.spawnMissingForSpec(spec);
           }
           this.onStatusChange?.();
+          resolve();
         },
         undefined,
         () => {
           // Graceful resilience if a single .glb fails to fetch
+          resolve();
         },
       );
+    });
+  }
+
+  /**
+   * Loads all 26 Blender `.glb` models in smooth 4-model batches with frame yields between batches
+   * so startup preloading stays responsive without a multi-second parsing freeze.
+   */
+  preloadAll(onProgress?: (loaded: number, total: number) => void): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    if (this.preloadPromise) {
+      return this.preloadPromise.then(() => {
+        onProgress?.(this.loadedCount, ULTRA_3D_MODELS.length);
+      });
     }
+    this.loadingStarted = true;
+    const total = ULTRA_3D_MODELS.length;
+    const BATCH_SIZE = 4;
+
+    this.preloadPromise = (async () => {
+      onProgress?.(this.loadedCount, total);
+      for (let i = 0; i < total; i += BATCH_SIZE) {
+        if (this.disposed) return;
+        const batch = ULTRA_3D_MODELS.slice(i, i + BATCH_SIZE);
+        await Promise.all(
+          batch.map(async (spec) => {
+            await this.loadSingleGlb(spec);
+            onProgress?.(this.loadedCount, total);
+          }),
+        );
+        // Yield one animation frame between batches so progress bar paints smoothly at 60 FPS
+        await new Promise<void>((r) => {
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => r());
+          } else {
+            setTimeout(r, 0);
+          }
+        });
+      }
+      onProgress?.(this.loadedCount, total);
+    })();
+
+    return this.preloadPromise;
+  }
+
+  startLoading(): void {
+    if (this.loadingStarted || this.disposed) return;
+    void this.preloadAll();
   }
 
   private spawnFromLoadedTemplates(): void {

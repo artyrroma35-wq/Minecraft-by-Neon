@@ -1,6 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import type { HudSnapshot } from '../engine/MinecraftEngine';
-import { countCircularChunksInRadius } from '../game/chunkStreaming';
 import { computeChunkCoords } from '../game/debugHud';
 import { getDifficultyConfig } from '../game/difficulty';
 import { listNonDefaultGameRules } from '../game/gamerules';
@@ -115,9 +114,7 @@ export const DebugOverlay = memo(function DebugOverlay({
       ? `Draw Calls: ${perf.drawCalls} · Треугольники: ${perf.triangles.toLocaleString('ru-RU')}`
       : 'Draw Calls: —',
     perf
-      ? perf.lodRings > 0
-        ? `Чанки: ${perf.nearChunks} + ${perf.lodRings} LOD · Горизонт: ${perf.renderDistance} ч. (${((perf.renderDistance * 16) / 1000).toFixed(1)} км · ${countCircularChunksInRadius(perf.renderDistance).toLocaleString('ru-RU')} ч.)`
-        : `Чанки: ${perf.nearChunks} · Дальность: ${perf.renderDistance} (100% чистые)`
+      ? `Чанки: ${perf.nearChunks} · Дальность: ${perf.renderDistance} ч. (${perf.renderDistance >= 64 ? `${((perf.renderDistance * 16) / 1000).toFixed(1)} км` : `${perf.renderDistance * 16} м`} · 100% чистые Rust, 0 LOD)`
       : `Дальность прорисовки: ${hud.renderDistance}`,
     perf
       ? `Web Workers: ${perf.workerPoolSize} · В работе: ${perf.workerPending} · Очередь: ${perf.workerQueued}`

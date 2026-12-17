@@ -2827,10 +2827,21 @@ interface BakedUltraPbrCanvases {
 export interface AtlasPbrOptions {
   maxTextureSize?: number;
   isSoftwareGl?: boolean;
+  onProgress?: (fraction: number, detail: string) => void;
 }
 
 let cachedUltraPbrKey = '';
 let cachedUltraPbrPromise: Promise<BakedUltraPbrCanvases | null> | null = null;
+
+function yieldFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => resolve());
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+}
 
 function loadImageElement(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -2843,6 +2854,46 @@ function loadImageElement(url: string): Promise<HTMLImageElement> {
   });
 }
 
+interface DecodedAtlasImage {
+  source: ImageBitmap | HTMLImageElement;
+  width: number;
+  height: number;
+  close: () => void;
+}
+
+async function decodeAtlasSource(url: string): Promise<DecodedAtlasImage> {
+  if (typeof createImageBitmap === 'function' && typeof fetch === 'function') {
+    try {
+      const resp = await fetch(url);
+      if (resp.ok) {
+        const blob = await resp.blob();
+        const bitmap = await createImageBitmap(blob);
+        return {
+          source: bitmap,
+          width: bitmap.width,
+          height: bitmap.height,
+          close: () => {
+            try {
+              bitmap.close();
+            } catch {
+              // Ignore already-closed bitmap
+            }
+          },
+        };
+      }
+    } catch {
+      // Fall back to HTMLImageElement below
+    }
+  }
+  const img = await loadImageElement(url);
+  return {
+    source: img,
+    width: img.naturalWidth || 8192,
+    height: img.naturalHeight || 8192,
+    close: () => {},
+  };
+}
+
 const FALLBACK_ULTRA_TILE_INDICES: readonly number[] = [
   0, 1, 2, 3, 4, 5, 8, 9, 11, 17, 21, 22, 23, 24, 25, 26, 38, 39, 40, 42, 43,
   44, 45, 53, 64, 65, 66, 70, 74, 75, 76, 77, 78, 79, 80, 83, 89, 91, 92, 104,
@@ -2851,7 +2902,7 @@ const FALLBACK_ULTRA_TILE_INDICES: readonly number[] = [
 
 function compositeUltraPbrCanvas(
   baseCanvas: HTMLCanvasElement,
-  overlayImg: HTMLImageElement,
+  overlay: DecodedAtlasImage,
   size: number,
   tileIndices: readonly number[],
 ): HTMLCanvasElement {
@@ -2864,8 +2915,8 @@ function compositeUltraPbrCanvas(
   ctx.drawImage(baseCanvas, 0, 0, size, size);
   // 2. Blit ONLY the solid 8K (8192x8192, 512px/tile) Poly Haven PBR scan tiles listed in manifest.json
   //    (prevents opaque WebP background from overwriting transparent cutout slots!)
-  const srcW = overlayImg.naturalWidth || size;
-  const srcH = overlayImg.naturalHeight || size;
+  const srcW = overlay.width || size;
+  const srcH = overlay.height || size;
   ctx.imageSmoothingEnabled = srcW !== size || srcH !== size;
   if (ctx.imageSmoothingEnabled && 'imageSmoothingQuality' in ctx) {
     ctx.imageSmoothingQuality = 'high';
@@ -2879,7 +2930,7 @@ function compositeUltraPbrCanvas(
     const col = tileIdx % ATLAS_GRID;
     const row = Math.floor(tileIdx / ATLAS_GRID);
     ctx.drawImage(
-      overlayImg,
+      overlay.source,
       col * srcTileW,
       row * srcTileH,
       srcTileW,
@@ -2901,35 +2952,66 @@ async function ensureUltraPbrCanvases(
   const isSw = Boolean(options.isSoftwareGl);
   const cacheKey = `${gpuCap}:${isSw ? 1 : 0}`;
   if (cachedUltraPbrPromise && cachedUltraPbrKey === cacheKey) {
-    return cachedUltraPbrPromise;
+    const existing = await cachedUltraPbrPromise;
+    options.onProgress?.(1, '8K PBR текстуры готовы');
+    return existing;
   }
   cachedUltraPbrKey = cacheKey;
   cachedUltraPbrPromise = (async () => {
     try {
-      const [manifestData, diffImg, normImg, armImg, heightImg] = await Promise.all([
-        fetch(ULTRA_8K_ATLAS_URLS.manifest)
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null),
-        loadImageElement(ULTRA_8K_ATLAS_URLS.diffuse),
-        loadImageElement(ULTRA_8K_ATLAS_URLS.normal),
-        loadImageElement(ULTRA_8K_ATLAS_URLS.arm),
-        loadImageElement(ULTRA_8K_ATLAS_URLS.height),
-      ]);
+      const report = options.onProgress;
+      report?.(0.05, 'Загрузка манифеста 8K PBR...');
+      // Fetch manifest + start decoding maps sequentially/off-thread with frame yields so UI stays 60 FPS
+      const manifestData = await fetch(ULTRA_8K_ATLAS_URLS.manifest)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
       const tileIndices: readonly number[] =
         manifestData && Array.isArray(manifestData.tileIndices) && manifestData.tileIndices.length > 0
           ? manifestData.tileIndices
           : FALLBACK_ULTRA_TILE_INDICES;
+
+      // Kick off parallel HTTP fetches immediately while decoding & compositing one 8K map per frame
+      const diffPromise = decodeAtlasSource(ULTRA_8K_ATLAS_URLS.diffuse);
+      const normPromise = decodeAtlasSource(ULTRA_8K_ATLAS_URLS.normal);
+      const heightPromise = decodeAtlasSource(ULTRA_8K_ATLAS_URLS.height);
+      const armPromise = decodeAtlasSource(ULTRA_8K_ATLAS_URLS.arm);
+
+      report?.(0.15, '8K Diffuse альбедо (1/4)...');
+      const diffImg = await diffPromise;
       const negotiated = resolveTargetPbrAtlasSize({
-        sourceWidth: diffImg.naturalWidth || 8192,
+        sourceWidth: diffImg.width || 8192,
         gpuMaxTextureSize: gpuCap,
         isSoftwareGl: isSw,
       });
       const size = negotiated.targetSize;
+      const colorCanvas = compositeUltraPbrCanvas(backups.colorCanvas, diffImg, size, tileIndices);
+      diffImg.close();
+      report?.(0.38, '8K OpenGL Normal (2/4)...');
+      await yieldFrame();
+
+      const normImg = await normPromise;
+      const normalCanvas = compositeUltraPbrCanvas(backups.normalCanvas, normImg, size, tileIndices);
+      normImg.close();
+      report?.(0.60, '8K Height / POM карта (3/4)...');
+      await yieldFrame();
+
+      const heightImg = await heightPromise;
+      const bumpCanvas = compositeUltraPbrCanvas(backups.bumpCanvas, heightImg, size, tileIndices);
+      heightImg.close();
+      report?.(0.80, '8K ARM Roughness/AO (4/4)...');
+      await yieldFrame();
+
+      const armImg = await armPromise;
+      const roughnessCanvas = compositeUltraPbrCanvas(backups.roughnessCanvas, armImg, size, tileIndices);
+      armImg.close();
+      report?.(1.0, `8K PBR атласы (${negotiated.resolutionLabel}) готовы`);
+      await yieldFrame();
+
       return {
-        colorCanvas: compositeUltraPbrCanvas(backups.colorCanvas, diffImg, size, tileIndices),
-        bumpCanvas: compositeUltraPbrCanvas(backups.bumpCanvas, heightImg, size, tileIndices),
-        normalCanvas: compositeUltraPbrCanvas(backups.normalCanvas, normImg, size, tileIndices),
-        roughnessCanvas: compositeUltraPbrCanvas(backups.roughnessCanvas, armImg, size, tileIndices),
+        colorCanvas,
+        bumpCanvas,
+        normalCanvas,
+        roughnessCanvas,
         resolution: negotiated.resolutionLabel,
         targetSize: size,
       };
