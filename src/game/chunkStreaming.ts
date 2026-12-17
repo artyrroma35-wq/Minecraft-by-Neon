@@ -167,29 +167,29 @@ export function computeWorkerStreamingCaps(
   avgFrameMs: number,
   poolSize: number,
 ): WorkerStreamingCaps {
+  const workers = Math.max(1, Math.floor(poolSize));
   if (isSoftwareGl) {
     return {
-      maxDrainPerFrame: 6,
-      maxDispatchPerFrame: 4,
+      maxDrainPerFrame: 16,
+      maxDispatchPerFrame: Math.min(32, Math.max(12, workers * 4)),
       maxSyncMainThreadPerFrame: 1,
       syncBudgetMs: 3.5,
     };
   }
 
-  const workers = Math.max(1, Math.floor(poolSize));
   if (avgFrameMs > 26) {
     return {
-      maxDrainPerFrame: 8,
-      maxDispatchPerFrame: Math.max(6, workers * 2),
+      maxDrainPerFrame: 20,
+      maxDispatchPerFrame: Math.min(48, Math.max(16, workers * 6)),
       maxSyncMainThreadPerFrame: 0,
-      syncBudgetMs: 2.8,
+      syncBudgetMs: 3.5,
     };
   }
 
   return {
-    maxDrainPerFrame: 12,
-    maxDispatchPerFrame: Math.min(16, Math.max(8, workers * 3)),
+    maxDrainPerFrame: 36,
+    maxDispatchPerFrame: Math.min(72, Math.max(24, workers * 8)),
     maxSyncMainThreadPerFrame: 0,
-    syncBudgetMs: 4.5,
+    syncBudgetMs: 5.0,
   };
 }

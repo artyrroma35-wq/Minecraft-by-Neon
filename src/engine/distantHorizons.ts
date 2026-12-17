@@ -25,9 +25,12 @@ import {
   buildLodRingBuffers,
   computeLodRingPlan,
   type LodGeometryBufferData,
+  type LodRingBufferData,
   type LodRingSpec,
   type LodTerrainSampler,
 } from '../game/distantHorizons';
+import type { WorldWorkerConfig } from '../game/world';
+import type { ChunkWorkerManager } from './ChunkWorkerManager';
 
 interface LodRingMeshes {
   opaqueMesh?: THREE.Mesh;
@@ -49,12 +52,15 @@ export interface DistantHorizonsUniforms {
   uSunGlowColor: ReturnType<typeof uniform<'color'>>;
 }
 
-function createThreeGeometryFromLodBuffer(data: LodGeometryBufferData): THREE.BufferGeometry {
+function createThreeGeometryFromLodBuffer(
+  data: LodGeometryBufferData,
+  alreadyOwned = false,
+): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(data.positions.slice(), 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(data.normals.slice(), 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(data.colors.slice(), 3));
-  geo.setIndex(new THREE.BufferAttribute(data.indices.slice(), 1));
+  geo.setAttribute('position', new THREE.BufferAttribute(alreadyOwned ? data.positions : data.positions.slice(), 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(alreadyOwned ? data.normals : data.normals.slice(), 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(alreadyOwned ? data.colors : data.colors.slice(), 3));
+  geo.setIndex(new THREE.BufferAttribute(alreadyOwned ? data.indices : data.indices.slice(), 1));
 
   const minV = new THREE.Vector3(data.minX, data.minY, data.minZ);
   const maxV = new THREE.Vector3(data.maxX, data.maxY, data.maxZ);
@@ -82,6 +88,8 @@ export class DistantHorizonsSystem {
   private lastDimension: DimensionId | null = null;
   private lastSeed = '';
   private lastPreset = '';
+  private activeWorkerLodGen = 0;
+  private workerPendingRings = 0;
   private readonly uLodFadeStart = uniform(128.0);
   private readonly uLodFadeEnd = uniform(320.0);
 
@@ -157,11 +165,12 @@ export class DistantHorizonsSystem {
   }
 
   update(
-    world: LodTerrainSampler & { seed: string },
+    world: LodTerrainSampler & { seed: string; getWorkerConfig?: () => WorldWorkerConfig },
     playerChunkX: number,
     playerChunkZ: number,
     renderDistanceChunks: number,
     nearDetailRadius: number,
+    workers?: ChunkWorkerManager,
   ): void {
     const currentPreset = world.worldPreset ?? 'default';
     // Keep atmospheric horizon haze synced cleanly from near honest chunks out to 512 chunks (8,192m)
@@ -169,6 +178,11 @@ export class DistantHorizonsSystem {
     const nearEdgeBlocks = Math.max(48, (nearDetailRadius - 1.5) * 16);
     this.uLodFadeStart.value = Math.max(nearEdgeBlocks, horizonBlocks * 0.22);
     this.uLodFadeEnd.value = Math.max(this.uLodFadeStart.value + 96, horizonBlocks * 0.98);
+
+    // Always drain any completed off-thread LOD rings first (<0.2ms per ring)
+    if (workers?.isAvailable) {
+      this.drainWorkerRings(workers);
+    }
 
     const movedChunks = Math.max(
       Math.abs(playerChunkX - this.anchorChunkX),
@@ -205,6 +219,19 @@ export class DistantHorizonsSystem {
         }
       }
 
+      const workerCfg = workers?.isAvailable && world.getWorkerConfig ? world.getWorkerConfig() : null;
+      if (workerCfg && workers) {
+        const gen = workers.invalidateLodJobs();
+        this.activeWorkerLodGen = gen;
+        this.workerPendingRings = plan.length;
+        // Dispatch ALL Ultra-Horizon rings simultaneously across all CPU cores!
+        for (let i = 0; i < plan.length; i++) {
+          workers.enqueueLodRing(workerCfg, this.anchorChunkX, this.anchorChunkZ, plan[i], gen);
+        }
+        return;
+      }
+
+      this.workerPendingRings = 0;
       for (let i = 0; i < plan.length; i++) {
         this.pendingSpecs.push(plan[i]);
       }
@@ -212,19 +239,39 @@ export class DistantHorizonsSystem {
 
     if (this.pendingSpecs.length === 0) return;
 
+    // Sync fallback only when Web Workers are unavailable (e.g. Node unit tests)
     const nextSpec = this.pendingSpecs.shift()!;
     const built = buildLodRingBuffers(world, this.anchorChunkX, this.anchorChunkZ, nextSpec, {
       circularInnerMask: true,
     });
+    this.attachBuiltRing(nextSpec.ringIndex, built, false);
+  }
 
-    const old = this.rings.get(nextSpec.ringIndex);
+  /**
+   * Attaches any finished off-thread LOD rings (safe to call even while paused so background updates live).
+   */
+  drainWorkerRings(workers: ChunkWorkerManager): number {
+    const ready = workers.drainCompletedLodRings();
+    let attached = 0;
+    for (let i = 0; i < ready.length; i++) {
+      const job = ready[i];
+      if (job.generation !== this.activeWorkerLodGen) continue;
+      this.attachBuiltRing(job.ringIndex, job.built, true);
+      if (this.workerPendingRings > 0) this.workerPendingRings--;
+      attached++;
+    }
+    return attached;
+  }
+
+  private attachBuiltRing(ringIndex: number, built: LodRingBufferData, alreadyOwned: boolean): void {
+    const old = this.rings.get(ringIndex);
     if (old) {
       this.disposeRing(old);
     }
 
     const rec: LodRingMeshes = { triangles: 0 };
     if (built.opaque) {
-      const geo = createThreeGeometryFromLodBuffer(built.opaque);
+      const geo = createThreeGeometryFromLodBuffer(built.opaque, alreadyOwned);
       const mesh = new THREE.Mesh(geo, this.opaqueMat);
       mesh.castShadow = false;
       mesh.receiveShadow = false;
@@ -235,7 +282,7 @@ export class DistantHorizonsSystem {
       rec.triangles += built.opaque.indexCount / 3;
     }
     if (built.water) {
-      const geo = createThreeGeometryFromLodBuffer(built.water);
+      const geo = createThreeGeometryFromLodBuffer(built.water, alreadyOwned);
       const mesh = new THREE.Mesh(geo, this.waterMat);
       mesh.castShadow = false;
       mesh.receiveShadow = false;
@@ -246,7 +293,7 @@ export class DistantHorizonsSystem {
       rec.waterMesh = mesh;
       rec.triangles += built.water.indexCount / 3;
     }
-    this.rings.set(nextSpec.ringIndex, rec);
+    this.rings.set(ringIndex, rec);
   }
 
   getStats(): { ringCount: number; drawCalls: number; triangles: number; pendingRings: number } {
@@ -261,7 +308,7 @@ export class DistantHorizonsSystem {
       ringCount: this.rings.size,
       drawCalls,
       triangles,
-      pendingRings: this.pendingSpecs.length,
+      pendingRings: this.pendingSpecs.length + this.workerPendingRings,
     };
   }
 
@@ -271,6 +318,7 @@ export class DistantHorizonsSystem {
     }
     this.rings.clear();
     this.pendingSpecs.length = 0;
+    this.workerPendingRings = 0;
     this.anchorChunkX = 999999;
     this.anchorChunkZ = 999999;
     this.lastRenderDistance = -1;

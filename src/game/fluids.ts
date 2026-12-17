@@ -132,6 +132,30 @@ export class FluidSimulation {
   }
 
   /**
+   * Returns true only when this chunk (or its 1-block border) contains player-created
+   * dynamic flowing fluid cells; O(1) false when no dynamic fluids exist so Rust WASM runs natively.
+   */
+  hasDynamicFluidInChunk(cx: number, cz: number): boolean {
+    if (this.levels.size === 0) return false;
+    const minX = cx * 16 - 1;
+    const maxX = cx * 16 + 16;
+    const minZ = cz * 16 - 1;
+    const maxZ = cz * 16 + 16;
+    for (const key of this.levels.keys()) {
+      unpackBlockKey(key, FLUID_UNPACK);
+      if (
+        FLUID_UNPACK.x >= minX &&
+        FLUID_UNPACK.x <= maxX &&
+        FLUID_UNPACK.z >= minZ &&
+        FLUID_UNPACK.z <= maxZ
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Returns 0 if not liquid, 1..7 for flowing horizontal level, 8 for source, 9 for falling waterfall column.
    * Untracked world liquid blocks (e.g. ocean / lava lake) default to source level 8.
    */

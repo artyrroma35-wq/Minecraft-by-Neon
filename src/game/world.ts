@@ -93,6 +93,27 @@ export interface WorldModification {
   id: BlockId;
 }
 
+export interface WorldWorkerConfig {
+  seed: string;
+  dimension: DimensionId;
+  worldPreset: WorldPresetId;
+  geoProfile?: GeoWorldProfile;
+}
+
+export interface SerializableWorkerChunkData {
+  cx: number;
+  cz: number;
+  blocks: Uint8Array;
+  heightMap: Uint8Array;
+  minimapBlockId: Uint8Array;
+  maxNonAirY: number;
+  nonEmptySliceLo: number;
+  nonEmptySliceHi: number;
+  minEmissiveY: number;
+  maxEmissiveY: number;
+  hasPlayerMods: boolean;
+}
+
 // Reusable zero-GC scratch buffers for Overworld chunk generation & key unpacking
 const GEN_HEIGHTS = new Int16Array(CHUNK_SIZE * CHUNK_SIZE);
 const GEN_BIOMES: BiomeType[] = new Array(CHUNK_SIZE * CHUNK_SIZE);
@@ -405,6 +426,78 @@ export class VoxelWorld {
 
   getLoadedChunks(): ChunkData[] {
     return Array.from(this.chunks.values());
+  }
+
+  /**
+   * Returns a lightweight serializable descriptor so Web Workers can reconstruct the identical
+   * deterministic generator off the main thread without blocking frame rendering.
+   */
+  getWorkerConfig(): WorldWorkerConfig {
+    return {
+      seed: this.seed,
+      dimension: this.dimension,
+      worldPreset: this.worldPreset,
+      geoProfile: this.geoProfile,
+    };
+  }
+
+  /**
+   * O(1) check (at most 9 map lookups, 0 allocations) for whether any chunk in the 3x3
+   * neighborhood of (cx, cz) contains player block modifications.
+   */
+  hasNeighborhoodMods(cx: number, cz: number): boolean {
+    if (this.modsByChunk.size === 0) return false;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const perChunk = this.modsByChunk.get(fastChunkKey(cx + dx, cz + dz));
+        if (perChunk && perChunk.size > 0) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Inserts a chunk generated off-thread by a Web Worker in O(1) without running main-thread
+   * terrain generation, preserving any main-thread chunk or player edits made in the meantime.
+   */
+  injectWorkerChunk(data: SerializableWorkerChunkData): ChunkData {
+    const key = fastChunkKey(data.cx, data.cz);
+    const existing = this.chunks.get(key);
+    if (existing) {
+      return existing;
+    }
+
+    const blocks = data.blocks;
+    let chunk: ChunkData;
+    const hasPendingMods = this.applyChunkModifications(data.cx, data.cz, blocks);
+    if (hasPendingMods) {
+      chunk = this.finalizeChunk(data.cx, data.cz, blocks, true);
+    } else {
+      chunk = {
+        cx: data.cx,
+        cz: data.cz,
+        blocks,
+        dirty: false,
+        maxNonAirY: data.maxNonAirY,
+        heightMap: data.heightMap,
+        minimapBlockId: data.minimapBlockId,
+        nonEmptySliceLo: data.nonEmptySliceLo,
+        nonEmptySliceHi: data.nonEmptySliceHi,
+        hasPlayerMods: data.hasPlayerMods,
+        lastAccessTick: ++this.accessClock,
+        minEmissiveY: data.minEmissiveY,
+        maxEmissiveY: data.maxEmissiveY,
+      };
+    }
+
+    this.chunks.set(key, chunk);
+    const slot = ((data.cx & 3) << 2) | (data.cz & 3);
+    this.cacheKeys[slot] = key;
+    this.cacheChunks[slot] = chunk;
+    if (this.activeRustWorld) {
+      syncChunkToRustLive(data.cx, data.cz, chunk.blocks);
+    }
+    return chunk;
   }
 
   /**

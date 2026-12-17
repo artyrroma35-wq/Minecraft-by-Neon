@@ -25,9 +25,63 @@ class FakeChunkWorker implements ChunkWorkerLike {
   completeLatest(): void {
     const last = this.received[this.received.length - 1];
     if (!last || !this.onmessage) return;
+    if (last.req.kind === 'lodRing') {
+      const world = new VoxelWorld(
+        last.req.worldConfig.seed,
+        last.req.worldConfig.dimension,
+        last.req.worldConfig.geoProfile,
+        last.req.worldConfig.worldPreset,
+      );
+      this.onmessage({
+        data: {
+          kind: 'lodRing',
+          jobId: last.req.jobId,
+          generation: last.req.generation,
+          ringIndex: last.req.spec.ringIndex,
+          built: { opaque: null, water: null },
+        },
+      } as MessageEvent<ChunkWorkerResponse>);
+      void world;
+      return;
+    }
+    if (last.req.kind === 'genMesh') {
+      const world = new VoxelWorld(
+        last.req.worldConfig.seed,
+        last.req.worldConfig.dimension,
+        last.req.worldConfig.geoProfile,
+        last.req.worldConfig.worldPreset,
+      );
+      const center = world.getChunk(last.req.cx, last.req.cz);
+      const meshes = buildChunkMeshBuffersFromWorld(world, last.req.cx, last.req.cz);
+      this.onmessage({
+        data: {
+          kind: 'mesh',
+          jobId: last.req.jobId,
+          generation: last.req.generation,
+          cx: last.req.cx,
+          cz: last.req.cz,
+          meshes,
+          chunkData: {
+            cx: center.cx,
+            cz: center.cz,
+            blocks: center.blocks.slice(),
+            heightMap: center.heightMap.slice(),
+            minimapBlockId: center.minimapBlockId.slice(),
+            maxNonAirY: center.maxNonAirY,
+            nonEmptySliceLo: center.nonEmptySliceLo,
+            nonEmptySliceHi: center.nonEmptySliceHi,
+            minEmissiveY: center.minEmissiveY,
+            maxEmissiveY: center.maxEmissiveY,
+            hasPlayerMods: center.hasPlayerMods,
+          },
+        },
+      } as MessageEvent<ChunkWorkerResponse>);
+      return;
+    }
     const meshes = buildChunkMeshBuffersFromSnapshot(last.req.snapshot);
     this.onmessage({
       data: {
+        kind: 'mesh',
         jobId: last.req.jobId,
         generation: last.req.generation,
         cx: last.req.snapshot.cx,
@@ -158,8 +212,10 @@ test('ChunkWorkerManager enforces deduplication, distance prioritization, genera
   workers[0].failLatest();
   assert.equal(manager.hasInFlight(0, 0), false, 'Failed chunk key must not leak in inFlightKeys');
   assert.equal(workers[0].received.length, 2);
-  assert.equal(workers[0].received[1].req.snapshot.cx, 1);
-  assert.equal(workers[0].received[1].req.snapshot.cz, 0);
+  const secondReq = workers[0].received[1].req;
+  assert.ok(secondReq.kind === undefined || secondReq.kind === 'snapshot');
+  assert.equal(secondReq.snapshot.cx, 1);
+  assert.equal(secondReq.snapshot.cz, 0);
 
   // Prune far chunk (5, 5) out of radius 2
   manager.pruneOutOfRange(1, 0, 2);
@@ -182,4 +238,61 @@ test('ChunkWorkerManager enforces deduplication, distance prioritization, genera
   manager.dispose();
   assert.equal(workers[0].terminated, true);
   assert.equal(manager.isAvailable, false);
+});
+
+test('ChunkWorkerManager supports zero-main-thread genMesh + injectWorkerChunk and prioritized parallel LOD rings', () => {
+  const workers: FakeChunkWorker[] = [];
+  const manager = new ChunkWorkerManager({
+    poolSize: 2,
+    workerFactory: () => {
+      const w = new FakeChunkWorker();
+      workers.push(w);
+      return w;
+    },
+  });
+
+  const world = new VoxelWorld('OFFTHREAD-TURBO-7', 'overworld');
+  assert.equal(world.hasNeighborhoodMods(3, 4), false);
+
+  // Dispatch off-thread genMesh job (zero main-thread chunk generation!)
+  assert.equal(world.hasChunk(3, 4), false);
+  assert.equal(manager.enqueueGenerateAndMesh(3, 4, world.getWorkerConfig()), true);
+  assert.equal(world.hasChunk(3, 4), false, 'Main thread must not synchronously generate unmodified streaming chunks');
+  assert.equal(workers[0].received[0].req.kind, 'genMesh');
+
+  // Dispatch parallel LOD ring job to worker[1]
+  const lodGen = manager.invalidateLodJobs();
+  assert.equal(
+    manager.enqueueLodRing(
+      world.getWorkerConfig(),
+      0,
+      0,
+      { ringIndex: 0, innerChunks: 12, outerChunks: 48, cellBlocks: 16 },
+      lodGen,
+    ),
+    true,
+  );
+  assert.equal(workers[1].received[0].req.kind, 'lodRing');
+
+  // Complete both off-thread jobs
+  workers[0].completeLatest();
+  workers[1].completeLatest();
+
+  const readyChunks = manager.drainCompleted(8);
+  assert.equal(readyChunks.length, 1);
+  assert.ok(readyChunks[0].chunkData, 'genMesh response must return transferable chunkData');
+  world.injectWorkerChunk(readyChunks[0].chunkData!);
+  assert.equal(world.hasChunk(3, 4), true, 'injectWorkerChunk must populate VoxelWorld in O(1)');
+
+  const readyLods = manager.drainCompletedLodRings();
+  assert.equal(readyLods.length, 1);
+  assert.equal(readyLods[0].ringIndex, 0);
+
+  // Neighborhood modification detection switches edited neighborhoods cleanly
+  world.setBlock(3 * 16 + 2, 30, 4 * 16 + 2, BlockId.Torch);
+  assert.equal(world.hasNeighborhoodMods(3, 4), true);
+  assert.equal(world.hasNeighborhoodMods(4, 4), true);
+  assert.equal(world.hasNeighborhoodMods(10, 10), false);
+
+  manager.dispose();
 });

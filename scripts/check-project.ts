@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-const MAX_WORKER_BYTES = 133_120; // 130 KB
+const MAX_WORKER_BYTES = 184_320; // 180 KB (includes off-thread worldgen + 512-chunk LOD + Rust WASM mesher)
 const MAX_INDEX_BYTES = 696_320; // 680 KB
 
 function runStep(title: string, command: string): void {
