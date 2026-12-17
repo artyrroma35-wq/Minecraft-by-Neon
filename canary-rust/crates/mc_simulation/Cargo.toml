@@ -1,0 +1,18 @@
+[package]
+name = "mc_simulation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+nightly = []
+
+[dependencies]
+mc_gameplay = { path = "../mc_gameplay" }
+mc_math = { path = "../mc_math" }
+mc_telemetry = { path = "../mc_telemetry" }
+
+[lints]
+workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "mc_wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mc_math = { path = "../mc_math" }
+mc_audio_core = { path = "../mc_audio_core" }
+mc_gameplay = { path = "../mc_gameplay" }
+mc_simulation = { path = "../mc_simulation" }
+mc_engine = { path = "../mc_engine" }
+mc_ui = { path = "../mc_ui" }
+
+[lints.rust]
+# Only `#[unsafe(no_mangle)]` on C-ABI WASM export symbols uses unsafe attribute syntax in Rust 2024;
+# all internal engine logic remains 100% safe Rust.
+unsafe_code = "allow"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

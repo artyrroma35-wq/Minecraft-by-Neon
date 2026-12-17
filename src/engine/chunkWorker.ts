@@ -4,6 +4,8 @@ import {
   collectMeshTransferables,
   type SerializableChunkMeshes,
 } from '../game/chunkMesherCore';
+import { loadRustCanaryWasm } from '../services/rustCanaryWasm';
+import { getLocalRustMeshCounters, type RustChunkMeshDelta } from '../services/rustLiveMesher';
 
 export interface ChunkWorkerRequest {
   jobId: number;
@@ -17,6 +19,7 @@ export interface ChunkWorkerResponse {
   cx: number;
   cz: number;
   meshes: SerializableChunkMeshes;
+  rustMeshDelta?: RustChunkMeshDelta;
 }
 
 const workerScope = self as unknown as {
@@ -24,9 +27,36 @@ const workerScope = self as unknown as {
   postMessage: (message: ChunkWorkerResponse, transfer: Transferable[]) => void;
 };
 
-workerScope.onmessage = (event: MessageEvent<ChunkWorkerRequest>) => {
+// Boot compiled Rust WASM mesher & lighting kernel inside every chunk Web Worker thread
+const wasmReadyPromise =
+  typeof fetch === 'function' ? loadRustCanaryWasm('/wasm/mc_canary.wasm').catch(() => null) : Promise.resolve(null);
+
+let wasmInitialized = false;
+void wasmReadyPromise.then(() => {
+  wasmInitialized = true;
+});
+
+workerScope.onmessage = async (event: MessageEvent<ChunkWorkerRequest>) => {
+  if (!wasmInitialized) {
+    await wasmReadyPromise;
+    wasmInitialized = true;
+  }
   const { jobId, generation, snapshot } = event.data;
+  const before = getLocalRustMeshCounters();
   const meshes = buildChunkMeshBuffersFromSnapshot(snapshot);
+  const after = getLocalRustMeshCounters();
+  let rustMeshDelta: RustChunkMeshDelta | undefined;
+  if (after) {
+    const chunksMeshed = after.chunksMeshed - (before?.chunksMeshed ?? 0);
+    if (chunksMeshed > 0) {
+      rustMeshDelta = {
+        chunksMeshed,
+        lightGridsComputed: after.lightGridsComputed - (before?.lightGridsComputed ?? 0),
+        verticesBuilt: after.verticesBuilt - (before?.verticesBuilt ?? 0),
+        indicesBuilt: after.indicesBuilt - (before?.indicesBuilt ?? 0),
+      };
+    }
+  }
   const transferables = collectMeshTransferables(meshes);
   workerScope.postMessage(
     {
@@ -35,6 +65,7 @@ workerScope.onmessage = (event: MessageEvent<ChunkWorkerRequest>) => {
       cx: snapshot.cx,
       cz: snapshot.cz,
       meshes,
+      rustMeshDelta,
     },
     transferables,
   );

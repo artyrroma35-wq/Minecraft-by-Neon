@@ -1,5 +1,6 @@
 import { BlockId, getItemDef, isBlockSolid } from './blocks';
 import { stepElytraGlide } from './endDimension';
+import { stepPlayerPhysicsInRust } from '../services/rustLiveLogic';
 
 export const PLAYER_HALF_WIDTH = 0.3;
 export const PLAYER_HEIGHT = 1.8;
@@ -203,6 +204,11 @@ export function stepPlayerPhysics(
   dt: number,
   getBlock: (bx: number, by: number, bz: number) => BlockId,
 ): PlayerPhysicsState {
+  // Primary execution path: compiled Pure-Rust WebAssembly AABB physics & block collisions
+  if (stepPlayerPhysicsInRust(state, input, dt)) {
+    return state;
+  }
+
   const clampedDt = Math.min(Math.max(dt, 0), 0.05);
   state.lastFallDamage = 0;
   state.lastStepUpDelta = 0;

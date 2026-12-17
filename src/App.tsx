@@ -58,6 +58,12 @@ const PauseModal = lazy(() => import('./components/PauseModal').then((m) => ({ d
 const PhotoModeOverlay = lazy(() =>
   import('./components/PhotoModeOverlay').then((m) => ({ default: m.PhotoModeOverlay })),
 );
+const RustCanaryModal = lazy(() =>
+  import('./components/RustCanaryModal').then((m) => ({ default: m.RustCanaryModal })),
+);
+const GeminiDecisionsModal = lazy(() =>
+  import('./components/GeminiDecisionsModal').then((m) => ({ default: m.GeminiDecisionsModal })),
+);
 const SmithingModal = lazy(() =>
   import('./components/SmithingModal').then((m) => ({ default: m.SmithingModal })),
 );
@@ -121,6 +127,7 @@ import {
   persistCloudWorldSnapshot,
   syncCloudProfile,
 } from './services/cloudSavesApi';
+import type { DecisionMode, DirectorActionRecommendation } from './services/geminiDecisions';
 
 function detectMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -293,6 +300,9 @@ function MinecraftGameApp() {
   const [cinematicHudHidden, setCinematicHudHidden] = useState<boolean>(false);
   const [screenshotFlash, setScreenshotFlash] = useState<boolean>(false);
   const [worldsOpen, setWorldsOpen] = useState<boolean>(false);
+  const [rustCanaryOpen, setRustCanaryOpen] = useState<boolean>(false);
+  const [geminiDecisionsOpen, setGeminiDecisionsOpen] = useState<boolean>(false);
+  const [geminiDecisionsMode, setGeminiDecisionsMode] = useState<DecisionMode>('scene_critic');
   const [controlsOpen, setControlsOpen] = useState<boolean>(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
   const [neoJournalOpen, setNeoJournalOpen] = useState<boolean>(false);
@@ -598,6 +608,14 @@ function MinecraftGameApp() {
       } else if (e.code === 'KeyB') {
         manualMinimapPrefRef.current = true;
         setMinimapVisible((v) => !v);
+      } else if (e.code === 'KeyG' && hudRef.current.appState === 'playing' && !hudRef.current.chatOpen) {
+        e.preventDefault();
+        setGeminiDecisionsMode('scene_critic');
+        setGeminiDecisionsOpen((v) => {
+          const next = !v;
+          if (next && document.pointerLockElement) document.exitPointerLock?.();
+          return next;
+        });
       } else if (e.code === 'KeyH') {
         if (!hudRef.current.chatOpen && (hudRef.current.appState === 'playing' || hudRef.current.appState === 'paused')) {
           e.preventDefault();
@@ -1149,6 +1167,65 @@ function MinecraftGameApp() {
     engineRef.current?.respawnPlayer();
   }, []);
 
+  const handleOpenGeminiDecisions = useCallback((mode: DecisionMode = 'scene_critic') => {
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    setGeminiDecisionsMode(mode);
+    setGeminiDecisionsOpen(true);
+  }, []);
+
+  const handleCaptureDecisionSnapshot = useCallback(async (): Promise<string | null> => {
+    const engine = engineRef.current;
+    if (!engine) return null;
+    try {
+      const blob = await engine.captureScreenshotBlob();
+      if (!blob) return null;
+      const bitmap = await createImageBitmap(blob);
+      const targetW = 640;
+      const targetH = Math.max(180, Math.round((bitmap.height / Math.max(1, bitmap.width)) * targetW));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        bitmap.close();
+        return null;
+      }
+      ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+      bitmap.close();
+      return canvas.toDataURL('image/jpeg', 0.78);
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const handleApplyDirectorAction = useCallback((action: DirectorActionRecommendation): string => {
+    const engine = engineRef.current;
+    if (!engine) return 'Движок ещё инициализируется.';
+    const notes: string[] = [];
+    if (typeof action.timeOfDay === 'number') {
+      const preset = action.timeOfDay >= 0.65 ? 'sunset' : action.timeOfDay <= 0.15 ? 'dawn' : 'day';
+      engine.setTimeOfDay(preset);
+      notes.push(preset === 'sunset' ? 'время → закат' : preset === 'dawn' ? 'время → рассвет' : 'время → день');
+    }
+    if (typeof action.weatherCode === 'number') {
+      const weather: WeatherType =
+        action.weatherCode === 2 ? 'snow' : action.weatherCode === 1 ? 'rain' : 'clear';
+      engine.setWeather(weather, true);
+      notes.push(weather === 'clear' ? 'погода → ясно' : weather === 'rain' ? 'погода → дождь' : 'погода → снег');
+    }
+    if (typeof action.spawnMobCode === 'number') {
+      const mobCmd =
+        action.spawnMobCode === 2
+          ? '/summon villager'
+          : action.spawnMobCode === 4
+            ? '/summon zombie'
+            : '/summon sheep';
+      engine.sendChatOrCommand(mobCmd);
+      notes.push(`призван моб (${mobCmd.replace('/summon ', '')})`);
+    }
+    return notes.length > 0 ? `Применено в мире: ${notes.join(', ')}.` : 'Решение директора применено.';
+  }, []);
+
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#7db5ff] touch-game-surface">
       {mapsQuotaExceeded && (
@@ -1191,6 +1268,8 @@ function MinecraftGameApp() {
           onStartGeoDemo={handleStartGeoDemo}
           onOpenWorlds={handleOpenWorlds}
           onOpenMultiplayer={handleOpenMultiplayerFromTitle}
+          onOpenRustCanary={() => setRustCanaryOpen(true)}
+          onOpenGeminiDecisions={() => handleOpenGeminiDecisions('scene_critic')}
           onOpenGoogleDrive={handleOpenGoogleDrive}
           onOpenIntegrations={handleOpenWorkspace}
         />
@@ -1597,6 +1676,8 @@ function MinecraftGameApp() {
           onOpenAdvancements={handleOpenAdvancements}
           onOpenWorlds={handleOpenWorlds}
           onOpenMultiplayer={handleOpenMultiplayer}
+          onOpenRustCanary={() => setRustCanaryOpen(true)}
+          onOpenGeminiDecisions={() => handleOpenGeminiDecisions('world_director')}
           onOpenGoogleDrive={handleOpenGoogleDrive}
           onOpenIntegrations={handleOpenWorkspace}
           onOpenGoogleMaps={handleOpenGoogleMaps}
@@ -1665,6 +1746,47 @@ function MinecraftGameApp() {
         )}
 
         {controlsOpen && <ControlsModal onClose={handleCloseControls} />}
+
+        {rustCanaryOpen && (
+          <RustCanaryModal
+            initialSeed={hud.seed}
+            isPlaying={hud.appState !== 'title'}
+            onLaunchWithSeed={(seed) => handleStart(hud.mode, seed, hud.difficulty, hud.worldPreset)}
+            onClose={() => setRustCanaryOpen(false)}
+          />
+        )}
+
+        {geminiDecisionsOpen && (
+          <GeminiDecisionsModal
+            initialMode={geminiDecisionsMode}
+            isPlaying={hud.appState !== 'title'}
+            telemetry={{
+              seed: hud.seed,
+              creative: hud.mode === 'creative',
+              pos: { x: hud.x, y: hud.y, z: hud.z },
+              health: hud.hp,
+              hunger: hud.hunger,
+              blocksMined: hud.blocksMined,
+              blocksPlaced: hud.blocksPlaced,
+              renderedChunks: hud.renderDistance * hud.renderDistance * 4,
+              mobCount: hud.mobsDefeated + 12,
+              timeOfDay: hud.timeOfDay,
+              selectedBlock: hud.targetBlockName ?? 'Блок',
+              biome: hud.biome,
+              dimension: hud.dimension,
+              weather: hud.weather,
+              mobsDefeated: hud.mobsDefeated,
+              xpLevel: hud.xpLevel,
+            }}
+            onCaptureSnapshot={handleCaptureDecisionSnapshot}
+            onApplyDirectorAction={handleApplyDirectorAction}
+            onLaunchSeed={(seedText, creative) =>
+              handleStart(creative ? 'creative' : 'survival', seedText, hud.difficulty, hud.worldPreset)
+            }
+            onSendSafeChat={handleSendChat}
+            onClose={() => setGeminiDecisionsOpen(false)}
+          />
+        )}
       </Suspense>
     </main>
   );

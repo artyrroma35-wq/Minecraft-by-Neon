@@ -38,6 +38,8 @@ import {
   parseStatsBody,
   parseWaypointBody,
 } from './src/services/cloudSavesValidation.ts';
+import { parseDecisionEvaluateBody } from './src/services/geminiDecisions.ts';
+import { DecisionsApiError, executeGeminiDecision } from './src/server/decisionsService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -128,8 +130,9 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
   app.use(securityHeadersMiddleware);
   app.use(compressionMiddleware);
 
-  // Strict 64 KB default JSON limit; 5 MB is allowed ONLY on POST /api/cloud/worlds
+  // Strict 64 KB default JSON limit; 1 MB for Decisions multimodal snapshot; 5 MB ONLY on POST /api/cloud/worlds
   const smallJsonParser = express.json({ limit: '64kb' });
+  const decisionsJsonParser = express.json({ limit: '1mb' });
   const worldSaveJsonParser = express.json({ limit: '5mb' });
 
   const generalApiLimiter = createRateLimiter({
@@ -151,6 +154,11 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
     windowMs: 60_000,
     maxRequests: 60,
     keyPrefix: 'cloud',
+  });
+  const decisionsApiLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 25,
+    keyPrefix: 'decisions',
   });
 
   app.get('/api/health', generalApiLimiter.middleware, (_req, res) => {
@@ -182,6 +190,36 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
     const apiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
     res.json({ apiKey });
   });
+
+  // Server-side Gemini Decisions API (`gemini-decision-2`, calibrated noul/choice/score, 0 output tokens)
+  app.post(
+    '/api/decisions/evaluate',
+    decisionsApiLimiter.middleware,
+    decisionsJsonParser,
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!isAllowedRequestOrigin(req)) {
+        return res.status(403).json({ error: 'Forbidden origin' });
+      }
+      const parsed = parseDecisionEvaluateBody(req.body);
+      if (!parsed.ok) {
+        return res.status(400).json({ error: parsed.error });
+      }
+      try {
+        const decision = await executeGeminiDecision(parsed.value);
+        return res.json(decision);
+      } catch (err: unknown) {
+        if (err instanceof DecisionsApiError) {
+          return res.status(err.statusCode).json({
+            error: err.message,
+            code: err.code,
+          });
+        }
+        console.error('Error in POST /api/decisions/evaluate:', err instanceof Error ? err.message : 'unknown');
+        return res.status(500).json({ error: 'Failed to evaluate Gemini Decision request' });
+      }
+    },
+  );
 
   app.get('/api/maps/environment', mapsEnvironmentLimiter.middleware, async (req, res) => {
     const lat = Number(req.query.lat);

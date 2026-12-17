@@ -68,7 +68,7 @@ export const GRAPHICS_PRESETS: Record<GraphicsQuality, GraphicsPresetConfig> = {
   high: {
     quality: 'high',
     label: 'High',
-    renderDistance: 16,
+    renderDistance: 12,
     shadows: true,
     shadowMapSize: 1536,
     pixelRatioCap: 1.3,

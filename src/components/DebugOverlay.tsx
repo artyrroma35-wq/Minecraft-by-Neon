@@ -88,11 +88,16 @@ export const DebugOverlay = memo(function DebugOverlay({
   const liveFps = hud.fps > 0 ? hud.fps : perf ? Math.round(perf.fps) : 0;
   const liveMs = hud.frameTimeMs > 0 ? hud.frameTimeMs : perf ? perf.avgFrameMs : 0;
   const backendBadge = `${hud.renderBackend}${hud.isSoftwareRenderer ? ' · SW' : ''}`;
+  const canaryStatus =
+    typeof window !== 'undefined' ? window.__RUST_CANARY__?.getStatus() ?? null : null;
   const leftLines: string[] = [
-    `Minecraft v3.2.0 (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
+    `Minecraft v4.0.0 R Beta Stable (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
     liveFps > 0
       ? `${liveFps} FPS (${liveMs.toFixed(1)} ms) · ${backendBadge}${perf ? ` · DPR ${perf.pixelRatio.toFixed(2)}` : ''}`
       : `FPS: измерение... · ${backendBadge}`,
+    canaryStatus?.ready
+      ? `R Beta Rust WASM (Stable): ABI ${canaryStatus.version} · тиков: ${canaryStatus.ticks} · чанков: ${canaryStatus.renderedChunks}`
+      : 'R Beta Rust WASM: загрузка…',
     `XYZ: ${hud.x.toFixed(1)} / ${hud.y.toFixed(1)} / ${hud.z.toFixed(1)}`,
     `Блок: ${bx} ${by} ${bz} · Чанк: ${chunk.cx}, ${chunk.cz} [${chunk.localX} ${chunk.localZ}]`,
     `Направление: ${hud.facing} (${Math.round(hud.headingDeg)}°) · Камера: ${hud.cameraView === 'third' ? '3-е лицо' : '1-е лицо'} · FOV ${hud.playerSettings.fov}°`,
@@ -107,7 +112,7 @@ export const DebugOverlay = memo(function DebugOverlay({
       ? `Draw Calls: ${perf.drawCalls} · Треугольники: ${perf.triangles.toLocaleString('ru-RU')}`
       : 'Draw Calls: —',
     perf
-      ? `Ближние чанки: ${perf.nearChunks} · Дальность: ${perf.renderDistance} (LOD колец: ${perf.lodRings})`
+      ? `Чанки: ${perf.nearChunks} · Дальность: ${perf.renderDistance} (100% чистые)`
       : `Дальность прорисовки: ${hud.renderDistance}`,
     perf
       ? `Web Workers: ${perf.workerPoolSize} · В работе: ${perf.workerPending} · Очередь: ${perf.workerQueued}`

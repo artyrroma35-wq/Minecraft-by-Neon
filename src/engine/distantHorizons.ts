@@ -82,6 +82,8 @@ export class DistantHorizonsSystem {
   private lastDimension: DimensionId | null = null;
   private lastSeed = '';
   private lastPreset = '';
+  private readonly uLodFadeStart = uniform(128.0);
+  private readonly uLodFadeEnd = uniform(320.0);
 
   constructor(scene: THREE.Scene, uniforms: DistantHorizonsUniforms) {
     // 1. Lightweight Lambert LOD terrain with TSL Sky-Bounce GI + Aerial Mie perspective
@@ -103,22 +105,22 @@ export class DistantHorizonsSystem {
 
     const toFrag = sub(positionWorld, cameraPosition);
     const dist = length(toFrag);
-    const aerialDist = smoothstep(32.0, 210.0, dist);
+    const aerialDist = smoothstep(this.uLodFadeStart, this.uLodFadeEnd, dist);
     const sunFwd = pow(max(dot(toFrag.div(max(dist, 0.001)), uniforms.uSunDir), 0.0), 4.0).mul(
       smoothstep(-0.06, 0.35, uniforms.uSunDir.y),
     );
-    const skyTint = mix(uniforms.uSkyHorizonColor.rgb, uniforms.uSkyZenithColor.rgb, 0.14);
-    const aerialCol = mix(skyTint, uniforms.uSunGlowColor.rgb, clamp(sunFwd.mul(0.52), 0.0, 0.62));
+    const skyTint = mix(uniforms.uSkyHorizonColor.rgb, uniforms.uSkyZenithColor.rgb, 0.12);
+    const aerialCol = mix(skyTint, uniforms.uSunGlowColor.rgb, clamp(sunFwd.mul(0.42), 0.0, 0.52));
     const aerialAmt = clamp(
-      aerialDist.mul(0.62).add(sunFwd.mul(aerialDist).mul(0.16)).mul(max(uniforms.uAerialScatter, float(0.75))),
+      aerialDist.mul(0.68).add(sunFwd.mul(aerialDist).mul(0.14)).mul(max(uniforms.uAerialScatter, float(0.75))),
       0.0,
-      0.78,
+      0.86,
     ).mul(aboveWater);
 
-    // Cool sky-tinted cliff lift keeps distant mountain silhouettes naturally atmospheric (#003, #011)
-    const cliffLift = baseCol.mul(shadowZone).mul(mix(vec3(0.22), uniforms.uSkyZenithColor.rgb.mul(0.45), 0.45)).mul(aboveWater);
+    // Subtle cool sky-tinted cliff lift keeps far mountain silhouettes clean and natural
+    const cliffLift = baseCol.mul(shadowZone).mul(mix(vec3(0.18), uniforms.uSkyZenithColor.rgb.mul(0.38), 0.42)).mul(aboveWater);
     this.opaqueMat.colorNode = mix(baseCol, aerialCol, aerialAmt);
-    this.opaqueMat.emissiveNode = skyBounceEmissive.add(cliffLift).add(aerialCol.mul(aerialAmt).mul(0.32));
+    this.opaqueMat.emissiveNode = skyBounceEmissive.add(cliffLift).add(aerialCol.mul(aerialAmt).mul(0.28));
 
     // 2. Lightweight Reflective Horizon Water / Nether Lava
     this.waterMat = new THREE.MeshLambertNodeMaterial({
@@ -146,7 +148,7 @@ export class DistantHorizonsSystem {
       ),
       vec3(0.95),
     );
-    const waterHorizonFade = smoothstep(55.0, 225.0, waterDist).mul(0.64).mul(aboveWater);
+    const waterHorizonFade = smoothstep(this.uLodFadeStart, this.uLodFadeEnd, waterDist).mul(0.7).mul(aboveWater);
     const reflectedWater = mix(mix(waterBase, reflSky, schlick), uniforms.uSkyHorizonColor.rgb, waterHorizonFade);
     this.waterMat.colorNode = select(isLavaLod, waterBase, reflectedWater);
     this.waterMat.emissiveNode = select(isLavaLod, waterBase.mul(1.15), uniforms.uSkyHorizonColor.rgb.mul(waterHorizonFade).mul(0.22));
@@ -162,14 +164,18 @@ export class DistantHorizonsSystem {
     nearDetailRadius: number,
   ): void {
     const currentPreset = world.worldPreset ?? 'default';
+    // Keep atmospheric horizon haze synced to the real honest chunk edge
+    this.uLodFadeStart.value = Math.max(48, (nearDetailRadius - 1.5) * 16);
+    this.uLodFadeEnd.value = Math.max(this.uLodFadeStart.value + 96, renderDistanceChunks * 16);
+
     const needsReplan =
       world.dimension !== this.lastDimension ||
       world.seed !== this.lastSeed ||
       currentPreset !== this.lastPreset ||
       renderDistanceChunks !== this.lastRenderDistance ||
       nearDetailRadius !== this.lastNearRadius ||
-      Math.abs(playerChunkX - this.anchorChunkX) >= 2 ||
-      Math.abs(playerChunkZ - this.anchorChunkZ) >= 2;
+      playerChunkX !== this.anchorChunkX ||
+      playerChunkZ !== this.anchorChunkZ;
 
     if (needsReplan) {
       this.lastDimension = world.dimension;
@@ -201,7 +207,9 @@ export class DistantHorizonsSystem {
     if (this.pendingSpecs.length === 0) return;
 
     const nextSpec = this.pendingSpecs.shift()!;
-    const built = buildLodRingBuffers(world, this.anchorChunkX, this.anchorChunkZ, nextSpec);
+    const built = buildLodRingBuffers(world, this.anchorChunkX, this.anchorChunkZ, nextSpec, {
+      circularInnerMask: true,
+    });
 
     const old = this.rings.get(nextSpec.ringIndex);
     if (old) {

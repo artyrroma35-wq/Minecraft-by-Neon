@@ -3,6 +3,7 @@ import {
   type SerializableChunkMeshes,
 } from '../game/chunkMesherCore';
 import { fastChunkKey } from '../game/graphicsMath';
+import { recordWorkerRustMeshStats } from '../services/rustLiveLogic';
 import type { ChunkWorkerRequest, ChunkWorkerResponse } from './chunkWorker';
 
 export interface CompletedChunkMeshJob {
@@ -83,7 +84,7 @@ export class ChunkWorkerManager {
     }
 
     const hw = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 4;
-    const targetCount = opts.poolSize ?? Math.min(3, Math.max(1, Math.floor(hw / 2)));
+    const targetCount = opts.poolSize ?? Math.min(6, Math.max(2, Math.floor(hw * 0.6)));
 
     let created = 0;
     for (let i = 0; i < targetCount; i++) {
@@ -167,19 +168,25 @@ export class ChunkWorkerManager {
   }
 
   /**
-   * Cancels queued chunks that are no longer within the active near-detail radius during fast movement/flight.
+   * Cancels queued chunks that are no longer within the active circular near-detail radius during fast movement/flight.
    */
   pruneOutOfRange(pcx: number, pcz: number, maxRadius: number): void {
+    const r = Math.max(0, maxRadius) + 0.5;
+    const maxDistSq = r * r;
     for (let i = this.queue.length - 1; i >= 0; i--) {
       const q = this.queue[i];
-      if (Math.abs(q.cx - pcx) > maxRadius || Math.abs(q.cz - pcz) > maxRadius) {
+      const dx = q.cx - pcx;
+      const dz = q.cz - pcz;
+      if (dx * dx + dz * dz > maxDistSq) {
         this.inFlightKeys.delete(q.key);
         this.queue.splice(i, 1);
       }
     }
     for (let i = this.completed.length - 1; i >= 0; i--) {
       const c = this.completed[i];
-      if (Math.abs(c.cx - pcx) > maxRadius || Math.abs(c.cz - pcz) > maxRadius) {
+      const dx = c.cx - pcx;
+      const dz = c.cz - pcz;
+      if (dx * dx + dz * dz > maxDistSq) {
         this.completed.splice(i, 1);
       }
     }
@@ -247,6 +254,10 @@ export class ChunkWorkerManager {
     slot.busy = false;
     slot.activeKey = null;
     if (this.disposed) return;
+
+    if (data.rustMeshDelta) {
+      recordWorkerRustMeshStats(data.rustMeshDelta);
+    }
 
     const key = fastChunkKey(data.cx, data.cz);
     this.inFlightKeys.delete(key);

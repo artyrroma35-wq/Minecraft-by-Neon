@@ -40,6 +40,7 @@ import { emitSpecialBlockGeometry } from './mesher/specialBlocks';
 import { TypedMeshBuilder } from './perfOptimizer';
 import { type FacingDir } from './redstone';
 import { CHUNK_HEIGHT, CHUNK_SIZE, VoxelWorld } from './world';
+import { buildChunkMeshBuffersInRust } from '../services/rustLiveMesher';
 
 export interface SerializableBounds {
   minX: number;
@@ -330,18 +331,45 @@ export function buildChunkMeshBuffersFromWorld(
   const centerChunk = world.getChunk(cx, cz);
   const centerBlocks = centerChunk.blocks;
   const isNether = world.dimension === 'nether';
-  const lightGrid = computeChunkBlockLight(world, cx, cz);
 
   const neighbors = MESH_NEIGHBORS;
   let haloMaxY = centerChunk.maxNonAirY;
+  let haloMinEmY = CHUNK_HEIGHT;
+  let haloMaxEmY = -1;
   let nSlot = 0;
   for (let dz = -1; dz <= 1; dz++) {
     for (let dx = -1; dx <= 1; dx++) {
       const ch = dx === 0 && dz === 0 ? centerChunk : world.getChunkIfLoaded(cx + dx, cz + dz);
       neighbors[nSlot++] = ch?.blocks;
-      if (ch && ch.maxNonAirY > haloMaxY) haloMaxY = ch.maxNonAirY;
+      if (ch) {
+        if (ch.maxNonAirY > haloMaxY) haloMaxY = ch.maxNonAirY;
+        if (ch.maxEmissiveY >= ch.minEmissiveY) {
+          if (ch.minEmissiveY < haloMinEmY) haloMinEmY = ch.minEmissiveY;
+          if (ch.maxEmissiveY > haloMaxEmY) haloMaxEmY = ch.maxEmissiveY;
+        }
+      }
     }
   }
+
+  // Primary path: Rust WASM builds 3D RGB/skylight + greedy opaque/cutout/water geometry buffers
+  const rustBuilt = buildChunkMeshBuffersInRust(
+    cx,
+    cz,
+    neighbors,
+    isNether,
+    centerChunk.maxNonAirY,
+    haloMaxY,
+    haloMinEmY,
+    haloMaxEmY,
+    centerChunk.nonEmptySliceLo,
+    centerChunk.nonEmptySliceHi,
+    extra,
+  );
+  if (rustBuilt) {
+    return rustBuilt;
+  }
+
+  const lightGrid = computeChunkBlockLight(world, cx, cz);
 
   return buildChunkMeshBuffersInternal(
     cx,
@@ -370,19 +398,46 @@ export function buildChunkMeshBuffersFromSnapshot(
   if (!centerBlocks) {
     return { opaque: null, cutout: null, water: null };
   }
+
+  const neighbors = MESH_NEIGHBORS;
+  let haloMaxY = snapshot.maxNonAirY;
+  let haloMinEmY = CHUNK_HEIGHT;
+  let haloMaxEmY = -1;
+  for (let i = 0; i < 9; i++) {
+    neighbors[i] = snapshot.neighbors[i] ?? undefined;
+    const m = snapshot.neighborMeta[i];
+    if (m) {
+      if (m.maxNonAirY > haloMaxY) haloMaxY = m.maxNonAirY;
+      if (m.maxEmissiveY >= m.minEmissiveY) {
+        if (m.minEmissiveY < haloMinEmY) haloMinEmY = m.minEmissiveY;
+        if (m.maxEmissiveY > haloMaxEmY) haloMaxEmY = m.maxEmissiveY;
+      }
+    }
+  }
+
+  // Primary path: Rust WASM builds 3D RGB/skylight + greedy opaque/cutout/water geometry buffers
+  const rustBuilt = buildChunkMeshBuffersInRust(
+    snapshot.cx,
+    snapshot.cz,
+    neighbors,
+    snapshot.isNether,
+    snapshot.maxNonAirY,
+    haloMaxY,
+    haloMinEmY,
+    haloMaxEmY,
+    snapshot.nonEmptySliceLo,
+    snapshot.nonEmptySliceHi,
+    extra,
+  );
+  if (rustBuilt) {
+    return rustBuilt;
+  }
+
   const lightGrid = computeChunkBlockLightFromNeighbors(
     snapshot.neighbors,
     snapshot.neighborMeta,
     snapshot.isNether,
   );
-
-  const neighbors = MESH_NEIGHBORS;
-  let haloMaxY = snapshot.maxNonAirY;
-  for (let i = 0; i < 9; i++) {
-    neighbors[i] = snapshot.neighbors[i] ?? undefined;
-    const m = snapshot.neighborMeta[i];
-    if (m && m.maxNonAirY > haloMaxY) haloMaxY = m.maxNonAirY;
-  }
 
   return buildChunkMeshBuffersInternal(
     snapshot.cx,

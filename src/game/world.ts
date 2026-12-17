@@ -38,6 +38,12 @@ import {
   SUPERFLAT_SURFACE_Y,
   type WorldPresetId,
 } from './worldPresets';
+import {
+  clearRustLiveWorld,
+  evictChunkFromRustLive,
+  syncBlockEditToRustLive,
+  syncChunkToRustLive,
+} from '../services/rustLiveLogic';
 
 export const CHUNK_SIZE = 16;
 export const CHUNK_HEIGHT = 64;
@@ -130,6 +136,23 @@ export class VoxelWorld {
   private accessClock = 0;
   /** Monotonic version incremented on every block mutation so minimap terrain cache invalidates cleanly. */
   terrainVersion = 0;
+  /** True only for the currently active dimension so Rust WASM LiveVoxelStore mirrors it in O(1). */
+  private activeRustWorld = false;
+
+  setActiveRustWorld(active: boolean): void {
+    this.activeRustWorld = active;
+    if (active) {
+      this.syncAllChunksToRust();
+    }
+  }
+
+  syncAllChunksToRust(): void {
+    if (!this.activeRustWorld) return;
+    clearRustLiveWorld();
+    for (const chunk of this.chunks.values()) {
+      syncChunkToRustLive(chunk.cx, chunk.cz, chunk.blocks);
+    }
+  }
 
   constructor(
     seed = 'BLOCKCRAFT-42',
@@ -347,6 +370,9 @@ export class VoxelWorld {
     if (!chunk) {
       chunk = this.generateChunk(cx, cz);
       this.chunks.set(key, chunk);
+      if (this.activeRustWorld) {
+        syncChunkToRustLive(cx, cz, chunk.blocks);
+      }
     }
     chunk.lastAccessTick = ++this.accessClock;
     this.cacheKeys[slot] = key;
@@ -396,6 +422,9 @@ export class VoxelWorld {
       const dz = ch.cz - pcz;
       if (dx * dx + dz * dz > minDistSq) {
         this.chunks.delete(key);
+        if (this.activeRustWorld) {
+          evictChunkFromRustLive(ch.cx, ch.cz);
+        }
         const slot = ((ch.cx & 3) << 2) | (ch.cz & 3);
         if (this.cacheKeys[slot] === key) {
           this.cacheKeys[slot] = -1;
@@ -1264,6 +1293,9 @@ export class VoxelWorld {
 
     chunk.dirty = true;
     this.terrainVersion++;
+    if (this.activeRustWorld) {
+      syncBlockEditToRustLive(ix, iy, iz, id);
+    }
 
     // Mark neighbor chunks dirty when editing on a chunk boundary
     if (lx === 0) this.markDirty(cx - 1, cz);

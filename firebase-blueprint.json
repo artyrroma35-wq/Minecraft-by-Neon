@@ -1,8 +1,8 @@
 {
   "entities": {
-    "MultiplayerRoom": {
-      "title": "MultiplayerRoom",
-      "description": "A persistent cross-device Minecraft co-op world room with synchronized seed.",
+    "CloudRoom": {
+      "title": "CloudRoom",
+      "description": "A user-owned persistent Minecraft cloud world room with synchronized seed.",
       "type": "object",
       "properties": {
         "roomId": {
@@ -10,31 +10,31 @@
           "minLength": 2,
           "maxLength": 24,
           "pattern": "^[A-Z0-9_\\-]+$",
-          "description": "Unique uppercase room code used to join or share."
+          "description": "Unique uppercase room code within the user's private namespace."
         },
         "seed": {
           "type": "string",
           "minLength": 1,
           "maxLength": 48,
           "pattern": "^[A-Za-z0-9_\\- ]+$",
-          "description": "Deterministic world generation seed shared by all players in the room."
+          "description": "Deterministic world generation seed for this cloud world."
         },
         "hostUid": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the room creator."
+          "description": "Immutable Firebase Auth UID of the room owner (must match path userId)."
         },
         "hostName": {
           "type": "string",
           "minLength": 1,
           "maxLength": 24,
-          "description": "Display name of the room host."
+          "description": "Display name of the room owner."
         },
         "isPublic": {
           "type": "boolean",
-          "description": "Whether the room appears in the public room directory."
+          "description": "User room visibility preference flag (still strictly private to hostUid in Firestore)."
         },
         "createdAt": {
           "type": "string",
@@ -59,7 +59,7 @@
     },
     "RoomPlayer": {
       "title": "RoomPlayer",
-      "description": "Live 3D presence and pose state for a connected player in a room.",
+      "description": "Live 3D presence and checkpoint pose state for the room owner.",
       "type": "object",
       "properties": {
         "uid": {
@@ -67,7 +67,7 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID matching the document ID."
+          "description": "Immutable Firebase Auth UID matching both userId and playerId."
         },
         "roomId": {
           "type": "string",
@@ -84,8 +84,8 @@
         },
         "color": {
           "type": "string",
-          "minLength": 4,
-          "maxLength": 16,
+          "minLength": 7,
+          "maxLength": 7,
           "pattern": "^#[0-9a-fA-F]{6}$",
           "description": "Avatar shirt and map pin hex color."
         },
@@ -133,7 +133,7 @@
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp of the last heartbeat/pose update."
+          "description": "Server timestamp of the last pose checkpoint."
         }
       },
       "required": [
@@ -156,7 +156,7 @@
     },
     "RoomBlockDelta": {
       "title": "RoomBlockDelta",
-      "description": "Persistent voxel block placement or destruction in a multiplayer room.",
+      "description": "Persistent voxel block placement or destruction owned by the room owner.",
       "type": "object",
       "properties": {
         "roomId": {
@@ -171,12 +171,12 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the player who last edited this block."
+          "description": "Immutable UID of the owner who created/edited this block."
         },
         "dimension": {
           "type": "string",
           "enum": ["overworld", "nether", "end"],
-          "description": "Dimension where the block resides."
+          "description": "Dimension where the block resides (indexed for per-dimension hydration)."
         },
         "x": {
           "type": "number",
@@ -213,7 +213,7 @@
     },
     "RoomChatMessage": {
       "title": "RoomChatMessage",
-      "description": "A persistent chat or system event message in a multiplayer room.",
+      "description": "An immutable persistent chat or system event message owned by the user.",
       "type": "object",
       "properties": {
         "roomId": {
@@ -228,7 +228,7 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the message author."
+          "description": "Immutable Firebase Auth UID of the message owner."
         },
         "senderName": {
           "type": "string",
@@ -238,8 +238,8 @@
         },
         "color": {
           "type": "string",
-          "minLength": 4,
-          "maxLength": 16,
+          "minLength": 7,
+          "maxLength": 7,
           "pattern": "^#[0-9a-fA-F]{6}$",
           "description": "Sender tag color."
         },
@@ -272,21 +272,21 @@
     }
   },
   "firestore": {
-    "/rooms/{roomId}": {
-      "schema": { "$ref": "#/entities/MultiplayerRoom" },
-      "description": "Multiplayer room metadata, synchronized world seed, and visibility."
+    "/users/{userId}/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/CloudRoom" },
+      "description": "Owner-scoped cloud room metadata and synchronized world seed."
     },
-    "/rooms/{roomId}/players/{playerId}": {
+    "/users/{userId}/rooms/{roomId}/players/{playerId}": {
       "schema": { "$ref": "#/entities/RoomPlayer" },
-      "description": "Active player membership and live 3D pose documents inside a room."
+      "description": "Owner's own live 3D presence and pose checkpoint inside their room."
     },
-    "/rooms/{roomId}/blocks/{blockId}": {
+    "/users/{userId}/rooms/{roomId}/blocks/{blockId}": {
       "schema": { "$ref": "#/entities/RoomBlockDelta" },
-      "description": "Persistent real-time block edits inside a room."
+      "description": "Owner's persistent voxel block edits inside their room, queried per dimension."
     },
-    "/rooms/{roomId}/messages/{messageId}": {
+    "/users/{userId}/rooms/{roomId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/RoomChatMessage" },
-      "description": "Persistent real-time chat messages inside a room."
+      "description": "Owner's immutable chat and event log messages inside their room."
     }
   }
 }

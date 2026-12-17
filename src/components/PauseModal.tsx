@@ -40,6 +40,8 @@ interface PauseModalProps {
   onOpenAdvancements: () => void;
   onOpenWorlds: () => void;
   onOpenMultiplayer: () => void;
+  onOpenRustCanary?: () => void;
+  onOpenGeminiDecisions?: () => void;
   onOpenGoogleDrive: () => void;
   onOpenIntegrations: () => void;
   onOpenGoogleMaps?: () => void;
@@ -80,6 +82,8 @@ export function PauseModal({
   onOpenAdvancements,
   onOpenWorlds,
   onOpenMultiplayer,
+  onOpenRustCanary,
+  onOpenGeminiDecisions,
   onOpenGoogleDrive,
   onOpenIntegrations,
   onOpenGoogleMaps,
@@ -243,6 +247,28 @@ export function PauseModal({
                     className="mc-btn py-2 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap"
                   >
                     Чат / Команды
+                  </button>
+                )}
+
+                {onOpenRustCanary && (
+                  <button
+                    type="button"
+                    data-testid="pause-rust-canary-btn"
+                    onClick={onOpenRustCanary}
+                    className="mc-btn py-2 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap"
+                  >
+                    R Beta (Rust)…
+                  </button>
+                )}
+
+                {onOpenGeminiDecisions && (
+                  <button
+                    type="button"
+                    data-testid="pause-decisions-btn"
+                    onClick={onOpenGeminiDecisions}
+                    className="mc-btn py-2 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap"
+                  >
+                    Decision 2…
                   </button>
                 )}
 

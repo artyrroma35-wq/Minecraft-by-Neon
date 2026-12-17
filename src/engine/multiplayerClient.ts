@@ -3,22 +3,26 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
+  type QueryConstraint,
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
   auth,
   db,
-  formatBlockDocId,
   handleFirestoreError,
   OperationType,
   sanitizeCloudChatText,
@@ -33,6 +37,20 @@ import {
   ChatMessage,
   RemotePlayerState,
 } from '../game/multiplayerProtocol';
+import {
+  BLOCKS_HYDRATION_PAGE_SIZE,
+  BLOCKS_LIVE_TAIL_LIMIT,
+  FIRESTORE_SAFE_BATCH_LIMIT,
+  MESSAGES_PAGE_SIZE,
+  POSE_SYNC_INTERVAL_SEC,
+  ROOMS_PAGE_SIZE,
+  chunkForWriteBatch,
+  coalesceBlockDelta,
+  isMissingIndexError,
+  shouldSyncPoseCheckpoint,
+  type PendingBlockDelta,
+  type PoseCheckpoint,
+} from './firestoreSyncHelpers';
 
 export interface CloudRoomSummary {
   roomId: string;
@@ -41,6 +59,17 @@ export interface CloudRoomSummary {
   hostUid: string;
   isPublic: boolean;
   updatedAtMs: number;
+}
+
+export interface CloudRoomPageCursor {
+  updatedAt: Timestamp;
+  docId: string;
+}
+
+export interface CloudRoomPageResult {
+  items: CloudRoomSummary[];
+  nextCursor: CloudRoomPageCursor | null;
+  hasMore: boolean;
 }
 
 export interface MultiplayerCallbacks {
@@ -78,6 +107,11 @@ interface RemoteAvatarEntry {
   lastUpdatedMs: number;
 }
 
+interface TimestampCursor {
+  ts: Timestamp;
+  docId: string;
+}
+
 const AVATAR_PALETTE = [
   '#38bdf8',
   '#4ade80',
@@ -90,6 +124,8 @@ const AVATAR_PALETTE = [
 ];
 
 const STALE_PLAYER_MS = 35_000;
+const BLOCK_FLUSH_DEBOUNCE_MS = 350;
+const MAX_AUTO_HYDRATION_PAGES = 10;
 
 function pickAvatarColor(uid: string): string {
   let h = 2166136261;
@@ -112,10 +148,19 @@ function clampFinite(val: number, min: number, max: number, digits = 2): number 
 
 function tsToMs(value: unknown): number {
   if (value instanceof Timestamp) return value.toMillis();
-  if (value && typeof value === 'object' && 'toMillis' in value && typeof (value as { toMillis: () => number }).toMillis === 'function') {
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toMillis' in value &&
+    typeof (value as { toMillis: () => number }).toMillis === 'function'
+  ) {
     return (value as { toMillis: () => number }).toMillis();
   }
   return Date.now();
+}
+
+function asTimestamp(value: unknown): Timestamp | null {
+  return value instanceof Timestamp ? value : null;
 }
 
 function createNameTagSprite(name: string, colorHex: string): THREE.Sprite {
@@ -223,8 +268,9 @@ function buildRemoteAvatarMesh(
 }
 
 /**
- * Real Global Cross-Device, Cross-Network, Cross-Account Co-op Multiplayer Client
- * powered by Firebase Firestore real-time `onSnapshot` listeners + 3D Avatar Renderer.
+ * Owner-scoped Cloud World Sync Client powered by Firebase Firestore.
+ * Uses user-isolated paths (/users/{uid}/rooms/{roomId}/...), deterministic cursor
+ * pagination, dimension-scoped lazy block hydration, and WriteBatch coalescing.
  */
 export class MultiplayerClient {
   private readonly scene: THREE.Scene;
@@ -236,20 +282,31 @@ export class MultiplayerClient {
   private roomId = 'SURVIVAL-1';
   private roomSeed = 'MINECRAFT-42';
   private playerName = 'Стив';
+  private activeDimension: DimensionId = 'overworld';
   private connected = false;
   private connecting = false;
+  private sessionSeq = 0;
 
-  private unsubPlayers: Unsubscribe | null = null;
+  private unsubPlayer: Unsubscribe | null = null;
   private unsubBlocks: Unsubscribe | null = null;
   private unsubMessages: Unsubscribe | null = null;
 
   private seenChatIds = new Set<string>();
+  private hydratedDimensions = new Set<DimensionId>();
+  private blockHydrationCursors = new Map<DimensionId, TimestampCursor | null>();
+  private oldestMessageCursor: TimestampCursor | null = null;
+  private hasMoreMessages = false;
+
+  // Batched block delta queue (coalesced by canonical docId)
+  private readonly pendingBlockDeltas = new Map<string, PendingBlockDelta>();
+  private blockFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private blockFlushPromise: Promise<void> | null = null;
+
   private poseSendAccum = 0;
   private heartbeatAccum = 0;
   private staleCheckAccum = 0;
-  private lastSentPoseSig = '';
+  private lastSentPose: PoseCheckpoint | null = null;
   private poseWriteInFlight = false;
-  private lastPosition = { x: 0, y: 26, z: 0, dimension: 'overworld' as DimensionId };
   private unloadHandler: (() => void) | null = null;
 
   constructor(scene: THREE.Scene, callbacks: MultiplayerCallbacks) {
@@ -284,35 +341,135 @@ export class MultiplayerClient {
     return active;
   }
 
-  /** Lists active public rooms from Firestore across all devices/networks/accounts */
-  static async listPublicRooms(): Promise<CloudRoomSummary[]> {
-    if (!auth.currentUser) return [];
-    const path = 'rooms';
+  /**
+   * Lists the signed-in user's own cloud rooms using deterministic cursor pagination
+   * (ordered by updatedAt desc, documentId asc) with a pageSize + 1 lookahead.
+   */
+  static async listUserRoomsPage(
+    cursor: CloudRoomPageCursor | null = null,
+    pageSize = ROOMS_PAGE_SIZE,
+  ): Promise<CloudRoomPageResult> {
+    const user = auth.currentUser;
+    if (!user) return { items: [], nextCursor: null, hasMore: false };
+
+    const uid = user.uid;
+    const safePageSize = Math.max(1, Math.min(25, Math.trunc(pageSize)));
+    const path = `users/${uid}/rooms`;
+    const roomsCol = collection(db, 'users', uid, 'rooms');
+
+    const mapDoc = (docSnap: { id: string; data: () => Record<string, unknown> }): CloudRoomSummary | null => {
+      const d = docSnap.data();
+      if (typeof d.roomId !== 'string') return null;
+      return {
+        roomId: d.roomId,
+        seed: typeof d.seed === 'string' ? d.seed : 'MINECRAFT-42',
+        hostName: typeof d.hostName === 'string' ? d.hostName : 'Игрок',
+        hostUid: typeof d.hostUid === 'string' ? d.hostUid : uid,
+        isPublic: Boolean(d.isPublic),
+        updatedAtMs: tsToMs(d.updatedAt),
+      };
+    };
+
     try {
-      const q = query(
-        collection(db, 'rooms'),
-        where('isPublic', '==', true),
-        limit(25),
-      );
-      const snap = await getDocs(q);
-      const list: CloudRoomSummary[] = [];
-      snap.forEach((docSnap) => {
-        const d = docSnap.data();
-        if (typeof d.roomId === 'string') {
-          list.push({
-            roomId: d.roomId,
-            seed: typeof d.seed === 'string' ? d.seed : 'MINECRAFT-42',
-            hostName: typeof d.hostName === 'string' ? d.hostName : 'Игрок',
-            hostUid: typeof d.hostUid === 'string' ? d.hostUid : '',
-            isPublic: Boolean(d.isPublic),
-            updatedAtMs: tsToMs(d.updatedAt),
-          });
-        }
-      });
-      list.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-      return list;
+      const constraints: QueryConstraint[] = [
+        where('hostUid', '==', uid),
+        orderBy('updatedAt', 'desc'),
+        orderBy(documentId(), 'asc'),
+        limit(safePageSize + 1),
+      ];
+      if (cursor) {
+        constraints.push(startAfter(cursor.updatedAt, cursor.docId));
+      }
+
+      const snap = await getDocs(query(roomsCol, ...constraints));
+      const hasMore = snap.docs.length > safePageSize;
+      const pageDocs = hasMore ? snap.docs.slice(0, safePageSize) : snap.docs;
+
+      const items: CloudRoomSummary[] = [];
+      for (const docSnap of pageDocs) {
+        const mapped = mapDoc(docSnap);
+        if (mapped) items.push(mapped);
+      }
+
+      const lastDoc = pageDocs[pageDocs.length - 1];
+      const lastTs = lastDoc ? asTimestamp(lastDoc.data().updatedAt) : null;
+      const nextCursor = hasMore && lastDoc && lastTs ? { updatedAt: lastTs, docId: lastDoc.id } : null;
+
+      return { items, nextCursor, hasMore };
     } catch (error) {
+      // Graceful fallback only while composite index in firestore.indexes.json is still building
+      if (isMissingIndexError(error) && !cursor) {
+        console.warn('Firestore composite index for rooms is still building; falling back to bounded unsorted read.', error);
+        try {
+          const fallbackSnap = await getDocs(
+            query(roomsCol, where('hostUid', '==', uid), limit(safePageSize)),
+          );
+          const items: CloudRoomSummary[] = [];
+          fallbackSnap.forEach((docSnap) => {
+            const mapped = mapDoc(docSnap);
+            if (mapped) items.push(mapped);
+          });
+          items.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+          return { items, nextCursor: null, hasMore: false };
+        } catch (fallbackErr) {
+          handleFirestoreError(fallbackErr, OperationType.LIST, path);
+        }
+      }
       handleFirestoreError(error, OperationType.LIST, path);
+    }
+  }
+
+  /** Convenience wrapper returning the first bounded page of the user's cloud rooms */
+  static async listPublicRooms(): Promise<CloudRoomSummary[]> {
+    const page = await MultiplayerClient.listUserRoomsPage(null, ROOMS_PAGE_SIZE);
+    return page.items;
+  }
+
+  /**
+   * Deletes a user-owned cloud room and its subcollections using paginated WriteBatch commits
+   * so no orphaned player, block, or message documents remain.
+   */
+  static async deleteUserRoom(roomId: string): Promise<void> {
+    const user = auth.currentUser;
+    if (!user) return;
+    const uid = user.uid;
+    const cleanRoom = sanitizeCloudRoomCode(roomId);
+    const roomPath = `users/${uid}/rooms/${cleanRoom}`;
+
+    const purgeSubcollection = async (
+      subName: 'players' | 'blocks' | 'messages',
+      ownerField: 'uid' | 'authorUid' | 'senderUid',
+    ): Promise<void> => {
+      const subPath = `${roomPath}/${subName}`;
+      const colRef = collection(db, 'users', uid, 'rooms', cleanRoom, subName);
+      let keepGoing = true;
+      while (keepGoing) {
+        try {
+          const snap = await getDocs(
+            query(colRef, where(ownerField, '==', uid), limit(FIRESTORE_SAFE_BATCH_LIMIT)),
+          );
+          if (snap.empty) {
+            keepGoing = false;
+            break;
+          }
+          const batch = writeBatch(db);
+          snap.forEach((docSnap) => batch.delete(docSnap.ref));
+          await batch.commit();
+          keepGoing = snap.docs.length === FIRESTORE_SAFE_BATCH_LIMIT;
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, subPath);
+        }
+      }
+    };
+
+    await purgeSubcollection('players', 'uid');
+    await purgeSubcollection('blocks', 'authorUid');
+    await purgeSubcollection('messages', 'senderUid');
+
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'rooms', cleanRoom));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, roomPath);
     }
   }
 
@@ -321,17 +478,18 @@ export class MultiplayerClient {
     playerName: string,
     localSeed: string,
     initialPos: { dimension: DimensionId; x: number; y: number; z: number },
-    isPublic = true,
+    isPublic = false,
   ): Promise<boolean> {
     if (this.connecting) return false;
     const user = auth.currentUser;
     if (!user) {
-      this.callbacks.onStatusChanged(false, this.roomId, this.playerName, 'Войдите через Google, чтобы подключиться к облачной комнате');
+      this.callbacks.onStatusChanged(false, this.roomId, this.playerName, 'Войдите через Google, чтобы подключиться к облачному миру');
       return false;
     }
 
     this.connecting = true;
     await this.disconnect(false);
+    const mySeq = ++this.sessionSeq;
 
     const cleanRoom = sanitizeCloudRoomCode(roomId);
     const cleanName = sanitizeCloudName(playerName || user.displayName || 'Стив');
@@ -343,89 +501,122 @@ export class MultiplayerClient {
     this.selfColor = color;
     this.roomId = cleanRoom;
     this.playerName = cleanName;
-    this.lastPosition = { ...initialPos };
+    this.activeDimension = initialPos.dimension;
     this.seenChatIds.clear();
-    this.lastSentPoseSig = '';
+    this.hydratedDimensions.clear();
+    this.blockHydrationCursors.clear();
+    this.oldestMessageCursor = null;
+    this.hasMoreMessages = false;
+    this.lastSentPose = null;
+    this.poseSendAccum = 0;
+    this.heartbeatAccum = 0;
 
-    const roomPath = `rooms/${cleanRoom}`;
-    const playerPath = `rooms/${cleanRoom}/players/${uid}`;
+    const roomPath = `users/${uid}/rooms/${cleanRoom}`;
+    const roomRef = doc(db, 'users', uid, 'rooms', cleanRoom);
+    const playerRef = doc(db, 'users', uid, 'rooms', cleanRoom, 'players', uid);
+    const joinMsgId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const joinMsgRef = doc(db, 'users', uid, 'rooms', cleanRoom, 'messages', joinMsgId);
 
     try {
-      // 1. Fetch or create authoritative room document (synchronizes seed across all devices!)
-      const roomRef = doc(db, 'rooms', cleanRoom);
-      const roomSnap = await getDoc(roomRef);
+      // 1. Single owner-scoped read to check if the user's room already exists
+      let roomExists = false;
       let syncedSeed = cleanSeed;
-
-      if (roomSnap.exists()) {
-        const rd = roomSnap.data();
-        if (typeof rd.seed === 'string' && rd.seed.length > 0) {
-          syncedSeed = rd.seed;
+      try {
+        const roomSnap = await getDoc(roomRef);
+        if (roomSnap.exists()) {
+          roomExists = true;
+          const rd = roomSnap.data();
+          if (typeof rd.seed === 'string' && rd.seed.length > 0) {
+            syncedSeed = rd.seed;
+          }
         }
-      } else {
-        try {
-          await setDoc(roomRef, {
-            roomId: cleanRoom,
-            seed: cleanSeed,
-            hostUid: uid,
-            hostName: cleanName,
-            isPublic: Boolean(isPublic),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, roomPath);
-        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, roomPath);
       }
 
+      if (mySeq !== this.sessionSeq) return false;
       this.roomSeed = syncedSeed;
 
-      // 2. Register own live presence & room membership BEFORE attaching subcollection listeners
-      const playerRef = doc(db, 'rooms', cleanRoom, 'players', uid);
-      try {
-        await setDoc(playerRef, {
-          uid,
-          roomId: cleanRoom,
-          name: cleanName,
-          color,
-          dimension: initialPos.dimension,
-          x: clampFinite(initialPos.x, -99999, 99999),
-          y: clampFinite(initialPos.y, -60, 500),
-          z: clampFinite(initialPos.z, -99999, 99999),
-          yaw: 0,
-          pitch: 0,
-          heldItem: -1,
-          swinging: false,
-          gliding: false,
-          sneaking: false,
+      // 2. Atomic WriteBatch: room create/touch + player presence + join system message (1 round-trip!)
+      const batch = writeBatch(db);
+      if (roomExists) {
+        batch.update(roomRef, {
+          isPublic: Boolean(isPublic),
+          hostName: cleanName,
           updatedAt: serverTimestamp(),
         });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, playerPath);
+      } else {
+        batch.set(roomRef, {
+          roomId: cleanRoom,
+          seed: cleanSeed,
+          hostUid: uid,
+          hostName: cleanName,
+          isPublic: Boolean(isPublic),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       }
 
-      // Touch room updatedAt as a member
-      updateDoc(roomRef, { updatedAt: serverTimestamp() }).catch(() => {
-        // non-fatal if concurrent race
+      const initialPose: PoseCheckpoint = {
+        dimension: initialPos.dimension,
+        x: clampFinite(initialPos.x, -99999, 99999),
+        y: clampFinite(initialPos.y, -60, 500),
+        z: clampFinite(initialPos.z, -99999, 99999),
+        yaw: 0,
+        pitch: 0,
+        heldItem: -1,
+        swinging: false,
+        gliding: false,
+        sneaking: false,
+      };
+
+      batch.set(playerRef, {
+        uid,
+        roomId: cleanRoom,
+        name: cleanName,
+        color,
+        ...initialPose,
+        updatedAt: serverTimestamp(),
       });
 
+      const joinText = sanitizeCloudChatText(`${cleanName} открыл облачный мир (${cleanRoom})`);
+      if (joinText) {
+        batch.set(joinMsgRef, {
+          roomId: cleanRoom,
+          senderUid: uid,
+          senderName: 'Сервер',
+          color: '#38bdf8',
+          text: joinText,
+          kind: 'system',
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, roomPath);
+      }
+
+      if (mySeq !== this.sessionSeq) return false;
+
+      this.lastSentPose = initialPose;
       this.connected = true;
       this.connecting = false;
 
-      // Notify engine immediately so seed is synchronized BEFORE block deltas stream in!
+      // Notify engine immediately so seed is synchronized BEFORE block deltas stream in
       this.callbacks.onWelcome(uid, cleanRoom, syncedSeed, [], [], []);
       this.callbacks.onStatusChanged(true, cleanRoom, cleanName, null);
 
-      // 3. Attach real-time Firestore listeners (index-free single-field queries matching rules!)
-      this.attachListeners(cleanRoom);
+      // 3. Attach bounded owner-scoped listeners + paginate ONLY the active dimension's blocks
+      this.attachPresenceAndMessagesListeners(uid, cleanRoom);
+      this.attachActiveDimensionBlocks(uid, cleanRoom, initialPos.dimension, mySeq);
 
-      // 4. Broadcast join system message to everyone in the room
-      this.postCloudMessage(`${cleanName} присоединился к миру (${cleanRoom})`, 'system');
-
-      // 5. Clean up presence on tab close
+      // 4. Clean up presence on tab close
       if (typeof window !== 'undefined') {
         this.unloadHandler = () => {
           if (this.connected && this.selfId && this.roomId) {
-            deleteDoc(doc(db, 'rooms', this.roomId, 'players', this.selfId)).catch(() => {});
+            deleteDoc(doc(db, 'users', this.selfId, 'rooms', this.roomId, 'players', this.selfId)).catch(() => {});
           }
         };
         window.addEventListener('beforeunload', this.unloadHandler);
@@ -441,129 +632,299 @@ export class MultiplayerClient {
     }
   }
 
-  private attachListeners(roomId: string): void {
-    const playersPath = `rooms/${roomId}/players`;
-    const blocksPath = `rooms/${roomId}/blocks`;
-    const messagesPath = `rooms/${roomId}/messages`;
+  /**
+   * Switches block synchronization to a new dimension so Nether/End blocks are
+   * lazily paginated only when the player actually visits those dimensions.
+   */
+  setActiveDimension(dimension: DimensionId): void {
+    if (this.activeDimension === dimension) return;
+    this.activeDimension = dimension;
+    if (!this.connected || !this.selfId || !this.roomId) return;
 
-    // Live 3D players listener
-    const playersQuery = query(
-      collection(db, 'rooms', roomId, 'players'),
-      where('roomId', '==', roomId),
-      limit(32),
-    );
-    this.unsubPlayers = onSnapshot(
-      playersQuery,
-      (snap) => {
-        const now = Date.now();
-        const presentIds = new Set<string>();
-        snap.forEach((docSnap) => {
-          const d = docSnap.data();
-          const pid = docSnap.id;
-          if (pid === this.selfId) return;
-          const updatedMs = tsToMs(d.updatedAt);
-          if (now - updatedMs > STALE_PLAYER_MS) return;
+    void this.flushPendingBlockDeltas();
+    this.attachActiveDimensionBlocks(this.selfId, this.roomId, dimension, this.sessionSeq);
+  }
 
-          presentIds.add(pid);
-          const state: RemotePlayerState = {
-            id: pid,
-            name: typeof d.name === 'string' ? d.name : 'Игрок',
-            color: typeof d.color === 'string' ? d.color : '#38bdf8',
-            dimension: (d.dimension === 'nether' || d.dimension === 'end' ? d.dimension : 'overworld') as DimensionId,
-            x: typeof d.x === 'number' ? d.x : 0,
-            y: typeof d.y === 'number' ? d.y : 26,
-            z: typeof d.z === 'number' ? d.z : 0,
-            yaw: typeof d.yaw === 'number' ? d.yaw : 0,
-            pitch: typeof d.pitch === 'number' ? d.pitch : 0,
-            heldItem: typeof d.heldItem === 'number' && d.heldItem >= 0 ? (d.heldItem as BlockId) : null,
-            swinging: Boolean(d.swinging),
-            gliding: Boolean(d.gliding),
-            sneaking: Boolean(d.sneaking),
-            updatedAt: updatedMs,
-          };
-          this.upsertAvatar(state, updatedMs);
-        });
+  private attachPresenceAndMessagesListeners(uid: string, roomId: string): void {
+    const playerPath = `users/${uid}/rooms/${roomId}/players/${uid}`;
+    const messagesPath = `users/${uid}/rooms/${roomId}/messages`;
 
-        for (const existingId of Array.from(this.avatars.keys())) {
-          if (!presentIds.has(existingId)) {
-            this.removeAvatar(existingId);
-          }
-        }
-        this.callbacks.onPlayersChanged(this.getPlayersSnapshot());
+    // 1. Single-document listener on the owner's own presence doc (1 read max instead of 32-doc collection scan)
+    this.unsubPlayer = onSnapshot(
+      doc(db, 'users', uid, 'rooms', roomId, 'players', uid),
+      () => {
+        // Owner-only namespace: no remote third-party avatars to render
+        this.callbacks.onPlayersChanged([]);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, playersPath);
+        handleFirestoreError(error, OperationType.GET, playerPath);
       },
     );
 
-    // Live + persistent world block changes listener
-    const blocksQuery = query(
-      collection(db, 'rooms', roomId, 'blocks'),
-      where('roomId', '==', roomId),
-      limit(2500),
-    );
-    let initialBlocksDone = false;
-    this.unsubBlocks = onSnapshot(
-      blocksQuery,
-      (snap) => {
-        for (const change of snap.docChanges()) {
-          if (change.type !== 'added' && change.type !== 'modified') continue;
-          const d = change.doc.data();
-          // Skip echoes of our own live writes after initial hydration
-          if (initialBlocksDone && d.authorUid === this.selfId) continue;
-          const dim = (d.dimension === 'nether' || d.dimension === 'end' ? d.dimension : 'overworld') as DimensionId;
-          if (typeof d.x === 'number' && typeof d.y === 'number' && typeof d.z === 'number' && typeof d.blockId === 'number') {
-            this.callbacks.onBlockDelta({
-              dimension: dim,
-              x: Math.trunc(d.x),
-              y: Math.trunc(d.y),
-              z: Math.trunc(d.z),
-              id: d.blockId as BlockId,
-              by: typeof d.authorUid === 'string' ? d.authorUid : '',
-              ts: tsToMs(d.updatedAt),
+    // 2. Bounded newest-first chat listener (25 docs instead of 80 unsorted docs)
+    const messagesCol = collection(db, 'users', uid, 'rooms', roomId, 'messages');
+    const attachMessages = (useIndexedOrder: boolean) => {
+      const q = useIndexedOrder
+        ? query(
+            messagesCol,
+            where('senderUid', '==', uid),
+            orderBy('createdAt', 'desc'),
+            orderBy(documentId(), 'asc'),
+            limit(MESSAGES_PAGE_SIZE),
+          )
+        : query(
+            messagesCol,
+            where('senderUid', '==', uid),
+            limit(MESSAGES_PAGE_SIZE),
+          );
+
+      this.unsubMessages = onSnapshot(
+        q,
+        (snap) => {
+          const incoming: ChatMessage[] = [];
+          snap.forEach((docSnap) => {
+            const d = docSnap.data();
+            incoming.push({
+              id: docSnap.id,
+              sender: typeof d.senderName === 'string' ? d.senderName : 'Игрок',
+              color: typeof d.color === 'string' ? d.color : '#38bdf8',
+              text: typeof d.text === 'string' ? d.text : '',
+              kind: d.kind === 'system' ? 'system' : 'player',
+              ts: tsToMs(d.createdAt),
             });
-          }
-        }
-        initialBlocksDone = true;
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, blocksPath);
-      },
-    );
-
-    // Live room chat messages listener
-    const messagesQuery = query(
-      collection(db, 'rooms', roomId, 'messages'),
-      where('roomId', '==', roomId),
-      limit(80),
-    );
-    this.unsubMessages = onSnapshot(
-      messagesQuery,
-      (snap) => {
-        const incoming: ChatMessage[] = [];
-        snap.forEach((docSnap) => {
-          const d = docSnap.data();
-          incoming.push({
-            id: docSnap.id,
-            sender: typeof d.senderName === 'string' ? d.senderName : 'Игрок',
-            color: typeof d.color === 'string' ? d.color : '#38bdf8',
-            text: typeof d.text === 'string' ? d.text : '',
-            kind: d.kind === 'system' ? 'system' : 'player',
-            ts: tsToMs(d.createdAt),
           });
+
+          if (useIndexedOrder) {
+            const oldestDoc = snap.docs[snap.docs.length - 1];
+            const oldestTs = oldestDoc ? asTimestamp(oldestDoc.data().createdAt) : null;
+            this.oldestMessageCursor = oldestDoc && oldestTs ? { ts: oldestTs, docId: oldestDoc.id } : null;
+            this.hasMoreMessages = snap.docs.length === MESSAGES_PAGE_SIZE;
+          }
+
+          // Emit in chronological order
+          incoming.sort((a, b) => a.ts - b.ts);
+          for (const msg of incoming) {
+            if (this.seenChatIds.has(msg.id)) continue;
+            this.seenChatIds.add(msg.id);
+            this.callbacks.onChat(msg);
+          }
+        },
+        (error) => {
+          if (useIndexedOrder && isMissingIndexError(error)) {
+            console.warn('Firestore composite index for messages is still building; falling back to bounded listener.', error);
+            this.unsubMessages?.();
+            attachMessages(false);
+            return;
+          }
+          handleFirestoreError(error, OperationType.LIST, messagesPath);
+        },
+      );
+    };
+
+    attachMessages(true);
+  }
+
+  /**
+   * Loads the next older page of chat messages using deterministic cursor pagination.
+   */
+  async loadOlderMessages(): Promise<ChatMessage[]> {
+    if (!this.connected || !this.selfId || !this.roomId || !this.oldestMessageCursor || !this.hasMoreMessages) {
+      return [];
+    }
+    const uid = this.selfId;
+    const path = `users/${uid}/rooms/${this.roomId}/messages`;
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'users', uid, 'rooms', this.roomId, 'messages'),
+          where('senderUid', '==', uid),
+          orderBy('createdAt', 'desc'),
+          orderBy(documentId(), 'asc'),
+          startAfter(this.oldestMessageCursor.ts, this.oldestMessageCursor.docId),
+          limit(MESSAGES_PAGE_SIZE),
+        ),
+      );
+      const older: ChatMessage[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (this.seenChatIds.has(docSnap.id)) return;
+        this.seenChatIds.add(docSnap.id);
+        older.push({
+          id: docSnap.id,
+          sender: typeof d.senderName === 'string' ? d.senderName : 'Игрок',
+          color: typeof d.color === 'string' ? d.color : '#38bdf8',
+          text: typeof d.text === 'string' ? d.text : '',
+          kind: d.kind === 'system' ? 'system' : 'player',
+          ts: tsToMs(d.createdAt),
         });
-        incoming.sort((a, b) => a.ts - b.ts);
-        const latest = incoming.slice(-40);
-        for (const msg of latest) {
-          if (this.seenChatIds.has(msg.id)) continue;
-          this.seenChatIds.add(msg.id);
-          this.callbacks.onChat(msg);
+      });
+
+      const lastDoc = snap.docs[snap.docs.length - 1];
+      const lastTs = lastDoc ? asTimestamp(lastDoc.data().createdAt) : null;
+      this.oldestMessageCursor = lastDoc && lastTs ? { ts: lastTs, docId: lastDoc.id } : null;
+      this.hasMoreMessages = snap.docs.length === MESSAGES_PAGE_SIZE;
+
+      older.sort((a, b) => a.ts - b.ts);
+      return older;
+    } catch (err) {
+      if (isMissingIndexError(err)) {
+        this.hasMoreMessages = false;
+        return [];
+      }
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  }
+
+  /**
+   * Replaces the old 2,500-doc all-dimension listener with:
+   * 1) Cursor-paginated getDocs hydration for ONLY the active dimension (200 docs/page), and
+   * 2) A bounded 50-doc real-time tail listener for recent cross-device edits in that dimension.
+   */
+  private attachActiveDimensionBlocks(
+    uid: string,
+    roomId: string,
+    dimension: DimensionId,
+    expectedSeq: number,
+  ): void {
+    this.unsubBlocks?.();
+    this.unsubBlocks = null;
+
+    const blocksPath = `users/${uid}/rooms/${roomId}/blocks`;
+    const blocksCol = collection(db, 'users', uid, 'rooms', roomId, 'blocks');
+
+    // 1. Lazy paginated history hydration for this dimension (once per dimension per session)
+    if (!this.hydratedDimensions.has(dimension)) {
+      this.hydratedDimensions.add(dimension);
+      void this.hydrateDimensionPages(uid, roomId, dimension, expectedSeq);
+    }
+
+    // 2. Small bounded live tail listener (50 newest edits in this dimension)
+    const attachTail = (useIndexedOrder: boolean) => {
+      const tailQuery = useIndexedOrder
+        ? query(
+            blocksCol,
+            where('authorUid', '==', uid),
+            where('dimension', '==', dimension),
+            orderBy('updatedAt', 'desc'),
+            orderBy(documentId(), 'asc'),
+            limit(BLOCKS_LIVE_TAIL_LIMIT),
+          )
+        : query(
+            blocksCol,
+            where('authorUid', '==', uid),
+            where('dimension', '==', dimension),
+            limit(BLOCKS_LIVE_TAIL_LIMIT),
+          );
+
+      let initialTailDone = false;
+      this.unsubBlocks = onSnapshot(
+        tailQuery,
+        (snap) => {
+          if (expectedSeq !== this.sessionSeq) return;
+          for (const change of snap.docChanges()) {
+            if (change.type !== 'added' && change.type !== 'modified') continue;
+            // Skip echoes of local writes that just arrived from the same tab
+            if (initialTailDone && change.doc.metadata.hasPendingWrites) continue;
+            this.emitBlockDeltaFromDoc(change.doc.data());
+          }
+          initialTailDone = true;
+        },
+        (error) => {
+          if (useIndexedOrder && isMissingIndexError(error)) {
+            console.warn('Firestore composite index for blocks tail is still building; falling back to bounded listener.', error);
+            this.unsubBlocks?.();
+            attachTail(false);
+            return;
+          }
+          handleFirestoreError(error, OperationType.LIST, blocksPath);
+        },
+      );
+    };
+
+    attachTail(true);
+  }
+
+  private async hydrateDimensionPages(
+    uid: string,
+    roomId: string,
+    dimension: DimensionId,
+    expectedSeq: number,
+  ): Promise<void> {
+    const blocksPath = `users/${uid}/rooms/${roomId}/blocks`;
+    const blocksCol = collection(db, 'users', uid, 'rooms', roomId, 'blocks');
+    let cursor: TimestampCursor | null = this.blockHydrationCursors.get(dimension) ?? null;
+
+    for (let page = 0; page < MAX_AUTO_HYDRATION_PAGES; page++) {
+      if (expectedSeq !== this.sessionSeq || !this.connected) return;
+      try {
+        const constraints: QueryConstraint[] = [
+          where('authorUid', '==', uid),
+          where('dimension', '==', dimension),
+          orderBy('updatedAt', 'asc'),
+          orderBy(documentId(), 'asc'),
+          limit(BLOCKS_HYDRATION_PAGE_SIZE),
+        ];
+        if (cursor) {
+          constraints.push(startAfter(cursor.ts, cursor.docId));
         }
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, messagesPath);
-      },
-    );
+
+        const snap = await getDocs(query(blocksCol, ...constraints));
+        if (expectedSeq !== this.sessionSeq || !this.connected) return;
+
+        snap.forEach((docSnap) => {
+          this.emitBlockDeltaFromDoc(docSnap.data());
+        });
+
+        const lastDoc = snap.docs[snap.docs.length - 1];
+        const lastTs = lastDoc ? asTimestamp(lastDoc.data().updatedAt) : null;
+        cursor = lastDoc && lastTs ? { ts: lastTs, docId: lastDoc.id } : null;
+        this.blockHydrationCursors.set(dimension, cursor);
+
+        if (snap.docs.length < BLOCKS_HYDRATION_PAGE_SIZE || !cursor) {
+          break;
+        }
+      } catch (error) {
+        if (isMissingIndexError(error)) {
+          console.warn('Firestore composite index for block history hydration is still building; falling back to single bounded page.', error);
+          try {
+            const fallbackSnap = await getDocs(
+              query(
+                blocksCol,
+                where('authorUid', '==', uid),
+                where('dimension', '==', dimension),
+                limit(BLOCKS_HYDRATION_PAGE_SIZE),
+              ),
+            );
+            if (expectedSeq !== this.sessionSeq || !this.connected) return;
+            fallbackSnap.forEach((docSnap) => this.emitBlockDeltaFromDoc(docSnap.data()));
+          } catch (fallbackErr) {
+            handleFirestoreError(fallbackErr, OperationType.LIST, blocksPath);
+          }
+          return;
+        }
+        handleFirestoreError(error, OperationType.LIST, blocksPath);
+      }
+    }
+  }
+
+  private emitBlockDeltaFromDoc(d: Record<string, unknown>): void {
+    const dim = (d.dimension === 'nether' || d.dimension === 'end' ? d.dimension : 'overworld') as DimensionId;
+    if (
+      typeof d.x === 'number' &&
+      typeof d.y === 'number' &&
+      typeof d.z === 'number' &&
+      typeof d.blockId === 'number'
+    ) {
+      this.callbacks.onBlockDelta({
+        dimension: dim,
+        x: Math.trunc(d.x),
+        y: Math.trunc(d.y),
+        z: Math.trunc(d.z),
+        id: d.blockId as BlockId,
+        by: typeof d.authorUid === 'string' ? d.authorUid : '',
+        ts: tsToMs(d.updatedAt),
+      });
+    }
   }
 
   async disconnect(notify = true): Promise<void> {
@@ -572,27 +933,38 @@ export class MultiplayerClient {
       this.unloadHandler = null;
     }
 
+    if (this.blockFlushTimer) {
+      clearTimeout(this.blockFlushTimer);
+      this.blockFlushTimer = null;
+    }
+
     const oldRoom = this.roomId;
     const oldUid = this.selfId;
     const wasConnected = this.connected;
 
-    this.unsubPlayers?.();
+    // Flush queued block edits & delete presence cleanly in a batch before tearing down
+    if (wasConnected && oldRoom && oldUid && auth.currentUser) {
+      await this.flushPendingBlockDeltas(true);
+    } else {
+      this.pendingBlockDeltas.clear();
+    }
+
+    this.sessionSeq++;
+    this.unsubPlayer?.();
     this.unsubBlocks?.();
     this.unsubMessages?.();
-    this.unsubPlayers = null;
+    this.unsubPlayer = null;
     this.unsubBlocks = null;
     this.unsubMessages = null;
 
     this.connected = false;
     this.connecting = false;
     this.seenChatIds.clear();
+    this.hydratedDimensions.clear();
+    this.blockHydrationCursors.clear();
+    this.oldestMessageCursor = null;
+    this.hasMoreMessages = false;
     this.clearAvatars();
-
-    if (wasConnected && oldRoom && oldUid && auth.currentUser) {
-      deleteDoc(doc(db, 'rooms', oldRoom, 'players', oldUid)).catch(() => {
-        // ignore if already deleted or signed out
-      });
-    }
 
     if (notify) {
       this.callbacks.onStatusChanged(false, this.roomId, this.playerName, null);
@@ -614,97 +986,170 @@ export class MultiplayerClient {
     gliding = false,
   ): void {
     if (!this.connected || !this.selfId || !auth.currentUser) return;
-    this.lastPosition = { dimension, x, y, z };
+
+    if (dimension !== this.activeDimension) {
+      this.setActiveDimension(dimension);
+    }
 
     this.poseSendAccum += dt;
     this.heartbeatAccum += dt;
-    if (this.poseSendAccum < 0.14 || this.poseWriteInFlight) return; // ~7Hz smooth real-time cloud sync
+    if (this.poseSendAccum < POSE_SYNC_INTERVAL_SEC || this.poseWriteInFlight) return;
     this.poseSendAccum = 0;
 
-    const rx = clampFinite(x, -99999, 99999, 2);
-    const ry = clampFinite(y, -60, 500, 2);
-    const rz = clampFinite(z, -99999, 99999, 2);
-    const rYaw = normalizeYaw(yaw);
-    const rPitch = clampFinite(pitch, -3.14, 3.14, 3);
-    const itemInt = heldItem !== null && heldItem >= 0 && heldItem <= 255 ? Math.trunc(heldItem) : -1;
-
-    const sig = `${dimension}|${rx}|${ry}|${rz}|${rYaw}|${rPitch}|${itemInt}|${swinging ? 1 : 0}|${gliding ? 1 : 0}|${sneaking ? 1 : 0}`;
-    if (sig === this.lastSentPoseSig && this.heartbeatAccum < 10.0) {
-      return;
-    }
-
-    this.lastSentPoseSig = sig;
-    this.heartbeatAccum = 0;
-    this.poseWriteInFlight = true;
-
-    const path = `rooms/${this.roomId}/players/${this.selfId}`;
-    const ref = doc(db, 'rooms', this.roomId, 'players', this.selfId);
-    updateDoc(ref, {
-      name: this.playerName,
-      color: this.selfColor,
+    const nextPose: PoseCheckpoint = {
       dimension,
-      x: rx,
-      y: ry,
-      z: rz,
-      yaw: rYaw,
-      pitch: rPitch,
-      heldItem: itemInt,
+      x: clampFinite(x, -99999, 99999, 2),
+      y: clampFinite(y, -60, 500, 2),
+      z: clampFinite(z, -99999, 99999, 2),
+      yaw: normalizeYaw(yaw),
+      pitch: clampFinite(pitch, -3.14, 3.14, 3),
+      heldItem: heldItem !== null && heldItem >= 0 && heldItem <= 255 ? Math.trunc(heldItem) : -1,
       swinging,
       gliding,
       sneaking,
+    };
+
+    if (!shouldSyncPoseCheckpoint(this.lastSentPose, nextPose, this.heartbeatAccum)) {
+      return;
+    }
+
+    this.lastSentPose = nextPose;
+    this.heartbeatAccum = 0;
+    this.poseWriteInFlight = true;
+
+    const uid = this.selfId;
+    const roomId = this.roomId;
+    const path = `users/${uid}/rooms/${roomId}/players/${uid}`;
+    const ref = doc(db, 'users', uid, 'rooms', roomId, 'players', uid);
+
+    updateDoc(ref, {
+      name: this.playerName,
+      color: this.selfColor,
+      ...nextPose,
       updatedAt: serverTimestamp(),
     })
       .catch((err) => {
-        // If presence doc was pruned by host or reconnect, re-create it cleanly
         if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'not-found') {
           return setDoc(ref, {
-            uid: this.selfId,
-            roomId: this.roomId,
+            uid,
+            roomId,
             name: this.playerName,
             color: this.selfColor,
-            dimension,
-            x: rx,
-            y: ry,
-            z: rz,
-            yaw: rYaw,
-            pitch: rPitch,
-            heldItem: itemInt,
-            swinging,
-            gliding,
-            sneaking,
+            ...nextPose,
             updatedAt: serverTimestamp(),
           });
         }
-        console.warn('Cloud pose sync warning:', path, err);
+        console.warn('Cloud pose checkpoint warning:', path, err);
       })
       .finally(() => {
         this.poseWriteInFlight = false;
       });
   }
 
+  /**
+   * Queues a block delta into the coalescing write buffer and flushes via WriteBatch.
+   * Multiple edits to the same voxel or large blueprint/undo bursts collapse into atomic batches.
+   */
   sendBlockDelta(dimension: DimensionId, x: number, y: number, z: number, id: BlockId): void {
     if (!this.connected || !this.selfId || !auth.currentUser) return;
-    const bx = Math.trunc(x);
-    const by = Math.trunc(y);
-    const bz = Math.trunc(z);
-    if (by < 1 || by > 63 || id < 0 || id > 255) return;
+    const queued = coalesceBlockDelta(this.pendingBlockDeltas, dimension, x, y, z, id);
+    if (!queued) return;
 
-    const docId = formatBlockDocId(dimension, bx, by, bz);
-    const path = `rooms/${this.roomId}/blocks/${docId}`;
-    const ref = doc(db, 'rooms', this.roomId, 'blocks', docId);
+    if (this.pendingBlockDeltas.size >= FIRESTORE_SAFE_BATCH_LIMIT) {
+      if (this.blockFlushTimer) {
+        clearTimeout(this.blockFlushTimer);
+        this.blockFlushTimer = null;
+      }
+      void this.flushPendingBlockDeltas();
+      return;
+    }
 
-    setDoc(ref, {
-      roomId: this.roomId,
-      authorUid: this.selfId,
-      dimension,
-      x: bx,
-      y: by,
-      z: bz,
-      blockId: Math.trunc(id),
-      updatedAt: serverTimestamp(),
-    }).catch((err) => {
-      handleFirestoreError(err, OperationType.WRITE, path);
-    });
+    if (!this.blockFlushTimer) {
+      this.blockFlushTimer = setTimeout(() => {
+        this.blockFlushTimer = null;
+        void this.flushPendingBlockDeltas();
+      }, BLOCK_FLUSH_DEBOUNCE_MS);
+    }
+  }
+
+  /**
+   * Immediately commits all queued block edits in atomic WriteBatch chunks (<= 450 ops each).
+   * Optionally includes deleting the user's presence document in the final batch on disconnect.
+   */
+  async flushPendingBlockDeltas(deletePresenceOnFinalBatch = false): Promise<void> {
+    if (this.blockFlushTimer) {
+      clearTimeout(this.blockFlushTimer);
+      this.blockFlushTimer = null;
+    }
+
+    if (this.blockFlushPromise) {
+      await this.blockFlushPromise;
+    }
+
+    const uid = this.selfId;
+    const roomId = this.roomId;
+    if (!uid || !roomId || !auth.currentUser) {
+      this.pendingBlockDeltas.clear();
+      return;
+    }
+
+    const deltas = Array.from(this.pendingBlockDeltas.values());
+    this.pendingBlockDeltas.clear();
+
+    if (deltas.length === 0 && !deletePresenceOnFinalBatch) return;
+
+    const run = async () => {
+      const blocksPath = `users/${uid}/rooms/${roomId}/blocks`;
+      const presenceRef = doc(db, 'users', uid, 'rooms', roomId, 'players', uid);
+
+      if (deltas.length === 0 && deletePresenceOnFinalBatch) {
+        await deleteDoc(presenceRef).catch(() => {
+          // ignore if already deleted or signed out
+        });
+        return;
+      }
+
+      const chunks = chunkForWriteBatch(deltas, FIRESTORE_SAFE_BATCH_LIMIT);
+      for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i];
+        const isLast = i === chunks.length - 1;
+        const batch = writeBatch(db);
+        for (const delta of chunk) {
+          const ref = doc(db, 'users', uid, 'rooms', roomId, 'blocks', delta.docId);
+          batch.set(ref, {
+            roomId,
+            authorUid: uid,
+            dimension: delta.dimension,
+            x: delta.x,
+            y: delta.y,
+            z: delta.z,
+            blockId: delta.blockId,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        if (isLast && deletePresenceOnFinalBatch) {
+          batch.delete(presenceRef);
+        }
+        try {
+          await batch.commit();
+        } catch (err) {
+          if (deletePresenceOnFinalBatch) {
+            deleteDoc(presenceRef).catch(() => {});
+          }
+          handleFirestoreError(err, OperationType.WRITE, blocksPath);
+        }
+      }
+    };
+
+    const promise = run();
+    this.blockFlushPromise = promise;
+    try {
+      await promise;
+    } finally {
+      if (this.blockFlushPromise === promise) {
+        this.blockFlushPromise = null;
+      }
+    }
   }
 
   sendChat(text: string): void {
@@ -716,13 +1161,14 @@ export class MultiplayerClient {
     const cleanText = sanitizeCloudChatText(rawText);
     if (!cleanText) return;
 
+    const uid = this.selfId;
     const msgId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const path = `rooms/${this.roomId}/messages/${msgId}`;
-    const ref = doc(db, 'rooms', this.roomId, 'messages', msgId);
+    const path = `users/${uid}/rooms/${this.roomId}/messages/${msgId}`;
+    const ref = doc(db, 'users', uid, 'rooms', this.roomId, 'messages', msgId);
 
     setDoc(ref, {
       roomId: this.roomId,
-      senderUid: this.selfId,
+      senderUid: uid,
       senderName: kind === 'system' ? 'Сервер' : this.playerName,
       color: kind === 'system' ? '#38bdf8' : this.selfColor,
       text: cleanText,
@@ -823,17 +1269,14 @@ export class MultiplayerClient {
       entry.group.position.y += dy * blend;
       entry.group.position.z += dz * blend;
 
-      // Shortest-arc yaw interpolation
       const targetRotY = entry.targetYaw + Math.PI;
       let dYaw = targetRotY - entry.group.rotation.y;
       while (dYaw > Math.PI) dYaw -= Math.PI * 2;
       while (dYaw < -Math.PI) dYaw += Math.PI * 2;
       entry.group.rotation.y += dYaw * blend;
 
-      // Head pitch interpolation
       entry.headPivot.rotation.x += (-entry.targetPitch - entry.headPivot.rotation.x) * blend;
 
-      // Sneak crouch / Elytra gliding tilt
       const targetBodyTilt = entry.state.gliding ? 1.25 : entry.state.sneaking ? 0.24 : 0;
       entry.group.rotation.x += (targetBodyTilt - entry.group.rotation.x) * blend;
 
@@ -846,7 +1289,6 @@ export class MultiplayerClient {
       entry.rightLeg.rotation.x = -swing;
       entry.leftArm.rotation.x = -swing * 0.85;
 
-      // Right arm swings on mining/attacking
       if (entry.swingPhase > 0) {
         entry.swingPhase = Math.max(0, entry.swingPhase - dt * 4.5);
         entry.rightArm.rotation.x = -Math.sin(entry.swingPhase * Math.PI) * 1.45;

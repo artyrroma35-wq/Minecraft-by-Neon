@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { signInWithGoogle, signOutGoogle, sanitizeCloudRoomCode } from '../firebase';
-import { MultiplayerClient, type CloudRoomSummary } from '../engine/multiplayerClient';
+import {
+  MultiplayerClient,
+  type CloudRoomPageCursor,
+  type CloudRoomSummary,
+} from '../engine/multiplayerClient';
 import { DimensionId } from '../game/world';
 import { tDimension } from '../game/i18n';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -48,9 +52,13 @@ export function MultiplayerModal({
   const defaultName = authUser?.displayName?.split(' ')[0]?.slice(0, 18) || playerName || 'Стив';
   const [nameInput, setNameInput] = useState(defaultName);
   const [roomInput, setRoomInput] = useState(roomId || 'SURVIVAL-1');
-  const [isPublic, setIsPublic] = useState(true);
+  const isPublic = false;
   const [rooms, setRooms] = useState<CloudRoomSummary[]>([]);
+  const [roomsCursor, setRoomsCursor] = useState<CloudRoomPageCursor | null>(null);
+  const [hasMoreRooms, setHasMoreRooms] = useState(false);
   const [loadingRooms, setLoadingRooms] = useState(false);
+  const [loadingMoreRooms, setLoadingMoreRooms] = useState(false);
+  const [deletingRoomId, setDeletingRoomId] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -69,18 +77,61 @@ export function MultiplayerModal({
   const fetchRooms = useCallback(async () => {
     if (!authUser) {
       setRooms([]);
+      setRoomsCursor(null);
+      setHasMoreRooms(false);
       return;
     }
     setLoadingRooms(true);
     try {
-      const list = await MultiplayerClient.listPublicRooms();
-      setRooms(list);
+      const page = await MultiplayerClient.listUserRoomsPage(null);
+      setRooms(page.items);
+      setRoomsCursor(page.nextCursor);
+      setHasMoreRooms(page.hasMore);
     } catch (err) {
       console.warn('Не удалось загрузить список облачных комнат:', err);
     } finally {
       setLoadingRooms(false);
     }
   }, [authUser]);
+
+  const fetchMoreRooms = useCallback(async () => {
+    if (!authUser || !roomsCursor || !hasMoreRooms || loadingMoreRooms) return;
+    setLoadingMoreRooms(true);
+    try {
+      const page = await MultiplayerClient.listUserRoomsPage(roomsCursor);
+      setRooms((prev) => {
+        const seen = new Set(prev.map((r) => r.roomId));
+        const next = [...prev];
+        for (const item of page.items) {
+          if (!seen.has(item.roomId)) next.push(item);
+        }
+        return next;
+      });
+      setRoomsCursor(page.nextCursor);
+      setHasMoreRooms(page.hasMore);
+    } catch (err) {
+      console.warn('Не удалось загрузить следующую страницу комнат:', err);
+    } finally {
+      setLoadingMoreRooms(false);
+    }
+  }, [authUser, roomsCursor, hasMoreRooms, loadingMoreRooms]);
+
+  const handleDeleteRoom = async (targetRoomId: string) => {
+    if (!authUser || deletingRoomId) return;
+    setDeletingRoomId(targetRoomId);
+    try {
+      if (connected && roomId === targetRoomId) {
+        onDisconnect();
+      }
+      await MultiplayerClient.deleteUserRoom(targetRoomId);
+      setRooms((prev) => prev.filter((r) => r.roomId !== targetRoomId));
+    } catch (err) {
+      console.warn('Не удалось удалить облачную комнату:', err);
+      setAuthError('Не удалось удалить облачную комнату. Попробуйте ещё раз.');
+    } finally {
+      setDeletingRoomId(null);
+    }
+  };
 
   useEffect(() => {
     if (authReady && authUser) {
@@ -108,6 +159,8 @@ export function MultiplayerModal({
     try {
       await signOutGoogle();
       setRooms([]);
+      setRoomsCursor(null);
+      setHasMoreRooms(false);
     } catch {
       // ignore
     }
@@ -289,15 +342,9 @@ export function MultiplayerModal({
               </div>
             </div>
 
-            <label className="flex items-center gap-2 text-[11px] text-[#c6c6c6] mb-3 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={isPublic}
-                onChange={(e) => setIsPublic(e.target.checked)}
-                className="accent-[#558c3e]"
-              />
-              Публичная комната (отображается в общем списке серверов для друзей)
-            </label>
+            <div className="mb-3 text-[11px] text-[#94a3b8]">
+              Все облачные комнаты изолированы за вашим аккаунтом Google — доступ к чтению и записи есть только у вас.
+            </div>
 
             <div className="flex gap-2 mb-4">
               <button
@@ -316,9 +363,9 @@ export function MultiplayerModal({
                 type="button"
                 onClick={() => void handleCopyInvite()}
                 className="mc-btn px-3 py-2.5 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
-                title="Скопировать прямую ссылку на комнату для друзей"
+                title="Скопировать прямую ссылку на комнату"
               >
-                {copiedLink ? 'Готово!' : 'Пригласить'}
+                {copiedLink ? 'Готово!' : 'Ссылка'}
               </button>
             </div>
 
@@ -326,7 +373,7 @@ export function MultiplayerModal({
             {connected && (
               <div className="bg-[#1c1c1c] border-2 border-[#0e0e0e] p-3 mb-4">
                 <div className="font-pixel text-xs text-[#8cc868] mb-2">
-                  Игроки в комнате «{roomId}» ({players.length + 1})
+                  Активная сессия «{roomId}» ({players.length + 1})
                 </div>
                 <div className="flex flex-col gap-1.5 text-xs">
                   <div className="flex items-center justify-between bg-black/35 px-2.5 py-1.5">
@@ -361,10 +408,10 @@ export function MultiplayerModal({
               </div>
             )}
 
-            {/* Active public cloud rooms from Firestore */}
+            {/* Paginated owner-scoped cloud rooms from Firestore */}
             <div className="bg-[#1c1c1c] border-2 border-[#0e0e0e] p-3">
               <div className="flex items-center justify-between mb-2">
-                <span className="font-pixel text-xs text-[#e6e6e6]">Облачные комнаты (глобальный список)</span>
+                <span className="font-pixel text-xs text-[#e6e6e6]">Ваши облачные комнаты</span>
                 <button
                   type="button"
                   onClick={() => void fetchRooms()}
@@ -375,31 +422,52 @@ export function MultiplayerModal({
               </div>
               {rooms.length === 0 ? (
                 <p className="text-[11px] text-[#a0a0a0]">
-                  Пока нет публичных комнат — введите любой код выше и создайте первый облачный мир!
+                  У вас пока нет сохранённых облачных комнат — введите любой код выше, чтобы создать первую!
                 </p>
               ) : (
-                <div className="flex flex-col gap-1.5 max-h-36 overflow-y-auto">
+                <div className="flex flex-col gap-1.5 max-h-44 overflow-y-auto">
                   {rooms.map((r) => (
                     <div
                       key={r.roomId}
                       className="flex items-center justify-between gap-2 bg-black/35 px-2.5 py-1.5 text-xs"
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 truncate">
                         <span className="text-white font-bold font-mono-num">{r.roomId}</span>
                         <span className="text-[11px] text-[#a0a0a0] ml-2">
-                          Хост: {r.hostName} · Сид: {r.seed}
+                          Сид: {r.seed}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        disabled={connecting}
-                        onClick={() => void handleConnectSubmit(r.roomId)}
-                        className="mc-btn px-2.5 py-0.5 text-[10px] cursor-pointer shrink-0"
-                      >
-                        Войти
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={connecting || deletingRoomId === r.roomId}
+                          onClick={() => void handleConnectSubmit(r.roomId)}
+                          className="mc-btn px-2.5 py-0.5 text-[10px] cursor-pointer disabled:opacity-60"
+                        >
+                          Войти
+                        </button>
+                        <button
+                          type="button"
+                          disabled={connecting || deletingRoomId === r.roomId}
+                          onClick={() => void handleDeleteRoom(r.roomId)}
+                          className="bg-[#7f1d1d] hover:bg-[#991b1b] border border-black px-2 py-0.5 text-[10px] text-white cursor-pointer disabled:opacity-60"
+                          title={`Удалить комнату ${r.roomId}`}
+                        >
+                          {deletingRoomId === r.roomId ? '...' : '✕'}
+                        </button>
+                      </div>
                     </div>
                   ))}
+                  {hasMoreRooms && (
+                    <button
+                      type="button"
+                      disabled={loadingMoreRooms}
+                      onClick={() => void fetchMoreRooms()}
+                      className="mc-btn w-full py-1.5 text-[11px] cursor-pointer disabled:opacity-60 mt-1"
+                    >
+                      {loadingMoreRooms ? 'Загрузка...' : 'Загрузить ещё'}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

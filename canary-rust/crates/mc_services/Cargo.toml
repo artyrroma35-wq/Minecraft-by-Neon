@@ -1,0 +1,13 @@
+[package]
+name = "mc_services"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+mc_telemetry = { path = "../mc_telemetry" }
+mc_gameplay = { path = "../mc_gameplay" }
+
+[lints]
+workspace = true

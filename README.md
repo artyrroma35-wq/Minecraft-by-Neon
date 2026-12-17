@@ -6,14 +6,14 @@
 
 **🇷🇺 Русский** · [🇬🇧 English](README.en.md)
 
-[![Version](https://img.shields.io/badge/Version-v3.2.0-0ea5e9.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v4.0.0%20R%20Beta%20Stable-22c55e.svg)](CHANGELOG.md)
 [![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6.svg)](https://www.typescriptlang.org/)
 [![Three.js](https://img.shields.io/badge/Three.js-WebGPU%20%2F%20WebGL2-111827.svg)](https://threejs.org/)
 [![React](https://img.shields.io/badge/React-19-0ea5e9.svg)](https://react.dev/)
-![Rust](https://img.shields.io/badge/Rust-is%20coming-dea584.svg)
+![Rust](https://img.shields.io/badge/Rust%20WASM-R%20Beta%20Stable-dea584.svg)
 
 **[Играть онлайн (Демо)](https://minecraft-by-neon.ai.studio)** · **[Архитектура и диаграммы](docs/ARCHITECTURE.md)** · **[Контракты модулей](docs/CONTRACTS.md)** · **[Разработчикам](docs/DEVELOPMENT.md)** · **[История изменений](CHANGELOG.md)** · **[Контрибьюторам](CONTRIBUTING.md)**
 
@@ -24,15 +24,13 @@
 Серьёзный воксельный клон Minecraft Java Edition прямо в браузере: **Графика Vibrant Visuals (V2)** на **Three.js WebGPU / WebGL2 TSL** с **физической атмосферой неба, оптикой воды (Beer-Lambert, Френель, окно Снелла, каустики)**, **3-канальным цветным RGB-светом блоков**, **4K PBR + POM** текстурами, **26 артикулированными Blender `.glb` воксельными моделями**, **Звуковым движком 2.0** (44 lossless FLAC-трека, 3D HRTF-акустика, пещерная реверберация и подводный фильтр), честным **4-соседним сглаженным освещением (Smooth Lighting)**, **аутентичной физикой блоков**, **умным ИИ мобов**, тремя измерениями (**Обычный мир**, **Незер** с Долиной душ, **Край** с Эндер-драконом), **5 типами генерации мира**, дальней прорисовкой до **32 чанков** (Distant Horizons), многопоточным Greedy Mesher в **Web Workers**, **30 слэш-командами**, офлайн PWA, WebSocket-мультиплеером, PostgreSQL и Google Maps.
 
 > [!NOTE]
-> **🦀 Rust is coming.** В разработке находится экспериментальное ядро нового поколения на **Rust + WebAssembly (`simd128`)** — для многократного ускорения цветного 3D RGB-освещения, Greedy Meshing и генерации мира. Версия на TypeScript остаётся основной по умолчанию.
->
-> **🙏 Извините за ожидание — открытый апдейт v3.2.0 уже здесь!** Пока готовится переход на Rust, мы выпустили большое обновление **v3.2.0** с ультра-оптимизацией TypeScript-движка (**1.60× быстрее мешинг чанков** — `225.6 → 141.2 ms` на холодном старте и **`5.81 ms/чанк` / `172 чанка/с`** в прогретом воркере, **+11.8%** к генерации Обычного мира), разделением тяжёлых монолитов (`chunkMesherCore`, `world`, `MinecraftEngine`) на чистые системы и полным порядком в репозитории. Подробности в [CHANGELOG.md](CHANGELOG.md).
+> **🦀 R Beta — Полный релиз Stable (`v4.0.0`) уже здесь!** Ядро **Rust + WebAssembly (`mc_canary.wasm` ABI `10500`)** вышло в стабильный релиз **R Beta**: расчёт 3D-освещения и 4K PBR-геометрии чанков, физика игрока, 3D DDA-рейкастинг и пакетный ИИ мобов исполняются в Rust WASM, а Three.js WebGPU / WebGL2 TSL отрисовывает всю 4K PBR+POM графику без потерь качества. Также полностью оптимизирован и защищён Firestore (изоляция данных пользователя, пагинация, `WriteBatch`, `firestore.indexes.json`). Подробности в [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
 ## Скриншоты
 
-### Главное меню и живая 3D-панорама (v3.2.0)
+### Главное меню и живая 3D-панорама (v4.0.0 R Beta Stable)
 ![Главное меню Minecraft by Neon](docs/screenshots/title-screen.png)
 
 ### Обычный мир — Vibrant Visuals, 4K PBR, оптика воды и Blender `.glb` мобы
@@ -54,7 +52,7 @@
 - **26 артикулированных Blender `.glb` воксельных моделей (`ultraModels.ts`, `mobs.ts`)**: высокодетализированные кубические модели мобов и окружения с независимой скелетной анимацией конечностей и головы.
 - **Звуковой движок 2.0 (Lossless FLAC + 3D-акустика)**: 44 оригинальных звуковых дорожки без потерь (`.flac`), аутентичные звуки интерфейса и достижений, дистанционное затухание, 3D-панорамирование, пещерная реверберация и подводный low-pass фильтр.
 - **Дальняя прорисовка до 32 чанков (`distantHorizons.ts`)**: многоуровневые LOD-кольца с согласованной Ми-дымкой и плавным растворением гор и морей в горизонте + адаптивный контроллер бюджета кадра (`AdaptivePerformanceController`).
-- **Оптимизированная загрузка и PWA**: Vite 8 / Rolldown code splitting (`game-textures`, `game-worldgen`, `game-entities`, `game-catalog`); `vendor-firebase`, `vendor-maps`, мультиплеер и все модалки подгружаются лениво, а продакшен-сборка кэшируется офлайн-готовым Service Worker (`public/sw.js` `v3.2.0`).
+- **Оптимизированная загрузка и PWA**: Vite 8 / Rolldown code splitting (`game-textures`, `game-worldgen`, `game-entities`, `game-catalog`); `vendor-firebase`, `vendor-maps`, мультиплеер и все модалки подгружаются лениво, а продакшен-сборка кэшируется офлайн-готовым Service Worker (`public/sw.js` `v4.0.0`).
 
 | Профиль графики | Назначение | Дальность LOD | Тени / Пост-обработка / Графика V2 |
 | --- | --- | --- | --- |
@@ -101,7 +99,7 @@
 | Фоторежим (солнце, погода, FOV, LUT, шейдеры) | `F4` |
 | Кинематографический режим (скрыть HUD) | `F1` |
 | Быстрый скриншот (PNG) | `F2` |
-| Экран отладки v3.2.0 (FPS, график, чанки, воркеры, WebGPU/WebGL2) | `F3` |
+| Экран отладки v4.0.0 R Beta (FPS, график, чанки, Rust WASM, WebGPU/WebGL2) | `F3` |
 | Камера (1-е / 3-е лицо) | `F5` |
 | Приближение (Зум) | `Z` или `C` |
 | Переключить звук | `N` |
@@ -150,12 +148,12 @@
 ```text
 ├── .github/workflows/               # CI (npm run check:all), CodeQL v4 и авто-релизы v3
 ├── docker-compose.yml               # Стек разработки и продакшена с PostgreSQL 16
-├── public/                          # 4K PBR текстуры, 26 .glb моделей, 44 .flac трека, PWA (sw.js v3.2.0)
+├── public/                          # 4K PBR текстуры, 26 .glb моделей, 44 .flac трека, Rust WASM, PWA (sw.js v4.0.0)
 ├── server.ts                        # Express + WebSocket сервер (heartbeat, graceful shutdown, облачные сейвы)
-├── firestore.rules                  # Строгие правила безопасности Firestore (default-deny)
+├── firestore.rules                  # Строгие правила безопасности Firestore (owner-only default-deny)
 ├── src/
 │   ├── App.tsx                      # React UI, ленивая загрузка модалок, F1–F5, H, K, J, M, L
-│   ├── components/                  # Классический Minecraft HUD, DebugOverlay v3.2.0 (F3), модалки
+│   ├── components/                  # Классический Minecraft HUD, DebugOverlay v4.0.0 (F3), модалки
 │   ├── game/                        # Чистая игровая логика (0 зависимостей от Three.js и DOM)
 │   │   ├── chunkMesherCore.ts       # Padded 18×66×18 halo, Greedy Meshing + 4-соседнее RGB Smooth Lighting
 │   │   ├── mesher/                  # mesherConstants.ts (FACE_TILE_LUT, AO) и specialBlocks.ts (некубические блоки)

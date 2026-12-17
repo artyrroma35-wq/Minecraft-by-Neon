@@ -14,6 +14,8 @@ interface TitleScreenProps {
   onStartGeoDemo?: () => void;
   onOpenWorlds?: () => void;
   onOpenMultiplayer?: () => void;
+  onOpenRustCanary?: () => void;
+  onOpenGeminiDecisions?: () => void;
   onOpenGoogleDrive?: () => void;
   onOpenIntegrations?: () => void;
 }
@@ -36,6 +38,8 @@ export const TitleScreen = memo(function TitleScreen({
   onContinue,
   onOpenWorlds,
   onOpenMultiplayer,
+  onOpenRustCanary,
+  onOpenGeminiDecisions,
 }: TitleScreenProps) {
   const [mode, setMode] = useState<GameMode>(initialMode);
   const [seed, setSeed] = useState(initialSeed);
@@ -209,6 +213,35 @@ export const TitleScreen = memo(function TitleScreen({
           </button>
         </div>
 
+        {(onOpenRustCanary || onOpenGeminiDecisions) && (
+          <div className="grid grid-cols-2 gap-2.5 w-full">
+            {onOpenGeminiDecisions && (
+              <button
+                type="button"
+                data-testid="title-decisions-btn"
+                onClick={onOpenGeminiDecisions}
+                className={`mc-btn py-2.5 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap ${
+                  onOpenRustCanary ? '' : 'col-span-2'
+                }`}
+              >
+                Decision 2…
+              </button>
+            )}
+            {onOpenRustCanary && (
+              <button
+                type="button"
+                data-testid="title-rust-canary-btn"
+                onClick={onOpenRustCanary}
+                className={`mc-btn py-2.5 px-3 font-pixel text-xs sm:text-sm tracking-wide cursor-pointer whitespace-nowrap ${
+                  onOpenGeminiDecisions ? '' : 'col-span-2'
+                }`}
+              >
+                R Beta (Rust)…
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Collapsible world generation parameters (cleanly tucked away by default like Java Edition) */}
         {optionsOpen && (
           <div
@@ -281,7 +314,7 @@ export const TitleScreen = memo(function TitleScreen({
 
       {/* Classic Minecraft Java Edition bottom corners */}
       <div className="relative z-10 w-full flex items-center justify-between text-[11px] sm:text-xs text-white/90 font-mono-num mc-text-shadow shrink-0 pt-2">
-        <span>Minecraft 1.21</span>
+        <span>Minecraft 1.21 · v4.0.0 R Beta Stable</span>
         <span className="hidden sm:inline text-white/80">
           WASD Ходьба · Пробел Прыжок · E Инвентарь · F3 Отладка · Esc Пауза
         </span>

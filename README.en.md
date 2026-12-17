@@ -6,14 +6,14 @@
 
 [🇷🇺 Русский](README.md) · **🇬🇧 English**
 
-[![Version](https://img.shields.io/badge/Version-v3.2.0-0ea5e9.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v4.0.0%20R%20Beta%20Stable-22c55e.svg)](CHANGELOG.md)
 [![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6.svg)](https://www.typescriptlang.org/)
 [![Three.js](https://img.shields.io/badge/Three.js-WebGPU%20%2F%20WebGL2-111827.svg)](https://threejs.org/)
 [![React](https://img.shields.io/badge/React-19-0ea5e9.svg)](https://react.dev/)
-![Rust](https://img.shields.io/badge/Rust-is%20coming-dea584.svg)
+![Rust](https://img.shields.io/badge/Rust%20WASM-R%20Beta%20Stable-dea584.svg)
 
 **[Play Live Demo](https://minecraft-by-neon.ai.studio)** · **[Architecture & Diagrams](docs/ARCHITECTURE.md)** · **[Module Contracts](docs/CONTRACTS.md)** · **[Developer Guide](docs/DEVELOPMENT.md)** · **[Changelog](CHANGELOG.md)** · **[Contributing](CONTRIBUTING.md)**
 
@@ -24,15 +24,13 @@
 An authentic, serious Minecraft Java Edition clone in the browser featuring **Vibrant Visuals (V2)** on **Three.js WebGPU / WebGL2 TSL** with **linear-calibrated Rayleigh/Mie sky, Beer-Lambert + Fresnel + Snell's Window water optics, 3-channel RGB colored block lighting**, **4K PBR + POM** textures, **26 articulated cubic Blender `.glb` models**, **Sound Engine 2.0** (44 lossless FLAC tracks, 3D HRTF spatial audio, cave reverb & underwater filtering), true **4-neighbor Smooth Lighting** with anisotropy-free AO diagonal flipping, **authentic block physics**, **upgraded Mob AI**, three playable dimensions (**Overworld**, **The Nether** with Soul Sand Valley, **The End** with the Ender Dragon), **5 World Generation Presets**, up to **32-chunk Distant Horizons LOD**, multi-threaded **Web Worker** Greedy Meshing, **30 slash commands**, offline PWA, WebSocket multiplayer, PostgreSQL, and Google Maps Geo-Worlds.
 
 > [!NOTE]
-> **🦀 Rust is coming.** A next-generation **Rust + WebAssembly (`simd128`)** voxel acceleration core is in the works for dramatically faster 3D RGB lighting, Greedy Meshing, and world generation. The TypeScript edition remains the default.
->
-> **🙏 Thank you for your patience — open update v3.2.0 is live!** While the Rust engine is being built, we shipped **v3.2.0** as a thank-you and apology for the wait: ultra-optimized TypeScript hot paths (**1.60× faster chunk meshing** — `225.6 → 141.2 ms` cold start and **`5.81 ms/chunk` / `172 chunks/s`** steady-state worker throughput, **+11.8%** faster Overworld generation), heavy monoliths (`chunkMesherCore`, `world`, `MinecraftEngine`) cleanly split into focused systems, and full workspace hygiene. See [CHANGELOG.md](CHANGELOG.md).
+> **🦀 R Beta — Full Stable Release (`v4.0.0`) is live!** The **Rust + WebAssembly (`mc_canary.wasm` ABI `10500`)** hybrid core has graduated to **R Beta Stable**: 3D chunk lighting, 4K PBR chunk meshing, live player physics, 3D DDA raycasting, and batched mob AI run natively in Rust WASM while Three.js WebGPU / WebGL2 TSL renders the exact 4K PBR+POM visuals. Firestore is also fully optimized and hardened with strict per-user isolation, cursor pagination, `WriteBatch` coalescing, and composite indexes (`firestore.indexes.json`). See [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
 ## Screenshots
 
-### Title Screen & Live 3D Panorama (v3.2.0)
+### Title Screen & Live 3D Panorama (v4.0.0 R Beta Stable)
 ![Minecraft by Neon Title Screen](docs/screenshots/title-screen.png)
 
 ### Overworld — Vibrant Visuals, 4K PBR, Water Optics & Blender `.glb` Mobs
@@ -54,7 +52,7 @@ An authentic, serious Minecraft Java Edition clone in the browser featuring **Vi
 - **26 Articulated Blender `.glb` Voxel Models (`ultraModels.ts`, `mobs.ts`)**: Cubic Minecraft-authentic `.glb` models with independent skeletal limb and head animation.
 - **Sound Engine 2.0 (Lossless FLAC + 3D Acoustics)**: 44 lossless `.flac` tracks, authentic UI/advancement audio, 3D spatial attenuation, stereo/HRTF panning, cave reverb, and underwater low-pass filtering.
 - **Distant Horizons (Up to 32 Chunks)**: Multi-ring distant LOD terrain (`distantHorizons.ts`) with sky-matched Mie atmospheric blending and an `AdaptivePerformanceController` targeting smooth 60 FPS.
-- **Strict Bundle Discipline & Offline-Ready PWA**: Vite 8 / Rolldown code splitting keeps `vendor-firebase`, `vendor-maps`, multiplayer, and all modals strictly lazy-loaded on demand, while `public/sw.js` (`v3.2.0`) caches static assets for offline play.
+- **Strict Bundle Discipline & Offline-Ready PWA**: Vite 8 / Rolldown code splitting keeps `vendor-firebase`, `vendor-maps`, multiplayer, and all modals strictly lazy-loaded on demand, while `public/sw.js` (`v4.0.0`) caches static assets for offline play.
 
 ### Gameplay, Physics, Mob AI & Full-Stack
 - **Authentic Minecraft Block Physics (`physics.ts`)**: Low-friction Ice gliding, Soul Sand slowdown, Cobweb snare & MLG fall negation, Hay Bale (`-80%`) and Bed (`-50%` + bounce) fall cushioning, sprint-jump forward impulse, pitch-directed underwater sprint-swimming, and smooth exact slab/stair step-up.
@@ -92,7 +90,7 @@ An authentic, serious Minecraft Java Edition clone in the browser featuring **Vi
 | Photo Mode (Sun, Weather, FOV, LUTs, Shaders) | `F4` |
 | Cinematic Mode (Hide HUD) | `F1` |
 | Instant PNG Screenshot | `F2` |
-| Debug Overlay v3.2.0 (FPS, sparkline, chunks, workers, WebGPU/WebGL2) | `F3` |
+| Debug Overlay v4.0.0 R Beta (FPS, sparkline, chunks, Rust WASM, WebGPU/WebGL2) | `F3` |
 | Camera (1st / 3rd Person) | `F5` |
 | Zoom | `Z` or `C` |
 | Mute Audio | `N` |

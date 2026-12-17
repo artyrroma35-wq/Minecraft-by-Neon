@@ -1,4 +1,5 @@
 import { BlockId } from './blocks';
+import { raycastVoxelInRust } from '../services/rustLiveLogic';
 
 export interface VoxelHit {
   x: number;
@@ -27,6 +28,22 @@ export function raycastVoxelInto(
   getBlock: (x: number, y: number, z: number) => BlockId,
   includeLiquids = false,
 ): boolean {
+  // Primary execution path: zero-allocation Pure-Rust WebAssembly 3D DDA voxel raycaster
+  const rustHit = raycastVoxelInRust(
+    out,
+    originX,
+    originY,
+    originZ,
+    dirX,
+    dirY,
+    dirZ,
+    maxDistance,
+    includeLiquids,
+  );
+  if (rustHit !== null) {
+    return rustHit;
+  }
+
   const lenSq = dirX * dirX + dirY * dirY + dirZ * dirZ;
   if (lenSq < 1e-16) return false;
   const invLen = 1 / Math.sqrt(lenSq);

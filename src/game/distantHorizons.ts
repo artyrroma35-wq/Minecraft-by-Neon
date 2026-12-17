@@ -426,6 +426,15 @@ class LodBufferAccumulator {
   }
 }
 
+export interface LodBuildOptions {
+  /**
+   * When true, matches circular near-chunk loading by using a circular inner exclusion with a
+   * subtle depressed overlap skirt on ring 0 (eliminates 1-chunk void seam cracks cleanly)
+   * and a circular outer horizon silhouette. Defaults to false for exact square compatibility.
+   */
+  circularInnerMask?: boolean;
+}
+
 /**
  * Generates merged opaque & water/lava stepped voxel buffers for a single Distant Horizons ring.
  * Pure, deterministic, fast (< 3ms per ring), zero Three.js dependency, and directly unit-testable.
@@ -435,11 +444,13 @@ export function buildLodRingBuffers(
   centerChunkX: number,
   centerChunkZ: number,
   spec: LodRingSpec,
+  options?: LodBuildOptions,
 ): LodRingBufferData {
   const step = spec.cellBlocks;
   const cellsPerChunk = Math.max(1, CHUNK_SIZE / step);
   const gridChunks = spec.outerChunks * 2 + 1;
   const gridSide = gridChunks * cellsPerChunk;
+  const circularMask = Boolean(options?.circularInnerMask);
 
   // Exact odd-chunk grid [(centerChunk - outer)..(centerChunk + outer)] aligns 100% flush
   // with full-detail chunks [-nearR..+nearR] on all four sides (zero overlap, zero seam gap).
@@ -448,6 +459,7 @@ export function buildLodRingBuffers(
 
   const heights = new Int16Array(gridSide * gridSide);
   const valid = new Uint8Array(gridSide * gridSide);
+  const skirtMask = circularMask ? new Uint8Array(gridSide * gridSide) : null;
   const biomes: Array<BiomeType | undefined> = new Array(gridSide * gridSide);
 
   let cellCount = 0;
@@ -460,35 +472,48 @@ export function buildLodRingBuffers(
   }
   const isSuperflat = dim === 'overworld' && preset === 'superflat';
 
-  // Pass 1: Sample heights & biomes only for active cells inside the ring annulus
+  // Circular inner/outer bounds in chunk units when circularInnerMask is enabled:
+  // Ring 0 tucks 0.85 chunk beneath the outer honest chunk rim (depressed -0.22 on Y in skirtMask)
+  // so fast flight never reveals a 1-chunk dotted seam crack and never Z-fights real chunks.
+  const centerWorldX = (centerChunkX + 0.5) * CHUNK_SIZE;
+  const centerWorldZ = (centerChunkZ + 0.5) * CHUNK_SIZE;
+  const innerChunkThreshold =
+    spec.ringIndex === 0 ? Math.max(0.5, spec.innerChunks - 0.85) : Math.max(0.5, spec.innerChunks - 0.15);
+  const innerDistSq = innerChunkThreshold * CHUNK_SIZE * (innerChunkThreshold * CHUNK_SIZE);
+  const skirtOuterSq = (spec.innerChunks + 0.45) * CHUNK_SIZE * ((spec.innerChunks + 0.45) * CHUNK_SIZE);
+  const outerDistSq = (spec.outerChunks + 0.55) * CHUNK_SIZE * ((spec.outerChunks + 0.55) * CHUNK_SIZE);
+
+  // Pass 1: Sample true terrain heights & biomes only for active cells inside the ring annulus
   for (let gz = 0; gz < gridSide; gz++) {
     const czRel = Math.floor(gz / cellsPerChunk) - spec.outerChunks;
     const absCz = czRel < 0 ? -czRel : czRel;
     const rowOff = gz * gridSide;
     const wz = originZ + gz * step;
     const sampleZ = wz + (step >> 1);
+    const dzWorld = sampleZ - centerWorldZ;
 
     for (let gx = 0; gx < gridSide; gx++) {
       const cxRel = Math.floor(gx / cellsPerChunk) - spec.outerChunks;
       const absCx = cxRel < 0 ? -cxRel : cxRel;
 
-      // Exclude inner square [-innerChunks..+innerChunks] already rendered at higher detail
-      if (absCx <= spec.innerChunks && absCz <= spec.innerChunks) continue;
-
-      const idx = rowOff + gx;
       const wx = originX + gx * step;
       const sampleX = wx + (step >> 1);
-      const biome = world.getBiomeAt(sampleX, sampleZ);
-      let h = world.getSurfaceHeightAt(sampleX, sampleZ, biome);
 
-      // Add crisp subtle tree-canopy relief in wooded biomes so distant forests look lush & textured
-      if (dim === 'overworld' && !isSuperflat && h > SEA_LEVEL + 1) {
-        if (biome === 'Oak Forest' || biome === 'Birch Forest') {
-          if (cellHash01(gx - 31, gz + 13) > 0.46) h += 3;
-        } else if (biome === 'Taiga') {
-          if (cellHash01(gx + 17, gz - 29) > 0.58) h += 4;
+      if (circularMask) {
+        const dxWorld = sampleX - centerWorldX;
+        const distSq = dxWorld * dxWorld + dzWorld * dzWorld;
+        if (distSq <= innerDistSq || distSq > outerDistSq) continue;
+        if (skirtMask && spec.ringIndex === 0 && distSq < skirtOuterSq) {
+          skirtMask[rowOff + gx] = 1;
         }
+      } else {
+        // Exclude inner square [-innerChunks..+innerChunks] already rendered at higher detail
+        if (absCx <= spec.innerChunks && absCz <= spec.innerChunks) continue;
       }
+
+      const idx = rowOff + gx;
+      const biome = world.getBiomeAt(sampleX, sampleZ);
+      const h = world.getSurfaceHeightAt(sampleX, sampleZ, biome);
 
       heights[idx] = h;
       biomes[idx] = isSuperflat ? 'Plains' : biome;
@@ -497,29 +522,34 @@ export function buildLodRingBuffers(
     }
   }
 
-  // Pass 1.5: Smooth isolated 1-cell biome-boundary monolith spikes while preserving real mountain ridges
+  // Pass 1.5: Soften isolated jagged ridges so far hills read as clean rolling silhouettes (not harsh Lego stairs)
   if (dim === 'overworld' && !isSuperflat) {
+    const passes = circularMask ? 2 : 1;
     const smoothed = new Int16Array(heights);
-    for (let gz = 1; gz < gridSide - 1; gz++) {
-      const rowOff = gz * gridSide;
-      for (let gx = 1; gx < gridSide - 1; gx++) {
-        const idx = rowOff + gx;
-        if (valid[idx] === 0) continue;
-        let sum = 0;
-        let cnt = 0;
-        if (valid[idx - 1]) { sum += heights[idx - 1]; cnt++; }
-        if (valid[idx + 1]) { sum += heights[idx + 1]; cnt++; }
-        if (valid[idx - gridSide]) { sum += heights[idx - gridSide]; cnt++; }
-        if (valid[idx + gridSide]) { sum += heights[idx + gridSide]; cnt++; }
-        if (cnt >= 2) {
-          const avg = sum / cnt;
-          if (heights[idx] > avg + 5) {
-            smoothed[idx] = Math.round((heights[idx] + avg * 2) / 3);
+    for (let pass = 0; pass < passes; pass++) {
+      smoothed.set(heights);
+      for (let gz = 1; gz < gridSide - 1; gz++) {
+        const rowOff = gz * gridSide;
+        for (let gx = 1; gx < gridSide - 1; gx++) {
+          const idx = rowOff + gx;
+          if (valid[idx] === 0) continue;
+          let sum = 0;
+          let cnt = 0;
+          if (valid[idx - 1]) { sum += heights[idx - 1]; cnt++; }
+          if (valid[idx + 1]) { sum += heights[idx + 1]; cnt++; }
+          if (valid[idx - gridSide]) { sum += heights[idx - gridSide]; cnt++; }
+          if (valid[idx + gridSide]) { sum += heights[idx + gridSide]; cnt++; }
+          if (cnt >= 2) {
+            const avg = sum / cnt;
+            const threshold = circularMask ? 1.5 : 3;
+            if (Math.abs(heights[idx] - avg) > threshold) {
+              smoothed[idx] = Math.round((heights[idx] + avg * 2) / 3);
+            }
           }
         }
       }
+      heights.set(smoothed);
     }
-    heights.set(smoothed);
   }
 
   const opaqueAcc = new LodBufferAccumulator(cellCount * 8, cellCount * 12);
@@ -528,11 +558,12 @@ export function buildLodRingBuffers(
   const liquidLevel =
     dim === 'nether' ? NETHER_LAVA_LEVEL : dim === 'overworld' && !isSuperflat ? SEA_LEVEL : -999;
 
-  // Pass 2: Emit stepped voxel tops, seamless cliff skirts, and reflective water/lava plains
+  // Pass 2: Emit smooth biome-matched terrain tops, clean gentle side transitions, and reflective water/lava plains
   for (let gz = 0; gz < gridSide; gz++) {
     const rowOff = gz * gridSide;
     const z0 = originZ + gz * step;
     const z1 = z0 + step;
+    const worldCellZ = Math.floor(z0 / step);
 
     for (let gx = 0; gx < gridSide; gx++) {
       const idx = rowOff + gx;
@@ -543,10 +574,13 @@ export function buildLodRingBuffers(
 
       const x0 = originX + gx * step;
       const x1 = x0 + step;
-      const topY = h + 1;
+      const worldCellX = Math.floor(x0 / step);
+      // Slight vertical tuck only under the inner overlap skirt so real 1x1 chunks always win cleanly
+      const skirtBias = skirtMask && skirtMask[idx] === 1 ? -0.22 : 0;
+      const topY = h + 1 + skirtBias;
 
       const colorHeight = isSuperflat ? SEA_LEVEL + 4 : h;
-      sampleLinearLodColors(dim, biomes[idx]!, colorHeight, gx, gz, _topRgb, _cliffRgb);
+      sampleLinearLodColors(dim, biomes[idx]!, colorHeight, worldCellX, worldCellZ, _topRgb, _cliffRgb);
 
       // Top face (+Y) — counter-clockwise winding seen from above
       opaqueAcc.pushQuad(
@@ -558,78 +592,79 @@ export function buildLodRingBuffers(
         _topRgb.r, _topRgb.g, _topRgb.b,
       );
 
-      // Emit vertical stepped cliff walls wherever this column rises above an adjacent column
+      // Emit vertical transition walls: gentle 1-2 block slopes stay biome-top colored (no dark brown stripes!),
+      // while genuine sheer cliffs (>= 3 blocks) transition cleanly to lifted cliff rock tones.
       const fallbackSkirtY = isSuperflat
         ? h
         : liquidLevel > -500
-          ? Math.min(h - 3, liquidLevel)
-          : h - 3;
+          ? Math.min(h - 2, liquidLevel)
+          : h - 2;
 
       // (+X face)
       const hPosX = gx + 1 < gridSide && valid[idx + 1] ? heights[idx + 1] : fallbackSkirtY;
       if (h > hPosX) {
-        const yBot = hPosX + 1;
-        const cr = _cliffRgb.r * 0.80;
-        const cg = _cliffRgb.g * 0.80;
-        const cb = _cliffRgb.b * 0.80;
+        const yBot = hPosX + 1 + skirtBias;
+        const gentle = h - hPosX <= 2;
+        const baseWall = gentle ? _topRgb : _cliffRgb;
+        const shade = gentle ? 0.92 : 0.88;
         opaqueAcc.pushQuad(
           x1, yBot, z1,
           x1, yBot, z0,
           x1, topY, z0,
           x1, topY, z1,
           1, 0, 0,
-          cr, cg, cb,
+          baseWall.r * shade, baseWall.g * shade, baseWall.b * shade,
         );
       }
 
       // (-X face)
       const hNegX = gx > 0 && valid[idx - 1] ? heights[idx - 1] : fallbackSkirtY;
       if (h > hNegX) {
-        const yBot = hNegX + 1;
-        const cr = _cliffRgb.r * 0.76;
-        const cg = _cliffRgb.g * 0.76;
-        const cb = _cliffRgb.b * 0.76;
+        const yBot = hNegX + 1 + skirtBias;
+        const gentle = h - hNegX <= 2;
+        const baseWall = gentle ? _topRgb : _cliffRgb;
+        const shade = gentle ? 0.89 : 0.84;
         opaqueAcc.pushQuad(
           x0, yBot, z0,
           x0, yBot, z1,
           x0, topY, z1,
           x0, topY, z0,
           -1, 0, 0,
-          cr, cg, cb,
+          baseWall.r * shade, baseWall.g * shade, baseWall.b * shade,
         );
       }
 
       // (+Z face)
       const hPosZ = gz + 1 < gridSide && valid[idx + gridSide] ? heights[idx + gridSide] : fallbackSkirtY;
       if (h > hPosZ) {
-        const yBot = hPosZ + 1;
-        const cr = _cliffRgb.r * 0.88;
-        const cg = _cliffRgb.g * 0.88;
-        const cb = _cliffRgb.b * 0.88;
+        const yBot = hPosZ + 1 + skirtBias;
+        const gentle = h - hPosZ <= 2;
+        const baseWall = gentle ? _topRgb : _cliffRgb;
+        const shade = gentle ? 0.95 : 0.92;
         opaqueAcc.pushQuad(
           x0, yBot, z1,
           x1, yBot, z1,
           x1, topY, z1,
           x0, topY, z1,
           0, 0, 1,
-          cr, cg, cb,
+          baseWall.r * shade, baseWall.g * shade, baseWall.b * shade,
         );
       }
 
       // (-Z face)
       const hNegZ = gz > 0 && valid[idx - gridSide] ? heights[idx - gridSide] : fallbackSkirtY;
       if (h > hNegZ) {
-        const yBot = hNegZ + 1;
-        const cr = _cliffRgb.r * 0.84;
-        const cg = _cliffRgb.g * 0.84;
-        const cb = _cliffRgb.b * 0.84;
+        const yBot = hNegZ + 1 + skirtBias;
+        const gentle = h - hNegZ <= 2;
+        const baseWall = gentle ? _topRgb : _cliffRgb;
+        const shade = gentle ? 0.91 : 0.87;
         opaqueAcc.pushQuad(
           x1, yBot, z0,
           x0, yBot, z0,
           x0, topY, z0,
           x1, topY, z0,
           0, 0, -1,
-          cr, cg, cb,
+          baseWall.r * shade, baseWall.g * shade, baseWall.b * shade,
         );
       }
 

@@ -23,6 +23,7 @@ import {
   uniform,
   vec3,
 } from 'three/tsl';
+import { computeHonestFogRange } from '../game/chunkStreaming';
 import type { DimensionId, GraphicsPresetConfig } from '../game/dimensions';
 import { computeNetherAtmosphere, computeSkyAtmosphere } from '../game/graphicsMath';
 import { WeatherType } from '../game/weatherSim';
@@ -184,7 +185,9 @@ export class SkySystem {
   private shadowsEnabled: boolean;
   private readonly shadowHalfExtent = 38;
   private readonly shadowMapSize = 1536;
+  private baseFogNear = 36;
   private baseFogFar = 58;
+  private fogHasLodRings = false;
   private activeCloudCount = 34;
 
   weatherBlend = 0;
@@ -433,9 +436,12 @@ export class SkySystem {
     }
   }
 
-  setFogDistance(renderChunks: number): void {
-    this.baseFogFar = Math.max(52, renderChunks * 16 + 22);
-    this.fog.near = this.baseFogFar * 0.5;
+  setFogDistance(renderChunks: number, nearDetailRadius = renderChunks, hasLodRings = false): void {
+    const range = computeHonestFogRange(renderChunks, nearDetailRadius, hasLodRings);
+    this.baseFogNear = range.near;
+    this.baseFogFar = range.far;
+    this.fogHasLodRings = hasLodRings;
+    this.fog.near = this.baseFogNear;
     this.fog.far = this.baseFogFar;
   }
 
@@ -679,8 +685,11 @@ export class SkySystem {
       this.bgColor.setRGB(atmo.fog.r, atmo.fog.g, atmo.fog.b);
       this.fog.color.setRGB(atmo.fog.r, atmo.fog.g, atmo.fog.b);
       const weatherFogScale = 1 - this.weatherBlend * (0.28 + this.snowMoodBlend * 0.14 - this.dryRainBlend * 0.1);
-      this.fog.near = this.baseFogFar * (this.vibrantStrength > 0.5 ? 0.54 : 0.48) * weatherFogScale;
-      this.fog.far = this.baseFogFar * (this.vibrantStrength > 0.5 ? 1.12 : 1.0) * weatherFogScale;
+      // When pure honest chunks are active (no far LOD), never push fog.far past the loaded chunk edge
+      const vibrantFarScale = this.fogHasLodRings && this.vibrantStrength > 0.5 ? 1.06 : 1.0;
+      const vibrantNearScale = this.vibrantStrength > 0.5 ? 1.04 : 0.96;
+      this.fog.near = this.baseFogNear * vibrantNearScale * weatherFogScale;
+      this.fog.far = this.baseFogFar * vibrantFarScale * weatherFogScale;
     }
 
     let targetX = anchorX;

@@ -16,6 +16,18 @@ import { findEndermanTeleportTarget, isPlayerLookingAtEnderman } from '../game/e
 import { createPixelSkinNormalTexture, createPixelSkinTexture, PixelSkinStyle } from './textures';
 import { MOB_GLB_MODEL_MAP, type MinecraftGlbModelId } from '../game/ultraAssets';
 import type { ArticulatedMobGlbRig } from './systems/ultraModels';
+import {
+  isRustLiveWorldReady,
+  RUST_MOB_FLAG_CAN_AGGRO,
+  RUST_MOB_FLAG_CHICKEN,
+  RUST_MOB_FLAG_DOLPHIN,
+  RUST_MOB_FLAG_GUARDIAN,
+  RUST_MOB_FLAG_HOVERING,
+  RUST_MOB_FLAG_SPIDER,
+  RUST_MOB_FLAG_WITHER,
+  type RustLiveMobInput,
+  stepMobsBatchInRust,
+} from '../services/rustLiveLogic';
 
 // Zero-GC scratch vectors for per-frame mob AI steering
 const _mobStrafeVel: MobVec2 = { x: 0, z: 0 };
@@ -1582,6 +1594,15 @@ export class MobManager {
       }
     }
 
+    const useRustMobBatch = isRustLiveWorldReady();
+    const rustMobEntries: Array<{
+      mob: MobEntity;
+      distSq: number;
+      distToPlayer: number;
+      isHovering: boolean;
+    }> = [];
+    const rustMobInputs: RustLiveMobInput[] = [];
+
     for (let i = this.mobs.length - 1; i >= 0; i--) {
       const m = this.mobs[i];
 
@@ -2092,8 +2113,39 @@ export class MobManager {
       }
 
       const isHovering = m.kind === 'blaze' || m.kind === 'wither_boss' || m.kind === 'dolphin' || m.kind === 'guardian';
+      const maxSafeDrop = m.kind === 'chicken' ? 8 : canAggro ? 4 : 3;
 
-      // Herd & pack soft separation so mobs spread out organically instead of overlapping on one block
+      if (useRustMobBatch) {
+        let flags = 0;
+        if (isHovering) flags |= RUST_MOB_FLAG_HOVERING;
+        if (m.kind === 'dolphin') flags |= RUST_MOB_FLAG_DOLPHIN;
+        if (m.kind === 'guardian') flags |= RUST_MOB_FLAG_GUARDIAN;
+        if (m.kind === 'wither_boss') flags |= RUST_MOB_FLAG_WITHER;
+        if (m.kind === 'chicken') flags |= RUST_MOB_FLAG_CHICKEN;
+        if (m.kind === 'spider') flags |= RUST_MOB_FLAG_SPIDER;
+        if (canAggro) flags |= RUST_MOB_FLAG_CAN_AGGRO;
+
+        rustMobEntries.push({ mob: m, distSq, distToPlayer, isHovering });
+        rustMobInputs.push({
+          x: m.x,
+          y: m.y,
+          z: m.z,
+          vx: m.vx,
+          vy: m.vy,
+          vz: m.vz,
+          targetVx,
+          targetVz,
+          flags,
+          maxSafeDrop,
+          idleTime: m.anim.idleTime,
+          wanderYaw: m.wanderYaw,
+          panicYaw: m.panicYaw,
+          strafeSign: m.strafeSign,
+        });
+        continue;
+      }
+
+      // Fallback TS path only for the brief millisecond window before mc_canary.wasm finishes loading
       if (!isHovering && this.mobs.length > 1) {
         _mobSepVel.x = 0;
         _mobSepVel.z = 0;
@@ -2122,7 +2174,6 @@ export class MobManager {
 
       const nx = m.x + m.vx * dt;
       const nz = m.z + m.vz * dt;
-      const maxSafeDrop = m.kind === 'chicken' ? 8 : canAggro ? 4 : 3;
       const stepSafe =
         isHovering ||
         isStepSafeForMob(
@@ -2139,7 +2190,6 @@ export class MobManager {
         m.x = nx;
         m.z = nz;
       } else if (blockedByWall && m.kind === 'spider' && canAggro) {
-        // Spider climbs vertical solid walls while pursuing!
         m.vy = 4.2;
       } else if (blockedByWall) {
         const canStepUp =
@@ -2154,7 +2204,6 @@ export class MobManager {
           m.vz = 0;
         }
       } else {
-        // Cliff drop, water, or lava pit ahead: smoothly steer away instead of walking into hazard!
         m.wanderYaw += Math.PI * 0.85;
         m.panicYaw += Math.PI * 0.85;
         m.strafeSign = -m.strafeSign;
@@ -2170,114 +2219,144 @@ export class MobManager {
         m.y = Math.max(2, Math.min(44, ny));
       }
 
-      m.mesh.position.set(m.x, m.y, m.z);
+      this.syncMobVisuals(m, dt, playerX, playerY, playerZ, distSq, distToPlayer, isHovering);
+    }
 
-      // Distance-based Animation LOD: full 60Hz nearby, 30Hz beyond 30m, 15Hz beyond 46m
-      const animStride = distSq > 46 * 46 ? 4 : distSq > 30 * 30 ? 2 : 1;
-      if (animStride === 1 || ((this.animFrameTick + m.id) % animStride) === 0) {
-        const animDt = dt * animStride;
-        const horizSpeed = Math.sqrt(m.vx * m.vx + m.vz * m.vz);
-        const angleToPlayer = Math.atan2(playerX - m.x, playerZ - m.z);
-        const pose = stepMobAnimation(
-          m.anim,
-          m.kind,
-          {
-            horizSpeed,
-            targetYaw: m.yaw,
-            distToPlayer,
-            angleToPlayer,
-            telegraphTimer: m.telegraphTimer,
-          },
-          animDt,
-        );
-        m.walkPhase = m.anim.walkPhase;
-
-        const mobEyeY = m.y + (m.kind === 'enderman' ? 2.5 : m.kind === 'chicken' ? 0.55 : m.hostile || m.kind === 'villager' ? 1.55 : 0.95);
-        const eyeContactPitch = computeEyeContactPitch(mobEyeY, playerY + 1.62, distToPlayer, 8.5);
-        const finalHeadPitch = pose.headPitch * 0.45 + eyeContactPitch;
-
-        m.mesh.rotation.y = pose.visualYaw;
-        m.bodyRoot.position.y = pose.bodyBobY;
-        m.bodyRoot.rotation.z = pose.bodyRollZ;
-        m.torsoMesh.scale.y = pose.bodyBreathScaleY;
-        m.headPivot.rotation.y = pose.headYaw;
-        m.headPivot.rotation.x = finalHeadPitch;
-
-        for (let li = 0; li < m.legs.length; li++) {
-          if (m.kind === 'spider') {
-            m.legs[li].rotation.y = (pose.legAngles[li % 4] ?? 0) * 0.65;
-          } else {
-            m.legs[li].rotation.x = pose.legAngles[li] ?? 0;
-          }
-        }
-        for (let ai = 0; ai < m.arms.length; ai++) {
-          if (m.kind === 'chicken') {
-            const sideSign = ai === 0 ? -1 : 1;
-            m.arms[ai].rotation.z = sideSign * Math.abs(pose.armAngles[ai] ?? 0);
-          } else if (isHovering) {
-            // Spin orbiting blaze rods / wither obsidian shards around Y axis
-            m.arms[ai].rotation.y = pose.armAngles[ai] ?? 0;
-          } else {
-            m.arms[ai].rotation.x = pose.armAngles[ai] ?? 0;
-          }
-        }
-
-        // Drive the articulated 100x Minecraft Blender .glb rig in full lockstep!
-        if (m.glbRig) {
-          const rig = m.glbRig;
-          rig.bodyRoot.position.y = pose.bodyBobY;
-          rig.bodyRoot.rotation.z = pose.bodyRollZ;
-          if (rig.torso) rig.torso.scale.y = pose.bodyBreathScaleY;
-          if (rig.headPivot) {
-            rig.headPivot.rotation.y = pose.headYaw;
-            rig.headPivot.rotation.x = finalHeadPitch;
-          }
-          if (rig.collar) rig.collar.visible = m.tamed;
-          if (rig.saddle) rig.saddle.visible = m.tamed;
-
-          for (let li = 0; li < rig.legs.length; li++) {
-            if (m.kind === 'spider') {
-              rig.legs[li].rotation.y = (pose.legAngles[li % 4] ?? 0) * 0.65;
-            } else {
-              rig.legs[li].rotation.x = pose.legAngles[li] ?? 0;
-            }
-          }
-          // Compensate baked iconic Blender rest pose on Villager/Zombie/Skeleton arms
-          const bakedArmRestX =
-            m.kind === 'villager'
-              ? -0.68
-              : m.kind === 'zombie'
-                ? -Math.PI * 0.44
-                : m.kind === 'skeleton'
-                  ? -Math.PI * 0.35
-                  : 0;
-          for (let ai = 0; ai < rig.arms.length; ai++) {
-            if (m.kind === 'chicken') {
-              const sideSign = ai === 0 ? -1 : 1;
-              rig.arms[ai].rotation.z = sideSign * Math.abs(pose.armAngles[ai] ?? 0);
-            } else if (isHovering) {
-              rig.arms[ai].rotation.y = pose.armAngles[ai] ?? 0;
-            } else {
-              rig.arms[ai].rotation.x = (pose.armAngles[ai] ?? 0) - bakedArmRestX;
-            }
-          }
-        }
-      }
-
-      if (m.hitFlashTimer > 0) {
-        m.hitFlashTimer -= dt;
-        this.setTintState(m, TINT_HIT);
-      } else if (m.burning) {
-        this.setTintState(m, TINT_BURN);
-      } else if (m.telegraphTimer > 0) {
-        const flashOn = Math.sin(m.telegraphTimer * 30) > 0;
-        this.setTintState(m, flashOn ? TINT_TELEGRAPH : TINT_NONE);
-      } else {
-        this.setTintState(m, TINT_NONE);
+    // Execute ALL active mob physics, herd separation & hazard collisions in ONE compiled Rust WASM batch call!
+    if (rustMobInputs.length > 0) {
+      stepMobsBatchInRust(rustMobInputs, dt, playerY);
+      for (let ri = 0; ri < rustMobEntries.length; ri++) {
+        const entry = rustMobEntries[ri];
+        const m = entry.mob;
+        const out = rustMobInputs[ri];
+        m.x = out.x;
+        m.y = out.y;
+        m.z = out.z;
+        m.vx = out.vx;
+        m.vy = out.vy;
+        m.vz = out.vz;
+        m.wanderYaw = out.wanderYaw;
+        m.panicYaw = out.panicYaw;
+        m.strafeSign = out.strafeSign;
+        this.syncMobVisuals(m, dt, playerX, playerY, playerZ, entry.distSq, entry.distToPlayer, entry.isHovering);
       }
     }
 
     return result;
+  }
+
+  private syncMobVisuals(
+    m: MobEntity,
+    dt: number,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+    distSq: number,
+    distToPlayer: number,
+    isHovering: boolean,
+  ): void {
+    m.mesh.position.set(m.x, m.y, m.z);
+
+    // Distance-based Animation LOD: full 60Hz nearby, 30Hz beyond 30m, 15Hz beyond 46m
+    const animStride = distSq > 46 * 46 ? 4 : distSq > 30 * 30 ? 2 : 1;
+    if (animStride === 1 || ((this.animFrameTick + m.id) % animStride) === 0) {
+      const animDt = dt * animStride;
+      const horizSpeed = Math.sqrt(m.vx * m.vx + m.vz * m.vz);
+      const angleToPlayer = Math.atan2(playerX - m.x, playerZ - m.z);
+      const pose = stepMobAnimation(
+        m.anim,
+        m.kind,
+        {
+          horizSpeed,
+          targetYaw: m.yaw,
+          distToPlayer,
+          angleToPlayer,
+          telegraphTimer: m.telegraphTimer,
+        },
+        animDt,
+      );
+      m.walkPhase = m.anim.walkPhase;
+
+      const mobEyeY = m.y + (m.kind === 'enderman' ? 2.5 : m.kind === 'chicken' ? 0.55 : m.hostile || m.kind === 'villager' ? 1.55 : 0.95);
+      const eyeContactPitch = computeEyeContactPitch(mobEyeY, playerY + 1.62, distToPlayer, 8.5);
+      const finalHeadPitch = pose.headPitch * 0.45 + eyeContactPitch;
+
+      m.mesh.rotation.y = pose.visualYaw;
+      m.bodyRoot.position.y = pose.bodyBobY;
+      m.bodyRoot.rotation.z = pose.bodyRollZ;
+      m.torsoMesh.scale.y = pose.bodyBreathScaleY;
+      m.headPivot.rotation.y = pose.headYaw;
+      m.headPivot.rotation.x = finalHeadPitch;
+
+      for (let li = 0; li < m.legs.length; li++) {
+        if (m.kind === 'spider') {
+          m.legs[li].rotation.y = (pose.legAngles[li % 4] ?? 0) * 0.65;
+        } else {
+          m.legs[li].rotation.x = pose.legAngles[li] ?? 0;
+        }
+      }
+      for (let ai = 0; ai < m.arms.length; ai++) {
+        if (m.kind === 'chicken') {
+          const sideSign = ai === 0 ? -1 : 1;
+          m.arms[ai].rotation.z = sideSign * Math.abs(pose.armAngles[ai] ?? 0);
+        } else if (isHovering) {
+          m.arms[ai].rotation.y = pose.armAngles[ai] ?? 0;
+        } else {
+          m.arms[ai].rotation.x = pose.armAngles[ai] ?? 0;
+        }
+      }
+
+      if (m.glbRig) {
+        const rig = m.glbRig;
+        rig.bodyRoot.position.y = pose.bodyBobY;
+        rig.bodyRoot.rotation.z = pose.bodyRollZ;
+        if (rig.torso) rig.torso.scale.y = pose.bodyBreathScaleY;
+        if (rig.headPivot) {
+          rig.headPivot.rotation.y = pose.headYaw;
+          rig.headPivot.rotation.x = finalHeadPitch;
+        }
+        if (rig.collar) rig.collar.visible = m.tamed;
+        if (rig.saddle) rig.saddle.visible = m.tamed;
+
+        for (let li = 0; li < rig.legs.length; li++) {
+          if (m.kind === 'spider') {
+            rig.legs[li].rotation.y = (pose.legAngles[li % 4] ?? 0) * 0.65;
+          } else {
+            rig.legs[li].rotation.x = pose.legAngles[li] ?? 0;
+          }
+        }
+        const bakedArmRestX =
+          m.kind === 'villager'
+            ? -0.68
+            : m.kind === 'zombie'
+              ? -Math.PI * 0.44
+              : m.kind === 'skeleton'
+                ? -Math.PI * 0.35
+                : 0;
+        for (let ai = 0; ai < rig.arms.length; ai++) {
+          if (m.kind === 'chicken') {
+            const sideSign = ai === 0 ? -1 : 1;
+            rig.arms[ai].rotation.z = sideSign * Math.abs(pose.armAngles[ai] ?? 0);
+          } else if (isHovering) {
+            rig.arms[ai].rotation.y = pose.armAngles[ai] ?? 0;
+          } else {
+            rig.arms[ai].rotation.x = (pose.armAngles[ai] ?? 0) - bakedArmRestX;
+          }
+        }
+      }
+    }
+
+    if (m.hitFlashTimer > 0) {
+      m.hitFlashTimer -= dt;
+      this.setTintState(m, TINT_HIT);
+    } else if (m.burning) {
+      this.setTintState(m, TINT_BURN);
+    } else if (m.telegraphTimer > 0) {
+      const flashOn = Math.sin(m.telegraphTimer * 30) > 0;
+      this.setTintState(m, flashOn ? TINT_TELEGRAPH : TINT_NONE);
+    } else {
+      this.setTintState(m, TINT_NONE);
+    }
   }
 
   private setTintState(m: MobEntity, nextState: number): void {

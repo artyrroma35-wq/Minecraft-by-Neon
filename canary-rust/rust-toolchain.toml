@@ -1,0 +1,6 @@
+[toolchain]
+# Default channel is always the newest stable (1.100.1).
+# Use `cargo +nightly ... --features nightly` ONLY when opting into unstable features
+# that are not yet available in stable (e.g., `portable_simd`).
+channel = "stable"
+profile = "minimal"

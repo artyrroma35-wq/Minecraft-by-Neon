@@ -37,6 +37,7 @@ import {
   stepPlayerPhysics,
 } from '../game/physics';
 import { raycastVoxel, raycastVoxelInto, VoxelHit } from '../game/raycast';
+import { onRustCanaryReady } from '../services/rustCanaryWasm';
 import {
   blockOffsetToLatLng,
   buildGeoAerialTourStops,
@@ -57,6 +58,13 @@ import {
 } from '../game/renderPerf';
 import type { GeoExplorerLocationInfo } from '../components/GeoExplorerModal';
 import { AdaptivePerformanceController } from '../game/perfOptimizer';
+import {
+  computeChunkCacheLimit,
+  computeWorkerStreamingCaps,
+  forEachConcentricCircularChunk,
+  isChunkInCircularRadius,
+  resolveHonestNearRadius,
+} from '../game/chunkStreaming';
 import { AudioChannel, AudioSettings, getMovementSfxKind } from '../game/audioMixer';
 import {
   ACOUSTIC_ZONE_LABELS_RU,
@@ -97,6 +105,7 @@ import {
   type WorldVoxelEdit,
 } from '../game/builderTools';
 import { STARTER_KITS, type StarterKitId } from '../game/kits';
+import { stepRustCanaryFrame, syncRustCanaryStart } from '../services/rustCanaryWasm';
 import { clampPhotoFov, normalizePhotoTime } from '../game/photoMode';
 import { STATUS_EFFECT_META } from '../game/statusEffects';
 import {
@@ -638,6 +647,9 @@ export class MinecraftEngine {
   private tabHidden = false;
   private lastStreamChunkX = 999999;
   private lastStreamChunkZ = 999999;
+  private activeNearRadius = 4;
+  private lastStreamTerrainVersion = -1;
+  private chunksFullyStreamed = false;
   private readonly pendingChunksScratch: Array<{ cx: number; cz: number; score: number }> = [];
   private readonly rayHitScratch: VoxelHit = {
     x: 0,
@@ -912,7 +924,7 @@ export class MinecraftEngine {
 
     // Sky & lighting
     this.sky = new SkySystem(this.scene, !this.isSoftwareGl);
-    this.sky.setFogDistance(this.renderDistance);
+    this.syncFogDistance();
 
     // Distant Horizons multi-ring LOD renderer (projects 32-chunk / 512m vistas in 2-6 draw calls!)
     this.distantHorizons = new DistantHorizonsSystem(this.scene, {
@@ -1046,13 +1058,14 @@ export class MinecraftEngine {
     this.heldBlockMesh.visible = false;
     this.viewmodelGroup.add(this.heldBlockMesh);
 
-    // Crisp pixel-art first-person held tool / item (thickened dual-layer sprite)
+    // Crisp pixel-art first-person held tool / item (clean DoubleSide plane with zero top-edge UV bleed)
     this.heldToolMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.38, 0.38, 0.028),
+      new THREE.PlaneGeometry(0.38, 0.38),
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         transparent: true,
         alphaTest: 0.45,
+        side: THREE.DoubleSide,
         roughness: 0.5,
         metalness: 0.12,
       }),
@@ -1064,11 +1077,12 @@ export class MinecraftEngine {
 
     // Left-hand Offhand item viewmodel (Shield / Torch / Lantern / Spyglass / Tools)
     this.offhandMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.32, 0.032),
+      new THREE.PlaneGeometry(0.32, 0.32),
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         transparent: true,
         alphaTest: 0.45,
+        side: THREE.DoubleSide,
         roughness: 0.5,
         metalness: 0.14,
       }),
@@ -1116,6 +1130,10 @@ export class MinecraftEngine {
     this.endDragon = createInitialEndDragonState(END_ISLAND_BASE_Y);
     this.endBoss = new EndBossRenderer(this.scene);
     this.world = this.overworldWorld;
+    this.world.setActiveRustWorld(true);
+    onRustCanaryReady(() => {
+      this.world.syncAllChunksToRust();
+    });
     this.dimension = 'overworld';
     const spawn = this.world.findSafeSpawn();
     this.player = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
@@ -1125,8 +1143,8 @@ export class MinecraftEngine {
 
     // MultiplayerClient is lazily loaded on first connectMultiplayer() so Firebase SDK stays out of initial boot bundle
 
-    // Apply initial graphics preset (honoring isSoftwareGl safeguard)
-    this.applyGraphicsQuality(this.isSoftwareGl ? 'medium' : 'high', false);
+    // Apply initial graphics preset (low = 4 pure chunks on software GL, high = 12 pure chunks on GPU)
+    this.applyGraphicsQuality(this.isSoftwareGl ? 'low' : 'high', false);
 
     // Pre-generate core visible chunks around spawn so Title panorama is immediately lush
     this.rebuildInitialChunks();
@@ -1203,9 +1221,27 @@ export class MinecraftEngine {
   }
 
   private getNearDetailRadius(): number {
-    // Full-detail voxel chunks stay strictly bounded (<= 49 on software GL / <= 81 on GPU)
-    // while Distant Horizons projects rings nearR..32 (up to 512m!) in 2-6 draw calls.
-    return Math.min(this.renderDistance, this.isSoftwareGl ? 3 : 4);
+    const nextNear = resolveHonestNearRadius({
+      renderDistance: this.renderDistance,
+      isSoftwareGl: this.isSoftwareGl,
+    });
+    if (nextNear !== this.activeNearRadius) {
+      this.activeNearRadius = nextNear;
+      this.chunksFullyStreamed = false;
+      this.lastStreamChunkX = 999999;
+      this.syncFogDistance();
+    }
+    return nextNear;
+  }
+
+  private syncFogDistance(): void {
+    const nearR = resolveHonestNearRadius({
+      renderDistance: this.renderDistance,
+      isSoftwareGl: this.isSoftwareGl,
+    });
+    this.activeNearRadius = nearR;
+    // 100% pure honest chunks at every render distance (2..32) -> zero LOD rings!
+    this.sky.setFogDistance(this.renderDistance, nearR, false);
   }
 
   private registerPerfHook(): void {
@@ -1313,8 +1349,11 @@ export class MinecraftEngine {
   private rebuildInitialChunks(): void {
     const pcx = worldToChunk(Math.floor(this.player.x));
     const pcz = worldToChunk(Math.floor(this.player.z));
+    this.chunksFullyStreamed = false;
+    this.lastStreamChunkX = 999999;
+    this.lastStreamTerrainVersion = -1;
     // Build the core 5x5 neighborhood synchronously for near-instant startup;
-    // frustum-prioritized streamChunks() seamlessly populates outer rings on subsequent frames.
+    // frustum-prioritized circular streamChunks() seamlessly populates outer honest chunks on subsequent frames.
     const initR = Math.min(this.renderDistance, 2);
     for (let dz = -initR; dz <= initR; dz++) {
       for (let dx = -initR; dx <= initR; dx++) {
@@ -1326,6 +1365,7 @@ export class MinecraftEngine {
         this.buildAndAttachChunk(pcx + dx, pcz + dz);
       }
     }
+    this.syncFogDistance();
   }
 
   private attachBuiltChunkMeshes(cx: number, cz: number, built: ChunkMeshes): void {
@@ -1340,13 +1380,16 @@ export class MinecraftEngine {
     const allowShadows = cfg.shadows && !this.isSoftwareGl;
     const pcx = worldToChunk(Math.floor(this.player.x));
     const pcz = worldToChunk(Math.floor(this.player.z));
-    // Only chunks inside the ±38m shadow frustum (<= 3 chunks away) enter the shadow pass!
-    const inShadowRange = allowShadows && Math.abs(cx - pcx) <= 3 && Math.abs(cz - pcz) <= 3;
+    // Only chunks inside the ±38m shadow frustum cast/receive shadows (huge GPU win at 16-32 pure chunks!)
+    const dxAbs = Math.abs(cx - pcx);
+    const dzAbs = Math.abs(cz - pcz);
+    const inShadowCast = allowShadows && dxAbs <= 3 && dzAbs <= 3;
+    const inShadowRecv = allowShadows && dxAbs <= 4 && dzAbs <= 4;
 
     if (built.opaque) {
       const m = new THREE.Mesh(built.opaque, this.opaqueMaterial);
-      m.castShadow = inShadowRange;
-      m.receiveShadow = allowShadows;
+      m.castShadow = inShadowCast;
+      m.receiveShadow = inShadowRecv;
       m.matrixAutoUpdate = false;
       m.updateMatrix();
       this.scene.add(m);
@@ -1354,8 +1397,8 @@ export class MinecraftEngine {
     }
     if (built.cutout) {
       const m = new THREE.Mesh(built.cutout, this.cutoutMaterial);
-      m.castShadow = inShadowRange;
-      m.receiveShadow = allowShadows;
+      m.castShadow = inShadowCast;
+      m.receiveShadow = inShadowRecv;
       m.matrixAutoUpdate = false;
       m.updateMatrix();
       this.scene.add(m);
@@ -1400,96 +1443,139 @@ export class MinecraftEngine {
     const pcx = worldToChunk(Math.floor(this.player.x));
     const pcz = worldToChunk(Math.floor(this.player.z));
     const nearR = this.getNearDetailRadius();
+    const avgMs = this.fpsTracker.getSnapshot().frameTimeMs;
+    const workerStats = this.chunkWorkers.getStats();
+    const streamCaps = computeWorkerStreamingCaps(this.isSoftwareGl, avgMs, workerStats.poolSize);
 
     // 1. Drain completed off-thread Web Worker chunk meshes (~0.05ms GPU upload per chunk!)
-    const readyJobs = this.chunkWorkers.drainCompleted(4);
+    const readyJobs = this.chunkWorkers.drainCompleted(streamCaps.maxDrainPerFrame);
     for (let i = 0; i < readyJobs.length; i++) {
       const job = readyJobs[i];
-      if (Math.abs(job.cx - pcx) > nearR + 1 || Math.abs(job.cz - pcz) > nearR + 1) continue;
+      if (!isChunkInCircularRadius(job.cx - pcx, job.cz - pcz, nearR + 1)) continue;
       const loaded = this.world.getChunkIfLoaded(job.cx, job.cz);
+      if (loaded && loaded.dirty && this.chunkMeshes.has(job.key)) continue;
       if (loaded) loaded.dirty = false;
       this.attachBuiltChunkMeshes(job.cx, job.cz, hydrateChunkMeshes(job.meshes));
     }
 
-    // Update Distant Horizons multi-ring LOD seamlessly for rings nearR..renderDistance (up to 32 chunks!)
-    this.distantHorizons.update(this.world, pcx, pcz, this.renderDistance, nearR);
+    // 100% pure honest chunks: never render low-res LOD rings!
+    if (this.distantHorizons.getStats().ringCount > 0) {
+      this.distantHorizons.clear();
+    }
 
     // Only scan for distant chunk eviction, shadow-range updates & world-data pruning when crossing a chunk boundary
-    if (pcx !== this.lastStreamChunkX || pcz !== this.lastStreamChunkZ) {
+    const crossedBoundary = pcx !== this.lastStreamChunkX || pcz !== this.lastStreamChunkZ;
+    if (crossedBoundary) {
       this.lastStreamChunkX = pcx;
       this.lastStreamChunkZ = pcz;
+      this.chunksFullyStreamed = false;
       this.chunkWorkers.pruneOutOfRange(pcx, pcz, nearR + 1);
       this.chunkWorkers.prioritizeNear(pcx, pcz);
       const cfg = getGraphicsPresetConfig(this.graphicsQuality);
       const allowShadows = cfg.shadows && !this.isSoftwareGl;
       for (const [key, rec] of this.chunkMeshes.entries()) {
-        const dx = Math.abs(rec.cx - pcx);
-        const dz = Math.abs(rec.cz - pcz);
-        if (dx > nearR + 1 || dz > nearR + 1) {
+        const dx = rec.cx - pcx;
+        const dz = rec.cz - pcz;
+        if (!isChunkInCircularRadius(dx, dz, nearR + 1)) {
           this.disposeChunkMesh(rec);
           this.chunkMeshes.delete(key);
         } else {
-          const cast = allowShadows && dx <= 3 && dz <= 3;
-          if (rec.opaqueMesh) rec.opaqueMesh.castShadow = cast;
-          if (rec.cutoutMesh) rec.cutoutMesh.castShadow = cast;
+          const adx = Math.abs(dx);
+          const adz = Math.abs(dz);
+          const cast = allowShadows && adx <= 3 && adz <= 3;
+          const recv = allowShadows && adx <= 4 && adz <= 4;
+          if (rec.opaqueMesh) {
+            rec.opaqueMesh.castShadow = cast;
+            rec.opaqueMesh.receiveShadow = recv;
+          }
+          if (rec.cutoutMesh) {
+            rec.cutoutMesh.castShadow = cast;
+            rec.cutoutMesh.receiveShadow = recv;
+          }
         }
       }
-      // Keep memory tightly bounded (~120 chunks max) even at 32-chunk Distant Horizons render distance!
-      this.world.pruneDistantChunks(pcx, pcz, nearR + 2, 120);
+      // Scale chunk cache dynamically with pure renderDistance so active chunks never thrash!
+      this.world.pruneDistantChunks(pcx, pcz, nearR + 2, computeChunkCacheLimit(nearR));
       this.shadowDirty = true;
     }
 
-    // Collect pending dirty/missing chunks ONLY inside nearR (<= 81 iterations vs 4,225 at r=32!)
+    // O(1) fast-path skip when all circular pure chunks are loaded and no terrain edits occurred
+    const currentTerrainVersion = this.world.terrainVersion;
+    if (
+      this.chunksFullyStreamed &&
+      currentTerrainVersion === this.lastStreamTerrainVersion &&
+      this.chunkWorkers.pendingCount === 0
+    ) {
+      return;
+    }
+    this.lastStreamTerrainVersion = currentTerrainVersion;
+
+    // Collect pending dirty/missing chunks radially outward by concentric shell (O(inner shell) even at R = 32!)
     const pending = this.pendingChunksScratch;
     pending.length = 0;
 
     let lookX = 0;
     let lookZ = 0;
     let gotLook = false;
+    let hasInFlightMissing = false;
+    let stoppedEarly = false;
+    const maxDispatches = streamCaps.maxDispatchPerFrame;
+    const collectTarget = Math.max(32, maxDispatches * 3);
 
-    for (let dz = -nearR; dz <= nearR; dz++) {
-      for (let dx = -nearR; dx <= nearR; dx++) {
-        const cx = pcx + dx;
-        const cz = pcz + dz;
-        const key = fastChunkKey(cx, cz);
-        const existing = this.world.getChunkIfLoaded(cx, cz);
-        const isDirtyEdit = Boolean(existing && existing.dirty);
-        if (!this.chunkMeshes.has(key) || !existing || isDirtyEdit) {
-          if (!isDirtyEdit && this.chunkWorkers.hasInFlight(cx, cz)) continue;
-          if (!gotLook) {
-            this.camera.getWorldDirection(_camDir);
-            lookX = _camDir.x;
-            lookZ = _camDir.z;
-            gotLook = true;
-          }
-          const dist = Math.sqrt(dx * dx + dz * dz);
-          const forwardDot = dist > 0.01 ? (dx * lookX + dz * lookZ) / dist : 0;
-          const score = dist - forwardDot * 1.45 - (isDirtyEdit ? 10 : 0);
-          pending.push({ cx, cz, score });
+    forEachConcentricCircularChunk(nearR, (dx, dz) => {
+      const cx = pcx + dx;
+      const cz = pcz + dz;
+      const key = fastChunkKey(cx, cz);
+      const existing = this.world.getChunkIfLoaded(cx, cz);
+      const isDirtyEdit = Boolean(existing && existing.dirty);
+      if (!this.chunkMeshes.has(key) || !existing || isDirtyEdit) {
+        if (!isDirtyEdit && this.chunkWorkers.hasInFlight(cx, cz)) {
+          hasInFlightMissing = true;
+          return true;
+        }
+        if (!gotLook) {
+          this.camera.getWorldDirection(_camDir);
+          lookX = _camDir.x;
+          lookZ = _camDir.z;
+          gotLook = true;
+        }
+        const dist = Math.sqrt(dx * dx + dz * dz);
+        const forwardDot = dist > 0.01 ? (dx * lookX + dz * lookZ) / dist : 0;
+        const score = dist - forwardDot * 2.4 - (isDirtyEdit ? 16 : 0);
+        pending.push({ cx, cz, score });
+        if (pending.length >= collectTarget) {
+          stoppedEarly = true;
+          return false;
         }
       }
-    }
+      return true;
+    });
 
-    if (pending.length === 0) return;
+    if (pending.length === 0) {
+      if (!hasInFlightMissing && !stoppedEarly) {
+        this.chunksFullyStreamed = true;
+      }
+      return;
+    }
     if (pending.length > 1) {
       pending.sort((a, b) => a.score - b.score);
     }
 
-    // Adaptive time-budgeted streaming driven by AdaptivePerformanceController + Web Worker pool offload
+    // Time-budgeted off-thread Web Worker streaming so even 32 pure chunks never stutter!
     const startMs = performance.now();
     const perfBudgets = this.perfController.getBudgets();
-    const maxPerFrame = this.isSoftwareGl
-      ? Math.min(3, perfBudgets.maxChunksPerFrame)
-      : perfBudgets.maxChunksPerFrame;
-    const budgetMs = this.isSoftwareGl
-      ? Math.min(5.0, perfBudgets.chunkBuildBudgetMs)
-      : perfBudgets.chunkBuildBudgetMs;
     const useWorkers = this.chunkWorkers.isAvailable;
+    const maxFallbackSync = useWorkers
+      ? streamCaps.maxSyncMainThreadPerFrame
+      : this.isSoftwareGl
+        ? Math.min(2, perfBudgets.maxChunksPerFrame)
+        : perfBudgets.maxChunksPerFrame;
+    const budgetMs = Math.min(streamCaps.syncBudgetMs, perfBudgets.chunkBuildBudgetMs);
     let builtCount = 0;
     let dispatchedCount = 0;
 
     for (let i = 0; i < pending.length; i++) {
-      if (builtCount >= maxPerFrame && dispatchedCount >= 4) break;
+      if (dispatchedCount >= maxDispatches && builtCount >= Math.max(1, maxFallbackSync)) break;
       if ((builtCount > 0 || dispatchedCount > 0) && performance.now() - startMs >= budgetMs) break;
       const item = pending[i];
       const cx = item.cx;
@@ -1497,22 +1583,26 @@ export class MinecraftEngine {
       const existing = this.world.getChunkIfLoaded(cx, cz);
       const isUrgentDirty = Boolean(existing && existing.dirty);
 
-      this.world.getChunk(cx, cz);
-      // Ensure immediate neighbors exist so chunk seam AO & culling are accurate
-      this.world.getChunk(cx + 1, cz);
-      this.world.getChunk(cx - 1, cz);
-      this.world.getChunk(cx, cz + 1);
-      this.world.getChunk(cx, cz - 1);
-
-      if (useWorkers && !isUrgentDirty && dispatchedCount < 4) {
+      if (useWorkers && !isUrgentDirty) {
+        if (dispatchedCount >= maxDispatches) continue;
+        this.world.getChunk(cx, cz);
+        this.world.getChunk(cx + 1, cz);
+        this.world.getChunk(cx - 1, cz);
+        this.world.getChunk(cx, cz + 1);
+        this.world.getChunk(cx, cz - 1);
         const snapshot = extractChunkMeshSnapshot(this.world, cx, cz);
         if (this.chunkWorkers.enqueue(snapshot)) {
           dispatchedCount++;
-          continue;
         }
+        continue;
       }
 
-      if (builtCount < maxPerFrame) {
+      if (isUrgentDirty || builtCount < maxFallbackSync) {
+        this.world.getChunk(cx, cz);
+        this.world.getChunk(cx + 1, cz);
+        this.world.getChunk(cx - 1, cz);
+        this.world.getChunk(cx, cz + 1);
+        this.world.getChunk(cx, cz - 1);
         this.buildAndAttachChunk(cx, cz);
         builtCount++;
       }
@@ -1612,6 +1702,7 @@ export class MinecraftEngine {
     this.usingCraftingTable = false;
     this.appState = 'playing';
     this.viewmodelGroup.visible = true;
+    syncRustCanaryStart(this.world.seed, this.mode === 'creative');
     this.syncDocumentState();
     this.requestPointerLockSafe();
     this.emitHud(true);
@@ -2473,6 +2564,9 @@ export class MinecraftEngine {
       }
     }
     if (previousBlocks.length > 0) {
+      if (!this.remoteBlockApplying) {
+        void this.multiplayer?.flushPendingBlockDeltas();
+      }
       this.buildUndoHistory.push({
         label,
         dimension: this.dimension,
@@ -2602,6 +2696,9 @@ export class MinecraftEngine {
           this.multiplayer?.sendBlockDelta(this.dimension, prev.x, prev.y, prev.z, prev.blockId);
         }
       }
+    }
+    if (!this.remoteBlockApplying && restored > 0) {
+      void this.multiplayer?.flushPendingBlockDeltas();
     }
     this.sound.playBlockBreak('wood');
     this.showToast(`Отменено: ${batch.label} (${restored} блоков)`);
@@ -2938,8 +3035,9 @@ export class MinecraftEngine {
 
   setRenderDistance(chunks: number): void {
     this.renderDistance = Math.max(MIN_RENDER_DISTANCE, Math.min(MAX_RENDER_DISTANCE, Math.round(chunks)));
+    this.chunksFullyStreamed = false;
     this.lastStreamChunkX = 999999; // Force boundary eviction & Distant Horizons ring replan
-    this.sky.setFogDistance(this.renderDistance);
+    this.syncFogDistance();
     this.emitHud(true);
   }
 
@@ -2980,18 +3078,22 @@ export class MinecraftEngine {
     this.scene.environmentIntensity = cfg.environmentIntensity;
     this.swayEnabledUniform.value = cfg.foliageSway ? 1.0 : 0.0;
     this.sky.setGraphicsQuality(cfg, this.isSoftwareGl);
-    this.sky.setFogDistance(this.renderDistance);
+    this.chunksFullyStreamed = false;
+    this.syncFogDistance();
     const pcx = worldToChunk(Math.floor(this.player.x));
     const pcz = worldToChunk(Math.floor(this.player.z));
     for (const rec of this.chunkMeshes.values()) {
-      const cast = allowShadows && Math.abs(rec.cx - pcx) <= 3 && Math.abs(rec.cz - pcz) <= 3;
+      const adx = Math.abs(rec.cx - pcx);
+      const adz = Math.abs(rec.cz - pcz);
+      const cast = allowShadows && adx <= 3 && adz <= 3;
+      const recv = allowShadows && adx <= 4 && adz <= 4;
       if (rec.opaqueMesh) {
         rec.opaqueMesh.castShadow = cast;
-        rec.opaqueMesh.receiveShadow = allowShadows;
+        rec.opaqueMesh.receiveShadow = recv;
       }
       if (rec.cutoutMesh) {
         rec.cutoutMesh.castShadow = cast;
-        rec.cutoutMesh.receiveShadow = allowShadows;
+        rec.cutoutMesh.receiveShadow = recv;
       }
     }
     if (notify) {
@@ -3057,12 +3159,17 @@ export class MinecraftEngine {
     this.portalCooldown = 3.5;
 
     this.dimension = target;
+    this.overworldWorld.setActiveRustWorld(false);
+    this.netherWorld.setActiveRustWorld(false);
+    this.endWorld.setActiveRustWorld(false);
     this.world =
       target === 'nether'
         ? this.netherWorld
         : target === 'end'
           ? this.endWorld
           : this.overworldWorld;
+    this.world.setActiveRustWorld(true);
+    this.multiplayer?.setActiveDimension(target);
 
     if (target === 'nether') {
       this.endBoss.syncDragon(this.endDragon, false);
@@ -3343,12 +3450,16 @@ export class MinecraftEngine {
     this.worldPreset = geoProfile
       ? 'default'
       : normalizeWorldPreset(worldPreset ?? this.worldPreset);
+    this.overworldWorld.setActiveRustWorld(false);
+    this.netherWorld.setActiveRustWorld(false);
+    this.endWorld.setActiveRustWorld(false);
     this.overworldWorld = new VoxelWorld(seed, 'overworld', geoProfile, this.worldPreset);
     this.netherWorld = new VoxelWorld(`${seed}-NETHER`, 'nether');
     this.endWorld = new VoxelWorld(`${seed}-END`, 'end');
     this.endDragon = createInitialEndDragonState(END_ISLAND_BASE_Y);
     this.endBoss.syncDragon(this.endDragon, false);
     this.world = this.overworldWorld;
+    this.world.setActiveRustWorld(true);
     this.dimension = 'overworld';
     const spawn = this.world.findSafeSpawn();
     this.player = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
@@ -5266,6 +5377,18 @@ export class MinecraftEngine {
       : 0;
     const forward = activePlay ? THREE.MathUtils.clamp(keyForward + this.virtualForward, -1, 1) : 0;
     const strafe = activePlay ? THREE.MathUtils.clamp(keyStrafe + this.virtualStrafe, -1, 1) : 0;
+
+    if (activePlay) {
+      stepRustCanaryFrame(
+        dt,
+        this.player.yaw,
+        this.player.pitch,
+        forward,
+        strafe,
+        this.keys.has('ControlLeft') || this.keys.has('ControlRight') || this.virtualSprint,
+        this.keys.has('Space') || this.jumpJustPressed,
+      );
+    }
 
     const prevX = this.player.x;
     const prevZ = this.player.z;
