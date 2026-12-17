@@ -21,10 +21,10 @@
 
 ---
 
-An authentic, serious Minecraft Java Edition clone in the browser featuring **Vibrant Visuals (V2)** on **Three.js WebGPU / WebGL2 TSL** with **linear-calibrated Rayleigh/Mie sky, Beer-Lambert + Fresnel + Snell's Window water optics, 3-channel RGB colored block lighting**, **4K PBR + POM** textures, **26 articulated cubic Blender `.glb` models**, **Sound Engine 2.0** (44 lossless FLAC tracks, 3D HRTF spatial audio, cave reverb & underwater filtering), true **4-neighbor Smooth Lighting** with anisotropy-free AO diagonal flipping, **authentic block physics**, **upgraded Mob AI**, three playable dimensions (**Overworld**, **The Nether** with Soul Sand Valley, **The End** with the Ender Dragon), **5 World Generation Presets**, up to **32-chunk Distant Horizons LOD**, multi-threaded **Web Worker** Greedy Meshing, **30 slash commands**, offline PWA, WebSocket multiplayer, PostgreSQL, and Google Maps Geo-Worlds.
+An authentic, serious Minecraft Java Edition clone in the browser featuring **Vibrant Visuals (V2)** on **Three.js WebGPU / WebGL2 TSL** with **linear-calibrated Rayleigh/Mie sky, Beer-Lambert + Fresnel + Snell's Window water optics, 3-channel RGB colored block lighting**, **8K PBR + POM (`8192×8192`)** textures, **26 articulated cubic Blender `.glb` models**, **Sound Engine 2.0** (44 lossless FLAC tracks, 3D HRTF spatial audio, cave reverb & underwater filtering), true **4-neighbor Smooth Lighting** with anisotropy-free AO diagonal flipping, **authentic block physics**, **upgraded Mob AI**, three playable dimensions (**Overworld**, **The Nether** with Soul Sand Valley, **The End** with the Ender Dragon), **5 World Generation Presets**, up to **32-chunk Distant Horizons LOD**, multi-threaded **Web Worker** Greedy Meshing, **30 slash commands**, offline PWA, WebSocket multiplayer, PostgreSQL, and Google Maps Geo-Worlds.
 
 > [!NOTE]
-> **🦀 R Beta — Full Stable Release (`v4.0.0`) is live!** The **Rust + WebAssembly (`mc_canary.wasm` ABI `10500`)** hybrid core has graduated to **R Beta Stable**: 3D chunk lighting, 4K PBR chunk meshing, live player physics, 3D DDA raycasting, and batched mob AI run natively in Rust WASM while Three.js WebGPU / WebGL2 TSL renders the exact 4K PBR+POM visuals. Firestore is also fully optimized and hardened with strict per-user isolation, cursor pagination, `WriteBatch` coalescing, and composite indexes (`firestore.indexes.json`). See [CHANGELOG.md](CHANGELOG.md).
+> **🦀 R Beta — Full Stable Release (`v4.0.0`) + 8K PBR is live!** The **Rust + WebAssembly (`mc_canary.wasm` ABI `10500`)** hybrid core has graduated to **R Beta Stable**, and the terrain texture atlas is now **8K PBR + POM (`8192×8192`, 512px/tile)** with automatic GPU `maxTextureSize` negotiation (`8192 → 4096`). Coming in **R Beta 1.1**: KTX2/Basis GPU-compressed 8K streaming and Rust WASM SIMD expansion to The End and Redstone. See [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -33,7 +33,7 @@ An authentic, serious Minecraft Java Edition clone in the browser featuring **Vi
 ### Title Screen & Live 3D Panorama (v4.0.0 R Beta Stable)
 ![Minecraft by Neon Title Screen](docs/screenshots/title-screen.png)
 
-### Overworld — Vibrant Visuals, 4K PBR, Water Optics & Blender `.glb` Mobs
+### Overworld — Vibrant Visuals, 8K PBR, Water Optics & Blender `.glb` Mobs
 ![Overworld Vibrant Visuals & Smooth Lighting](docs/screenshots/overworld-vibrant.png)
 
 ### Golden Sunset — Rayleigh/Mie Scattering, 3D Clouds & Fresnel Water Reflections
@@ -47,11 +47,11 @@ An authentic, serious Minecraft Java Edition clone in the browser featuring **Vi
 ## Key Features
 
 ### Vibrant Visuals Rendering (V2), RGB Colored Lighting & Sound Engine 2.0
-- **WebGPU / WebGL2 TSL Vibrant Visuals (`terrainMaterials.ts`, `sky.ts`, `graphicsMath.ts`)**: Linear-RGB calibrated Rayleigh + Henyey-Greenstein Mie sky dome with 8-bit anti-banding dithering (day, golden sunset, starry midnight, storm rain, snowfall, arid Dry Rain, and Soul Sand Valley cyan fog), directional-lit 3D blocky clouds, square Sun + corona, cratered pixel Moon; **4K PBR + POM**, Snow SSS, Beer-Lambert depth absorption, exact Schlick Fresnel (`F0 = 0.02`), underwater **Snell's Window (`48.6°`)**, sun-projected underwater caustics, and dual Sun/Moon water glints.
+- **WebGPU / WebGL2 TSL Vibrant Visuals (`terrainMaterials.ts`, `sky.ts`, `graphicsMath.ts`)**: Linear-RGB calibrated Rayleigh + Henyey-Greenstein Mie sky dome with 8-bit anti-banding dithering (day, golden sunset, starry midnight, storm rain, snowfall, arid Dry Rain, and Soul Sand Valley cyan fog), directional-lit 3D blocky clouds, square Sun + corona, cratered pixel Moon; **8K PBR + POM (`8192×8192`)**, Snow SSS, Beer-Lambert depth absorption, exact Schlick Fresnel (`F0 = 0.02`), underwater **Snell's Window (`48.6°`)**, sun-projected underwater caustics, and dual Sun/Moon water glints.
 - **3-Channel RGB Colored Block Lighting + 4-Neighbor Smooth Lighting (`lighting.ts`, `chunkMesherCore.ts`, `Web Workers`)**: Zero-GC 3D RGB BFS propagation (amber torches/lava, oceanic cyan sea lanterns/beacons/sculk, violet portals/amethyst, crimson redstone) with smooth 4-corner RGB interpolation and anisotropy-free diagonal flipping (`shouldFlipQuadDiagonal`), running in a zero-Three.js worker pool (**~90 KB** worker bundle, **~22 KB** gzip) with zero-copy `Transferable ArrayBuffers`.
-- **26 Articulated Blender `.glb` Voxel Models (`ultraModels.ts`, `mobs.ts`)**: Cubic Minecraft-authentic `.glb` models with independent skeletal limb and head animation.
-- **Sound Engine 2.0 (Lossless FLAC + 3D Acoustics)**: 44 lossless `.flac` tracks, authentic UI/advancement audio, 3D spatial attenuation, stereo/HRTF panning, cave reverb, and underwater low-pass filtering.
-- **Distant Horizons (Up to 32 Chunks)**: Multi-ring distant LOD terrain (`distantHorizons.ts`) with sky-matched Mie atmospheric blending and an `AdaptivePerformanceController` targeting smooth 60 FPS.
+- **26 Articulated Blender `.glb` Voxel Models (151,552 Triangles, `ultraModels.ts`, `mobs.ts`)**: Ultra-detailed cubic Minecraft-authentic `.glb` rigs with independent skeletal limb and head animation.
+- **Sound Engine 2.0 v1 Beta (24-bit / 192 kHz · 7.1 Surround + 32f 655 kHz Rust DSP)**: 44 lossless `.flac` tracks, 192 kHz true-stereo convolution reverb IRs, 7.1 Discrete / 7.1 HRTF + 58 Hz LFE sub-bass, wall occlusion raytracing, and underwater low-pass filtering.
+- **Distant Horizons Ultra-Horizon (Up to 512 Chunks / 8.2 km)**: `2..32` 100% pure full-detail voxel chunks + concentric multi-ring LOD (`distantHorizons.ts`) projecting terrain out to **512 chunks (~824,629 chunks)** in `<= 12` GPU draw calls with sky-matched Mie atmospheric haze and an `AdaptivePerformanceController`.
 - **Strict Bundle Discipline & Offline-Ready PWA**: Vite 8 / Rolldown code splitting keeps `vendor-firebase`, `vendor-maps`, multiplayer, and all modals strictly lazy-loaded on demand, while `public/sw.js` (`v4.0.0`) caches static assets for offline play.
 
 ### Gameplay, Physics, Mob AI & Full-Stack

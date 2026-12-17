@@ -100,47 +100,70 @@ test('Шейдеры Графика V2, Neo 2.0 и Vibrant Visuals обеспе�
   assert.ok(neo.clarityStrength >= vibrant.clarityStrength);
 });
 
-test('Distant Horizons 32-chunk LOD covers 4,225 chunks (512m radius) in <= 6 draw calls with zero NaNs', () => {
-  assert.equal(MAX_RENDER_DISTANCE, 32);
+test('Distant Horizons LOD covers 32-chunk (512m) and 512-chunk Ultra-Horizon (8,192m) in <= 12 draw calls with zero NaNs', () => {
+  assert.equal(MAX_RENDER_DISTANCE, 512);
   assert.equal(GRAPHICS_PRESETS.ultra.renderDistance, 32);
   assert.equal(countTotalChunksInRange(32), 4225);
+  assert.equal(countTotalChunksInRange(512), 1050625);
 
   // Within near-detail radius -> 0 LOD rings needed
   assert.equal(computeLodRingPlan(4, 4).length, 0);
 
-  // Full 32-chunk Ultra distance with nearDetailRadius=4 -> 3 concentric LOD rings (max 6 draw calls!)
-  const plan = computeLodRingPlan(32, 4);
-  assert.equal(plan.length, 3);
-  assert.equal(plan[0].innerChunks, 4);
-  assert.equal(plan[0].outerChunks, 10);
-  assert.equal(plan[0].cellBlocks, 4);
-  assert.equal(plan[1].innerChunks, 10);
-  assert.equal(plan[1].outerChunks, 20);
-  assert.equal(plan[1].cellBlocks, 8);
-  assert.equal(plan[2].innerChunks, 20);
-  assert.equal(plan[2].outerChunks, 32);
-  assert.equal(plan[2].cellBlocks, 16);
+  // 32-chunk distance with nearDetailRadius=4 -> 3 concentric LOD rings (max 6 draw calls!)
+  const plan32 = computeLodRingPlan(32, 4);
+  assert.equal(plan32.length, 3);
+  assert.equal(plan32[0].innerChunks, 4);
+  assert.equal(plan32[0].outerChunks, 10);
+  assert.equal(plan32[0].cellBlocks, 4);
+  assert.equal(plan32[1].innerChunks, 10);
+  assert.equal(plan32[1].outerChunks, 20);
+  assert.equal(plan32[1].cellBlocks, 8);
+  assert.equal(plan32[2].innerChunks, 20);
+  assert.equal(plan32[2].outerChunks, 32);
+  assert.equal(plan32[2].cellBlocks, 16);
 
-  const world = new VoxelWorld('DH-32-TEST', 'overworld');
-  let totalDrawCalls = 0;
-  let maxAbsCoord = 0;
+  const world = new VoxelWorld('DH-512-TEST', 'overworld');
+  let drawCalls32 = 0;
+  let maxAbsCoord32 = 0;
 
-  for (const spec of plan) {
+  for (const spec of plan32) {
     const ring = buildLodRingBuffers(world, 0, 0, spec);
     assert.ok(ring.cellCount > 0, `Ring ${spec.ringIndex} must sample cells`);
     assert.ok(ring.opaque !== null && ring.opaque.vertexCount > 0, `Ring ${spec.ringIndex} must emit opaque geometry`);
-    totalDrawCalls += (ring.opaque ? 1 : 0) + (ring.water ? 1 : 0);
+    drawCalls32 += (ring.opaque ? 1 : 0) + (ring.water ? 1 : 0);
 
-    // Verify finite non-NaN vertices and exact 512m outer extent on ring 2
     const pos = ring.opaque.positions;
     for (let i = 0; i < pos.length; i += 9) {
       assert.ok(Number.isFinite(pos[i]), 'LOD vertex position must be finite');
     }
-    maxAbsCoord = Math.max(maxAbsCoord, Math.abs(ring.opaque.minX), Math.abs(ring.opaque.maxX));
+    maxAbsCoord32 = Math.max(maxAbsCoord32, Math.abs(ring.opaque.minX), Math.abs(ring.opaque.maxX));
   }
 
-  assert.ok(totalDrawCalls <= 6, `Expected <= 6 draw calls for all 4,144 distant chunks, got ${totalDrawCalls}`);
-  assert.ok(maxAbsCoord >= 32 * CHUNK_SIZE, 'Outer LOD ring must reach full 32 chunks (>= 512 blocks)');
+  assert.ok(drawCalls32 <= 6, `Expected <= 6 draw calls for 32-chunk LOD, got ${drawCalls32}`);
+  assert.ok(maxAbsCoord32 >= 32 * CHUNK_SIZE, '32-chunk LOD ring must reach >= 512 blocks');
+
+  // Full 512-chunk Ultra-Horizon with nearDetailRadius=12 -> 5 concentric rings reaching >= 8,192 blocks!
+  const plan512 = computeLodRingPlan(512, 12);
+  assert.equal(plan512.length, 5);
+  assert.equal(plan512[plan512.length - 1].outerChunks, 512);
+  assert.equal(plan512[plan512.length - 1].cellBlocks, 128);
+
+  let drawCalls512 = 0;
+  let maxAbsCoord512 = 0;
+  for (const spec of plan512) {
+    const ring = buildLodRingBuffers(world, 0, 0, spec, { circularInnerMask: true });
+    assert.ok(ring.cellCount > 0, `512-chunk ring ${spec.ringIndex} must sample cells`);
+    assert.ok(ring.opaque !== null && ring.opaque.vertexCount > 0, `512-chunk ring ${spec.ringIndex} must emit opaque geometry`);
+    drawCalls512 += (ring.opaque ? 1 : 0) + (ring.water ? 1 : 0);
+    const pos = ring.opaque.positions;
+    for (let i = 0; i < pos.length; i += 27) {
+      assert.ok(Number.isFinite(pos[i]), '512-chunk LOD vertex must be finite');
+    }
+    maxAbsCoord512 = Math.max(maxAbsCoord512, Math.abs(ring.opaque.minX), Math.abs(ring.opaque.maxX));
+  }
+
+  assert.ok(drawCalls512 <= 10, `Expected <= 10 draw calls for 512-chunk Ultra-Horizon, got ${drawCalls512}`);
+  assert.ok(maxAbsCoord512 >= 512 * CHUNK_SIZE, `Outer 512-chunk ring must reach >= 8,192 blocks, got ${maxAbsCoord512}`);
 });
 
 test('compression selects Brotli over Gzip, respects q=0, and skips incompressible types', () => {

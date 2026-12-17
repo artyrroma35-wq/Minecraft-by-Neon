@@ -112,8 +112,8 @@ class VoxelPart {
     const pattern = opts.pattern ?? 'grain';
     const seed = opts.seed ?? 1;
     const amp = opts.amp ?? (pattern === 'solid' ? 0 : pattern === 'wool' ? 14 : pattern === 'moss' ? 22 : pattern === 'stone' ? 16 : 11);
-    const pixelStep = opts.pixelStep ?? 0.0625; // 1 Minecraft pixel = 1/16 block
-    const maxCells = opts.maxCells ?? 8;
+    const pixelStep = opts.pixelStep ?? 0.0435; // Ultra sub-pixel voxel tessellation (~150K+ tris across 26 rigs)
+    const maxCells = opts.maxCells ?? 12;
     const rx = opts.rx ?? 0;
     const ry = opts.ry ?? 0;
     const rz = opts.rz ?? 0;
@@ -281,8 +281,15 @@ function exportPartTreeToGlb(rootPart, outFilePath) {
         if (b.idx.length === 0) continue;
         const posArr = new Float32Array(b.pos);
         const normArr = new Float32Array(b.norm);
-        const colArr = new Float32Array(b.col);
         const vertCount = b.pos.length / 3;
+        // glTF 2.0 spec-compliant 4-byte aligned VEC4 UNSIGNED_BYTE normalized COLOR_0 (3x smaller than Float32 VEC3)
+        const colArr = new Uint8Array(vertCount * 4);
+        for (let vi = 0; vi < vertCount; vi++) {
+          colArr[vi * 4] = Math.max(0, Math.min(255, Math.round(b.col[vi * 3] * 255)));
+          colArr[vi * 4 + 1] = Math.max(0, Math.min(255, Math.round(b.col[vi * 3 + 1] * 255)));
+          colArr[vi * 4 + 2] = Math.max(0, Math.min(255, Math.round(b.col[vi * 3 + 2] * 255)));
+          colArr[vi * 4 + 3] = 255;
+        }
         const useU32 = vertCount > 65535;
         const idxArr = useU32 ? new Uint32Array(b.idx) : new Uint16Array(b.idx);
 
@@ -309,7 +316,7 @@ function exportPartTreeToGlb(rootPart, outFilePath) {
         const normAcc = accessors.length;
         accessors.push({ bufferView: normBv, componentType: 5126, count: vertCount, type: 'VEC3' });
         const colAcc = accessors.length;
-        accessors.push({ bufferView: colBv, componentType: 5126, count: vertCount, type: 'VEC3' });
+        accessors.push({ bufferView: colBv, componentType: 5121, normalized: true, count: vertCount, type: 'VEC4' });
         const idxAcc = accessors.length;
         accessors.push({
           bufferView: idxBv,

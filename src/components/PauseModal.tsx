@@ -9,6 +9,7 @@ import {
   getDifficultyConfig,
 } from '../game/difficulty';
 import { GraphicsQuality } from '../game/dimensions';
+import { RENDER_DISTANCE_STOPS } from '../game/distantHorizons';
 import { GAME_RULE_ORDER, GAME_RULES_META, type GameRuleId } from '../game/gamerules';
 import { tTime } from '../game/i18n';
 import type { PlayerSettings } from '../game/playerSettings';
@@ -423,12 +424,15 @@ export function PauseModal({
                 </div>
               </div>
 
-              {/* Resource Pack (4K PBR + 3D GLB Models + Lossless FLAC Audio) */}
+              {/* Resource Pack (8K PBR + 150K 3D GLB Models + Lossless FLAC Audio) */}
               <div className="flex flex-col gap-1.5" data-testid="pause-ultra-assets">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-pixel text-[11px] text-[#3b3b3b]">Ресурсы (4K · 3D · FLAC)</span>
-                  <span className="text-[10px] font-mono text-[#4a4a4a]">
-                    {hud.ultraAssets.textures4kResolution} · {hud.ultraAssets.modelsLoaded}/{hud.ultraAssets.modelsTotal} 3D · {hud.ultraAssets.flacLoaded}/{hud.ultraAssets.flacTotal} FLAC
+                  <span className="font-pixel text-[11px] text-[#3b3b3b]">Ресурсы (8K · 150K 3D · FLAC)</span>
+                  <span className="text-[10px] font-mono text-[#4a4a4a] truncate">
+                    {hud.ultraAssets.textures4kResolution} · {hud.ultraAssets.modelsLoaded}/{hud.ultraAssets.modelsTotal} 3D
+                    {hud.ultraAssets.modelsTriangles > 0
+                      ? ` (${(hud.ultraAssets.modelsTriangles / 1000).toFixed(1)}K tris)`
+                      : ''} · {hud.ultraAssets.flacLoaded}/{hud.ultraAssets.flacTotal} FLAC
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
@@ -439,7 +443,7 @@ export function PauseModal({
                     onClick={() => onToggleUltraAsset?.('enable4kTextures', !hud.ultraAssets.textures4kEnabled)}
                     className={`${hud.ultraAssets.textures4kEnabled ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-1.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
                   >
-                    4K PBR: {hud.ultraAssets.textures4kEnabled ? 'ВКЛ' : 'ВЫКЛ'}
+                    8K PBR: {hud.ultraAssets.textures4kEnabled ? 'ВКЛ' : 'ВЫКЛ'}
                   </button>
                   <button
                     type="button"
@@ -468,7 +472,7 @@ export function PauseModal({
                   <span className="font-pixel text-[11px] text-[#3b3b3b]">Шейдеры</span>
                   <span className="text-[10px] font-medium text-[#4a4a4a]">
                     {hud.shaderMode === 'v2'
-                      ? 'Реализм (4K POM)'
+                      ? 'Реализм (8K POM)'
                       : hud.shaderMode === 'neo'
                         ? 'Кинематограф'
                         : hud.shaderMode === 'vibrant'
@@ -536,32 +540,46 @@ export function PauseModal({
                 </div>
               </div>
 
-              {/* Render Distance */}
+              {/* Render Distance (2..32 Pure Honest + 48..512 Ultra-Horizon) */}
               <div className="flex flex-col gap-1.5 pt-1 border-t border-[#8a8a8a]/50">
-                <div className="flex items-center justify-between gap-3">
-                  <label htmlFor="render-dist" className="font-pixel text-[11px] text-[#3b3b3b]">
-                    Дальность: {hud.renderDistance} чанк.
-                  </label>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-col min-w-0">
+                    <label htmlFor="render-dist" className="font-pixel text-[11px] text-[#3b3b3b]">
+                      Дальность: {hud.renderDistance} чанк.
+                    </label>
+                    <span className="text-[10px] font-mono text-[#4a4a4a]" data-testid="render-dist-mode">
+                      {hud.renderDistance > 32
+                        ? `${((hud.renderDistance * 16) / 1000).toFixed(1)} км · Ultra-Horizon 512`
+                        : `${hud.renderDistance * 16} м · 100% чистые`}
+                    </span>
+                  </div>
                   <input
                     id="render-dist"
+                    data-testid="render-dist-slider"
                     type="range"
-                    min={2}
-                    max={32}
+                    min={0}
+                    max={RENDER_DISTANCE_STOPS.length - 1}
                     step={1}
-                    value={hud.renderDistance}
-                    onChange={(e) => onChangeRenderDistance(Number(e.target.value))}
+                    value={Math.max(
+                      0,
+                      RENDER_DISTANCE_STOPS.findIndex((s) => s >= hud.renderDistance),
+                    )}
+                    onChange={(e) => {
+                      const stop = RENDER_DISTANCE_STOPS[Number(e.target.value)] ?? 512;
+                      onChangeRenderDistance(stop);
+                    }}
                     className="w-36 accent-[#4c8c38] cursor-pointer"
                   />
                 </div>
-                <div className="grid grid-cols-4 gap-1.5" data-testid="render-distance-presets">
-                  {([4, 12, 20, 32] as const).map((chunks) => (
+                <div className="grid grid-cols-6 gap-1" data-testid="render-distance-presets">
+                  {([4, 12, 32, 128, 256, 512] as const).map((chunks) => (
                     <button
                       key={chunks}
                       type="button"
                       onClick={() => onChangeRenderDistance(chunks)}
                       aria-pressed={hud.renderDistance === chunks}
                       data-testid={`render-dist-${chunks}`}
-                      className={`${hud.renderDistance === chunks ? 'mc-btn-primary' : 'mc-btn'} py-1 font-pixel text-[10px] cursor-pointer`}
+                      className={`${hud.renderDistance === chunks ? 'mc-btn-primary' : 'mc-btn'} py-1 px-0.5 font-pixel text-[9px] sm:text-[10px] cursor-pointer whitespace-nowrap`}
                     >
                       {chunks} ч.
                     </button>
@@ -726,7 +744,7 @@ export function PauseModal({
                       aria-pressed={hud.sound2Enabled}
                       onClick={() => onToggleSound2?.(!hud.sound2Enabled)}
                       className={`${hud.sound2Enabled ? 'mc-btn-primary' : 'mc-btn'} py-1 px-2 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
-                      title="Звук 2.0: 3D HRTF, трассировка стен, реверберация пещер/комнат, мастеринг"
+                      title="Звук 2.0 v1 Beta: 24-bit/192 кГц, 7.1 Discrete/HRTF + LFE саббас, 192 кГц реверберация пещер, 32f 655 кГц Rust DSP"
                     >
                       Звук 2.0: {hud.sound2Enabled ? 'ВКЛ' : 'ВЫКЛ'}
                     </button>
@@ -739,6 +757,12 @@ export function PauseModal({
                     </button>
                   </div>
                 </div>
+                <span
+                  className="text-[10px] font-mono text-[#2e5a23] leading-tight"
+                  data-testid="audio-quality-label"
+                >
+                  v1 Beta: {hud.audioQualityLabel}
+                </span>
                 <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
                   {(
                     [

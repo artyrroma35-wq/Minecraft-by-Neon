@@ -72,11 +72,6 @@ export default defineConfig(({mode}) => {
                 priority: 30,
               },
               {
-                name: 'vendor-icons',
-                test: /node_modules[\\/]lucide-react[\\/]/,
-                priority: 25,
-              },
-              {
                 name: 'game-textures',
                 test: /src[\\/](engine[\\/]textures|game[\\/]texturePipeline)\.ts$/,
                 priority: 20,

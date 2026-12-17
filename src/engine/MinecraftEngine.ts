@@ -37,7 +37,7 @@ import {
   stepPlayerPhysics,
 } from '../game/physics';
 import { raycastVoxel, raycastVoxelInto, VoxelHit } from '../game/raycast';
-import { onRustCanaryReady } from '../services/rustCanaryWasm';
+import { getRustCanaryKernel, onRustCanaryReady } from '../services/rustCanaryWasm';
 import {
   blockOffsetToLatLng,
   buildGeoAerialTourStops,
@@ -63,6 +63,7 @@ import {
   computeWorkerStreamingCaps,
   forEachConcentricCircularChunk,
   isChunkInCircularRadius,
+  isUltraHorizonDistance,
   resolveHonestNearRadius,
 } from '../game/chunkStreaming';
 import { AudioChannel, AudioSettings, getMovementSfxKind } from '../game/audioMixer';
@@ -282,7 +283,7 @@ import { createPlayerAvatarRig, PlayerAvatarRig } from './playerAvatar';
 import { ShaderPostPipeline } from './postProcessing';
 import { SkySystem, WeatherType } from './sky';
 import {
-  applyAtlas4KPbrMode,
+  applyAtlas8KPbrMode,
   type AtlasBundle,
   createBlockAtlasTextures,
   createCrackTextures,
@@ -457,6 +458,7 @@ export interface HudSnapshot {
   audioSettings: AudioSettings;
   sound2Enabled: boolean;
   acousticZoneLabel: string;
+  audioQualityLabel: string;
   playerSettings: PlayerSettings;
   renderDistance: number;
   toastMessage: string | null;
@@ -514,26 +516,29 @@ const _eyeOriginScratch = new THREE.Vector3();
 const _sunDirScratch = new THREE.Vector3();
 const _sunProjScratch = new THREE.Vector3();
 
-function detectSoftwareGl(): boolean {
+function detectGpuCapabilities(): { isSoftwareGl: boolean; maxTextureSize: number } {
   try {
     const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
+    if (!gl) return { isSoftwareGl: true, maxTextureSize: 4096 };
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param));
+    const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096;
     gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    return {
+      isSoftwareGl: /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu),
+      maxTextureSize: maxTex,
+    };
   } catch {
-    return true;
+    return { isSoftwareGl: true, maxTextureSize: 4096 };
   }
 }
-
-
 
 export class MinecraftEngine {
   private readonly container: HTMLElement;
   private readonly onHudUpdate: (snapshot: HudSnapshot) => void;
   private readonly isSoftwareGl: boolean;
+  private gpuMaxTextureSize: number;
   private readonly renderer: THREE.WebGPURenderer;
   private rendererReady = false;
   private backendInfo: RenderBackendInfo;
@@ -891,7 +896,9 @@ export class MinecraftEngine {
   constructor(container: HTMLElement, onHudUpdate: (snapshot: HudSnapshot) => void, initialSeed = 'MINECRAFT-42') {
     this.container = container;
     this.onHudUpdate = onHudUpdate;
-    this.isSoftwareGl = detectSoftwareGl();
+    const gpuCaps = detectGpuCapabilities();
+    this.isSoftwareGl = gpuCaps.isSoftwareGl;
+    this.gpuMaxTextureSize = gpuCaps.maxTextureSize;
     this.backendInfo = resolveRenderBackendInfo({
       isWebGPUBackend: false,
       isSoftware: this.isSoftwareGl,
@@ -962,8 +969,8 @@ export class MinecraftEngine {
     this.projectileSystem = new ProjectileSystem(this.scene);
     this.vehicleSystem = new VehicleSystem(this.scene);
 
-    // Procedural Faithful-32+ 512x512 pixel-art texture atlas + async 4096x4096 Poly Haven 4K PBR upgrade
-    const atlas = createBlockAtlasTextures(this.isSoftwareGl ? 2 : 8);
+    // Procedural Faithful-32+ 512x512 pixel-art texture atlas + async 8192x8192 Poly Haven 8K PBR+POM upgrade
+    const atlas = createBlockAtlasTextures(this.isSoftwareGl ? 2 : 16);
     this.atlasBundle = atlas;
     this.atlasColorTexture = atlas.colorTexture;
     this.atlasBumpTexture = atlas.bumpTexture;
@@ -1169,10 +1176,27 @@ export class MinecraftEngine {
       const backend = this.renderer.backend as unknown as {
         isWebGPUBackend?: boolean;
         adapter?: { info?: { vendor?: string; architecture?: string; description?: string; device?: string } };
-        device?: { lost?: Promise<{ reason?: string; message?: string }> };
+        device?: {
+          limits?: { maxTextureDimension2D?: number };
+          lost?: Promise<{ reason?: string; message?: string }>;
+        };
+        gl?: WebGL2RenderingContext;
       } | null;
 
       const isWebGPU = Boolean(backend?.isWebGPUBackend);
+      const webgpuMaxTex = backend?.device?.limits?.maxTextureDimension2D;
+      if (isWebGPU && typeof webgpuMaxTex === 'number' && webgpuMaxTex > 0) {
+        this.gpuMaxTextureSize = webgpuMaxTex;
+      } else if (!isWebGPU && backend?.gl) {
+        try {
+          const glMaxTex = Number(backend.gl.getParameter(backend.gl.MAX_TEXTURE_SIZE));
+          if (Number.isFinite(glMaxTex) && glMaxTex > 0) {
+            this.gpuMaxTextureSize = glMaxTex;
+          }
+        } catch {
+          // Keep pre-probed WebGL2 limit
+        }
+      }
       const aInfo = backend?.adapter?.info;
       const adapterDescription = aInfo
         ? [aInfo.vendor, aInfo.device || aInfo.description || aInfo.architecture].filter(Boolean).join(' ').trim()
@@ -1240,8 +1264,18 @@ export class MinecraftEngine {
       isSoftwareGl: this.isSoftwareGl,
     });
     this.activeNearRadius = nearR;
-    // 100% pure honest chunks at every render distance (2..32) -> zero LOD rings!
-    this.sky.setFogDistance(this.renderDistance, nearR, false);
+    const hasLod = isUltraHorizonDistance(this.renderDistance);
+    this.sky.setFogDistance(this.renderDistance, nearR, hasLod);
+    // Scale camera far plane dynamically for 512-chunk Ultra-Horizon (up to ~9.7 km) while keeping near precision tight
+    const targetFar = hasLod
+      ? Math.max(760, Math.ceil(this.renderDistance * CHUNK_SIZE * 1.18))
+      : 760;
+    const targetNear = this.renderDistance > 64 ? 0.16 : 0.08;
+    if (this.camera && (this.camera.far !== targetFar || this.camera.near !== targetNear)) {
+      this.camera.near = targetNear;
+      this.camera.far = targetFar;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private registerPerfHook(): void {
@@ -1278,6 +1312,8 @@ export class MinecraftEngine {
           sound2Enabled: this.sound.isSound2Enabled(),
           acousticZone: this.cachedAcousticProfile.zone,
           acousticZoneLabel: this.cachedAcousticProfile.labelRu,
+          audioQualityLabel: this.sound.getAudioQualitySpec().badgeLabel,
+          audioQualitySpec: this.sound.getAudioQualitySpec(),
         };
       },
     };
@@ -1293,6 +1329,7 @@ export class MinecraftEngine {
       modelsEnabled: m.enabled,
       modelsLoaded: m.loaded,
       modelsTotal: m.total,
+      modelsTriangles: m.triangles,
       flacEnabled: f.enabled,
       flacLoaded: f.loaded,
       flacTotal: f.total,
@@ -1315,11 +1352,21 @@ export class MinecraftEngine {
     }
   }
 
-  private async apply4kTexturesAsync(enabled: boolean): Promise<void> {
-    const res = await applyAtlas4KPbrMode(this.atlasBundle, enabled);
+  private async apply4kTexturesAsync(enabled: boolean, notify = false): Promise<void> {
+    const res = await applyAtlas8KPbrMode(this.atlasBundle, enabled, {
+      maxTextureSize: this.gpuMaxTextureSize,
+      isSoftwareGl: this.isSoftwareGl,
+    });
     if (this.disposed) return;
     this.textures4kReady = res.active;
     this.textures4kResolution = res.resolution;
+    if (notify) {
+      this.showToast(
+        enabled && res.active
+          ? `Включены 8K PBR текстуры (${res.resolution})`
+          : 'Включены классические текстуры 32px',
+      );
+    }
     this.emitHud(true);
   }
 
@@ -1333,8 +1380,7 @@ export class MinecraftEngine {
       // ignore storage errors
     }
     if (key === 'enable4kTextures') {
-      void this.apply4kTexturesAsync(value);
-      this.showToast(value ? 'Включены 4K PBR текстуры (4096×4096)' : 'Включены классические текстуры 32px');
+      void this.apply4kTexturesAsync(value, true);
     } else if (key === 'enableUltraModels') {
       this.ultraModels.setEnabled(value);
       this.mobs.syncVoxelModels();
@@ -1458,8 +1504,10 @@ export class MinecraftEngine {
       this.attachBuiltChunkMeshes(job.cx, job.cz, hydrateChunkMeshes(job.meshes));
     }
 
-    // 100% pure honest chunks: never render low-res LOD rings!
-    if (this.distantHorizons.getStats().ringCount > 0) {
+    // Pure honest chunks for 2..32 (0 LOD rings); seamless 512-chunk Ultra-Horizon LOD rings above 32!
+    if (isUltraHorizonDistance(this.renderDistance)) {
+      this.distantHorizons.update(this.world, pcx, pcz, this.renderDistance, nearR);
+    } else if (this.distantHorizons.getStats().ringCount > 0) {
       this.distantHorizons.clear();
     }
 
@@ -2953,7 +3001,7 @@ export class MinecraftEngine {
     if (notify) {
       const label =
         mode === 'v2'
-          ? 'Графика V2 (4K POM + WebGPU) ВКЛ'
+          ? 'Графика V2 (8K POM + WebGPU) ВКЛ'
           : mode === 'neo'
             ? 'Шейдеры Neo 2.0 ВКЛ'
             : mode === 'vibrant'
@@ -3036,7 +3084,8 @@ export class MinecraftEngine {
   setRenderDistance(chunks: number): void {
     this.renderDistance = Math.max(MIN_RENDER_DISTANCE, Math.min(MAX_RENDER_DISTANCE, Math.round(chunks)));
     this.chunksFullyStreamed = false;
-    this.lastStreamChunkX = 999999; // Force boundary eviction & Distant Horizons ring replan
+    this.lastStreamChunkX = 999999; // Force boundary eviction & Ultra-Horizon Distant Horizons ring replan
+    getRustCanaryKernel()?.setRenderDistance(this.renderDistance);
     this.syncFogDistance();
     this.emitHud(true);
   }
@@ -6595,6 +6644,7 @@ export class MinecraftEngine {
       audioSettings: this.sound.getSettings(),
       sound2Enabled: this.sound.isSound2Enabled(),
       acousticZoneLabel: this.cachedAcousticProfile.labelRu,
+      audioQualityLabel: this.sound.getAudioQualitySpec().badgeLabel,
       playerSettings: { ...this.playerSettings },
       renderDistance: this.renderDistance,
       toastMessage: this.toastMessage,

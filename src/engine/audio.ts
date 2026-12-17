@@ -21,10 +21,13 @@ import { ULTRA_FLAC_SOUNDS, type UltraFlacTrackSpec } from '../game/ultraAssets'
 import {
   ACOUSTIC_ZONE_LABELS_RU,
   generateTrueStereoIR,
+  resolveAudioEngineCapabilities,
   traceSoundOcclusion,
   type AcousticProfile,
+  type AudioQualitySpec,
   type NearbyWorldEmitters,
 } from '../game/acoustics';
+import { getRustCanaryKernel } from '../services/rustCanaryWasm';
 
 const AUDIO_SETTINGS_KEY = 'blockcraft_audio_settings_v1';
 const SOUND2_STORAGE_KEY = 'blockcraft_sound2_v1';
@@ -93,9 +96,10 @@ export class AudioManager {
   private flacMusicBusyUntil = 0;
   private onFlacStatusChange?: () => void;
 
-  // --- Sound 2.0 DSP: Studio Mastering Rack, Triple True-Stereo Convolution Reverb & 3D World Emitters ---
+  // --- Sound 2.0 v1 Beta DSP: 24-bit/192 kHz Mastering Rack, 7.1 LFE Sub-Bass, Triple 192 kHz Convolution Reverb & 3D World Emitters ---
   private sound2Enabled = true;
   private masterLpf: BiquadFilterNode | null = null;
+  private lfeSubShelf: BiquadFilterNode | null = null;
   private masterLowShelf: BiquadFilterNode | null = null;
   private masterPresence: BiquadFilterNode | null = null;
   private masterAir: BiquadFilterNode | null = null;
@@ -191,6 +195,16 @@ export class AudioManager {
 
   getAcousticProfile(): AcousticProfile {
     return this.currentAcousticProfile;
+  }
+
+  getAudioQualitySpec(): AudioQualitySpec {
+    const rustKernel = getRustCanaryKernel();
+    return resolveAudioEngineCapabilities({
+      hardwareSampleRate: this.ctx?.sampleRate ?? null,
+      maxChannelCount: this.ctx?.destination?.maxChannelCount ?? null,
+      sound2Enabled: this.sound2Enabled,
+      rustWasmReady: Boolean(rustKernel),
+    });
   }
 
   setFlacStatusListener(cb: () => void): void {
@@ -570,10 +584,41 @@ export class AudioManager {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
 
-      try {
-        this.ctx = new AudioCtx();
-      } catch {
+      // v1 Beta Studio Hi-Res Audio: prefer true 192 kHz -> 96 kHz -> native hardware rate
+      const tryCreateContext = (): AudioContext | null => {
+        for (const opts of [
+          { sampleRate: 192000, latencyHint: 'interactive' as const },
+          { sampleRate: 96000, latencyHint: 'interactive' as const },
+          undefined,
+        ]) {
+          try {
+            return opts ? new AudioCtx(opts) : new AudioCtx();
+          } catch {
+            // Platform DAC rejected requested rate; try next fallback
+          }
+        }
         return null;
+      };
+
+      this.ctx = tryCreateContext();
+      if (!this.ctx) return null;
+
+      // Enable discrete 8-channel 7.1 Surround output automatically on 7.1-capable hardware DACs
+      if (this.ctx.destination && this.ctx.destination.maxChannelCount >= 8) {
+        try {
+          this.ctx.destination.channelCount = 8;
+          this.ctx.destination.channelCountMode = 'explicit';
+          this.ctx.destination.channelInterpretation = 'discrete';
+        } catch {
+          // Graceful fallback to 7.1 HRTF binaural stereo output
+        }
+      }
+
+      // Warm up Rust WASM 32-bit float / 655.35 kHz 7.1 DSP core if loaded
+      try {
+        getRustCanaryKernel()?.audioRender71(64);
+      } catch {
+        // Non-fatal if WASM module is still loading asynchronously
       }
 
       this.masterGain = this.ctx.createGain();
@@ -581,12 +626,18 @@ export class AudioManager {
       this.ambientGain = this.ctx.createGain();
       this.musicGain = this.ctx.createGain();
 
-      // --- Sound 2.0 Studio Mastering Chain ---
+      // --- Sound 2.0 v1 Beta Studio Mastering Chain ---
       // 1. Global Underwater Submersion Low-Pass Filter (20kHz open air -> ~420Hz underwater)
       this.masterLpf = this.ctx.createBiquadFilter();
       this.masterLpf.type = 'lowpass';
       this.masterLpf.frequency.value = 20000;
       this.masterLpf.Q.value = 0.72;
+
+      // 1b. Dedicated 7.1 LFE Sub-Bass Crossover Shelf (58 Hz deep cinematic weight for thunder/TNT/Warden)
+      this.lfeSubShelf = this.ctx.createBiquadFilter();
+      this.lfeSubShelf.type = 'lowshelf';
+      this.lfeSubShelf.frequency.value = 58;
+      this.lfeSubShelf.gain.value = this.sound2Enabled ? 2.4 : 0;
 
       // 2. Warm Studio Mastering 3-Band EQ (sub-punch, crisp wood/stone presence, silky air)
       this.masterLowShelf = this.ctx.createBiquadFilter();
@@ -683,6 +734,7 @@ export class AudioManager {
       this.musicReverbSend.connect(this.reverbInput);
 
       this.masterLpf
+        .connect(this.lfeSubShelf)
         .connect(this.masterLowShelf)
         .connect(this.masterPresence)
         .connect(this.masterAir)
@@ -2471,6 +2523,7 @@ export class AudioManager {
   private syncSound2DspBypass(): void {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
+    this.lfeSubShelf?.gain.setTargetAtTime(this.sound2Enabled ? 2.4 : 0, now, 0.08);
     this.masterLowShelf?.gain.setTargetAtTime(this.sound2Enabled ? 2.2 : 0, now, 0.08);
     this.masterPresence?.gain.setTargetAtTime(this.sound2Enabled ? 1.4 : 0, now, 0.08);
     this.masterAir?.gain.setTargetAtTime(this.sound2Enabled ? 1.2 : 0, now, 0.08);

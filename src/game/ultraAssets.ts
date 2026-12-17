@@ -11,6 +11,7 @@ export interface UltraAssetStatus {
   modelsEnabled: boolean;
   modelsLoaded: number;
   modelsTotal: number;
+  modelsTriangles: number;
   flacEnabled: boolean;
   flacLoaded: number;
   flacTotal: number;
@@ -128,13 +129,64 @@ export const DEFAULT_ULTRA_ASSET_PREFS: UltraAssetPrefs = {
   enableFlacAudio: true,
 };
 
-export const ULTRA_4K_ATLAS_URLS = {
-  diffuse: '/assets/textures/4k/atlas_4k_diffuse.webp',
-  normal: '/assets/textures/4k/atlas_4k_normal.webp',
-  arm: '/assets/textures/4k/atlas_4k_arm.webp',
-  height: '/assets/textures/4k/atlas_4k_height.webp',
-  manifest: '/assets/textures/4k/manifest.json',
+export const ULTRA_8K_ATLAS_URLS = {
+  diffuse: '/assets/textures/8k/atlas_8k_diffuse.webp',
+  normal: '/assets/textures/8k/atlas_8k_normal.webp',
+  arm: '/assets/textures/8k/atlas_8k_arm.webp',
+  height: '/assets/textures/8k/atlas_8k_height.webp',
+  manifest: '/assets/textures/8k/manifest.json',
 } as const;
+
+/** Backwards-compatible alias pointing to the 8K PBR+POM atlas pack. */
+export const ULTRA_4K_ATLAS_URLS = ULTRA_8K_ATLAS_URLS;
+
+export interface PbrAtlasSizeRequest {
+  sourceWidth: number;
+  gpuMaxTextureSize: number;
+  isSoftwareGl: boolean;
+}
+
+export interface ResolvedPbrAtlasSize {
+  targetSize: number;
+  tierLabel: '8K' | '4K' | '2K';
+  cappedByGpu: boolean;
+  resolutionLabel: string;
+}
+
+/**
+ * Negotiates the safest high-resolution PBR atlas upload size (8192 -> 4096 -> 2048)
+ * based on source atlas dimensions, GPU max texture dimension, and software WebGL fallback.
+ */
+export function resolveTargetPbrAtlasSize(req: PbrAtlasSizeRequest): ResolvedPbrAtlasSize {
+  const src = Math.max(2048, Math.min(8192, Math.floor(req.sourceWidth || 8192)));
+  const rawCap =
+    Number.isFinite(req.gpuMaxTextureSize) && req.gpuMaxTextureSize > 0
+      ? Math.floor(req.gpuMaxTextureSize)
+      : 4096;
+  // Software WebGL (SwiftShader/llvmpipe) allocates uncompressed textures in CPU RAM; cap at 4096.
+  const effectiveCap = req.isSoftwareGl ? Math.min(rawCap, 4096) : Math.min(rawCap, 8192);
+
+  let targetSize = 2048;
+  if (src >= 8192 && effectiveCap >= 8192) {
+    targetSize = 8192;
+  } else if (src >= 4096 && effectiveCap >= 4096) {
+    targetSize = 4096;
+  }
+
+  const tierLabel: '8K' | '4K' | '2K' =
+    targetSize >= 8192 ? '8K' : targetSize >= 4096 ? '4K' : '2K';
+  const cappedByGpu = targetSize < src;
+  const resolutionLabel =
+    targetSize >= 8192
+      ? '8192×8192 (8K)'
+      : req.isSoftwareGl
+        ? `${targetSize}×${targetSize} (SW)`
+        : cappedByGpu
+          ? `${targetSize}×${targetSize} (GPU)`
+          : `${targetSize}×${targetSize}`;
+
+  return { targetSize, tierLabel, cappedByGpu, resolutionLabel };
+}
 
 /**
  * 26 Blender-compatible binary glTF 2.0 (.glb) 100%-authentic Minecraft cubic models:

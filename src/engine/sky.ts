@@ -247,6 +247,7 @@ export class SkySystem {
     this.skyDomeMat = new THREE.MeshBasicNodeMaterial({
       side: THREE.BackSide,
       depthWrite: false,
+      depthTest: false,
       fog: false,
     });
 
@@ -304,6 +305,7 @@ export class SkySystem {
       color: 0xfff7d0,
       fog: false,
       depthWrite: false,
+      depthTest: false,
       toneMapped: false,
       side: THREE.DoubleSide,
     });
@@ -315,6 +317,7 @@ export class SkySystem {
     const haloMat = new THREE.MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: false,
+      depthTest: false,
       fog: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
@@ -335,6 +338,7 @@ export class SkySystem {
       color: 0xe6eeff,
       fog: false,
       depthWrite: false,
+      depthTest: false,
       side: THREE.DoubleSide,
     });
     this.moonMesh = new THREE.Mesh(moonGeo, moonMat);
@@ -370,8 +374,10 @@ export class SkySystem {
       opacity: 0,
       fog: false,
       depthWrite: false,
+      depthTest: false,
     });
     this.stars = new THREE.Points(starGeo, starMat);
+    this.stars.renderOrder = -1;
     this.group.add(this.stars);
 
     // Directional-Lit 3D Blocky Minecraft Clouds (4-block extruded slabs, sunset sunlit rims, smooth horizon fade)

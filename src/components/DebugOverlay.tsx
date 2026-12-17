@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import type { HudSnapshot } from '../engine/MinecraftEngine';
+import { countCircularChunksInRadius } from '../game/chunkStreaming';
 import { computeChunkCoords } from '../game/debugHud';
 import { getDifficultyConfig } from '../game/difficulty';
 import { listNonDefaultGameRules } from '../game/gamerules';
@@ -108,11 +109,15 @@ export const DebugOverlay = memo(function DebugOverlay({
 
   const rightLines: string[] = [
     `${hud.renderBackendLabel} · Качество: ${hud.graphicsQuality.toUpperCase()} · Шейдеры: ${hud.shaderMode} · LUT: ${hud.colorGrade}`,
+    `Текстуры PBR: ${hud.ultraAssets.textures4kResolution} · 3D GLB: ${hud.ultraAssets.modelsLoaded}/${hud.ultraAssets.modelsTotal}${hud.ultraAssets.modelsTriangles > 0 ? ` (${(hud.ultraAssets.modelsTriangles / 1000).toFixed(1)}K tris)` : ''} · FLAC: ${hud.ultraAssets.flacLoaded}/${hud.ultraAssets.flacTotal}`,
+    `Звук v1 Beta: ${hud.audioQualityLabel} · ${hud.acousticZoneLabel}`,
     perf
       ? `Draw Calls: ${perf.drawCalls} · Треугольники: ${perf.triangles.toLocaleString('ru-RU')}`
       : 'Draw Calls: —',
     perf
-      ? `Чанки: ${perf.nearChunks} · Дальность: ${perf.renderDistance} (100% чистые)`
+      ? perf.lodRings > 0
+        ? `Чанки: ${perf.nearChunks} + ${perf.lodRings} LOD · Горизонт: ${perf.renderDistance} ч. (${((perf.renderDistance * 16) / 1000).toFixed(1)} км · ${countCircularChunksInRadius(perf.renderDistance).toLocaleString('ru-RU')} ч.)`
+        : `Чанки: ${perf.nearChunks} · Дальность: ${perf.renderDistance} (100% чистые)`
       : `Дальность прорисовки: ${hud.renderDistance}`,
     perf
       ? `Web Workers: ${perf.workerPoolSize} · В работе: ${perf.workerPending} · Очередь: ${perf.workerQueued}`

@@ -3,7 +3,15 @@ import { CHUNK_SIZE, NETHER_LAVA_LEVEL, SEA_LEVEL, type BiomeType } from './worl
 import type { WorldPresetId } from './worldPresets';
 
 export const MIN_RENDER_DISTANCE = 2;
-export const MAX_RENDER_DISTANCE = 32;
+/** Maximum 100% pure full-detail honest voxel chunk radius (0 LOD rings). */
+export const HONEST_MAX_RENDER_DISTANCE = 32;
+/** Maximum v1 Beta Ultra-Horizon radius (512 chunks = 8,192 blocks / ~824K circular chunks). */
+export const MAX_RENDER_DISTANCE = 512;
+
+/** Clean non-linear UI slider stops spanning classic honest (2..32) and Ultra-Horizon (48..512). */
+export const RENDER_DISTANCE_STOPS = [
+  2, 4, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512,
+] as const;
 
 export interface LodRingSpec {
   /** Ring index (0 = mid detail, 1 = far detail, 2 = epic horizon). */
@@ -47,9 +55,10 @@ export interface LodRingBufferData {
 
 /**
  * Pure Distant Horizons LOD ring planner.
- * Keeps full-detail voxel meshing strictly bounded to `nearDetailRadius` (<= 4 chunks = 81 chunks),
- * while projecting terrain, biomes, mountains, forests & oceans seamlessly out to 32 chunks (512m!)
- * in at most 3 merged super-chunk rings (<= 6 GPU draw calls total for 4,100+ distant chunks!).
+ * Keeps full-detail voxel meshing strictly bounded to `nearDetailRadius`,
+ * while projecting terrain, biomes, mountains, forests & oceans seamlessly out to
+ * 512 chunks (8,192 blocks / ~824K circular chunks) in at most 6 merged super-chunk rings
+ * (<= 12 GPU draw calls total with O(1) ~129x129 grid per outer ring!).
  */
 export function computeLodRingPlan(
   renderDistanceChunks: number,
@@ -65,7 +74,10 @@ export function computeLodRingPlan(
   const tierBreaks: Array<{ maxOuter: number; cellBlocks: number }> = [
     { maxOuter: 10, cellBlocks: 4 },
     { maxOuter: 20, cellBlocks: 8 },
-    { maxOuter: MAX_RENDER_DISTANCE, cellBlocks: 16 },
+    { maxOuter: 48, cellBlocks: 16 },
+    { maxOuter: 128, cellBlocks: 32 },
+    { maxOuter: 256, cellBlocks: 64 },
+    { maxOuter: MAX_RENDER_DISTANCE, cellBlocks: 128 },
   ];
 
   let prevOuter = effectiveNear;
@@ -447,15 +459,20 @@ export function buildLodRingBuffers(
   options?: LodBuildOptions,
 ): LodRingBufferData {
   const step = spec.cellBlocks;
-  const cellsPerChunk = Math.max(1, CHUNK_SIZE / step);
+  const subChunkStep = step <= CHUNK_SIZE;
+  const cellsPerChunk = subChunkStep ? Math.max(1, Math.floor(CHUNK_SIZE / step)) : 0;
   const gridChunks = spec.outerChunks * 2 + 1;
-  const gridSide = gridChunks * cellsPerChunk;
+  const gridSide = subChunkStep
+    ? gridChunks * cellsPerChunk
+    : Math.ceil((gridChunks * CHUNK_SIZE) / step) + 1;
   const circularMask = Boolean(options?.circularInnerMask);
 
-  // Exact odd-chunk grid [(centerChunk - outer)..(centerChunk + outer)] aligns 100% flush
-  // with full-detail chunks [-nearR..+nearR] on all four sides (zero overlap, zero seam gap).
-  const originX = (centerChunkX - spec.outerChunks) * CHUNK_SIZE;
-  const originZ = (centerChunkZ - spec.outerChunks) * CHUNK_SIZE;
+  // Exact odd-chunk grid [(centerChunk - outer)..(centerChunk + outer)] for sub-chunk rings,
+  // or world-step-snapped grid for multi-chunk Ultra-Horizon super-cells (32/64/128 blocks) so far ridges never swim.
+  const rawOriginX = (centerChunkX - spec.outerChunks) * CHUNK_SIZE;
+  const rawOriginZ = (centerChunkZ - spec.outerChunks) * CHUNK_SIZE;
+  const originX = subChunkStep ? rawOriginX : Math.floor(rawOriginX / step) * step;
+  const originZ = subChunkStep ? rawOriginZ : Math.floor(rawOriginZ / step) * step;
 
   const heights = new Int16Array(gridSide * gridSide);
   const valid = new Uint8Array(gridSide * gridSide);
@@ -473,19 +490,25 @@ export function buildLodRingBuffers(
   const isSuperflat = dim === 'overworld' && preset === 'superflat';
 
   // Circular inner/outer bounds in chunk units when circularInnerMask is enabled:
-  // Ring 0 tucks 0.85 chunk beneath the outer honest chunk rim (depressed -0.22 on Y in skirtMask)
-  // so fast flight never reveals a 1-chunk dotted seam crack and never Z-fights real chunks.
+  // Inner seam tucks slightly beneath the higher-detail ring (depressed in skirtMask)
+  // so fast flight never reveals a dotted seam crack and never Z-fights inner chunks/rings.
   const centerWorldX = (centerChunkX + 0.5) * CHUNK_SIZE;
   const centerWorldZ = (centerChunkZ + 0.5) * CHUNK_SIZE;
+  const cellChunks = step / CHUNK_SIZE;
   const innerChunkThreshold =
-    spec.ringIndex === 0 ? Math.max(0.5, spec.innerChunks - 0.85) : Math.max(0.5, spec.innerChunks - 0.15);
+    spec.ringIndex === 0
+      ? Math.max(0.5, spec.innerChunks - 0.85)
+      : Math.max(0.5, spec.innerChunks - Math.max(0.15, cellChunks * 0.55));
   const innerDistSq = innerChunkThreshold * CHUNK_SIZE * (innerChunkThreshold * CHUNK_SIZE);
-  const skirtOuterSq = (spec.innerChunks + 0.45) * CHUNK_SIZE * ((spec.innerChunks + 0.45) * CHUNK_SIZE);
-  const outerDistSq = (spec.outerChunks + 0.55) * CHUNK_SIZE * ((spec.outerChunks + 0.55) * CHUNK_SIZE);
+  const skirtOuterChunks =
+    spec.ringIndex === 0 ? spec.innerChunks + 0.45 : spec.innerChunks + Math.max(0.35, cellChunks * 0.65);
+  const skirtOuterSq = skirtOuterChunks * CHUNK_SIZE * (skirtOuterChunks * CHUNK_SIZE);
+  const outerPadChunks = Math.max(0.55, cellChunks * 0.55);
+  const outerDistSq = (spec.outerChunks + outerPadChunks) * CHUNK_SIZE * ((spec.outerChunks + outerPadChunks) * CHUNK_SIZE);
 
   // Pass 1: Sample true terrain heights & biomes only for active cells inside the ring annulus
   for (let gz = 0; gz < gridSide; gz++) {
-    const czRel = Math.floor(gz / cellsPerChunk) - spec.outerChunks;
+    const czRel = subChunkStep ? Math.floor(gz / cellsPerChunk) - spec.outerChunks : 0;
     const absCz = czRel < 0 ? -czRel : czRel;
     const rowOff = gz * gridSide;
     const wz = originZ + gz * step;
@@ -493,7 +516,7 @@ export function buildLodRingBuffers(
     const dzWorld = sampleZ - centerWorldZ;
 
     for (let gx = 0; gx < gridSide; gx++) {
-      const cxRel = Math.floor(gx / cellsPerChunk) - spec.outerChunks;
+      const cxRel = subChunkStep ? Math.floor(gx / cellsPerChunk) - spec.outerChunks : 0;
       const absCx = cxRel < 0 ? -cxRel : cxRel;
 
       const wx = originX + gx * step;
@@ -503,12 +526,19 @@ export function buildLodRingBuffers(
         const dxWorld = sampleX - centerWorldX;
         const distSq = dxWorld * dxWorld + dzWorld * dzWorld;
         if (distSq <= innerDistSq || distSq > outerDistSq) continue;
-        if (skirtMask && spec.ringIndex === 0 && distSq < skirtOuterSq) {
+        if (skirtMask && distSq < skirtOuterSq) {
           skirtMask[rowOff + gx] = 1;
         }
-      } else {
+      } else if (subChunkStep) {
         // Exclude inner square [-innerChunks..+innerChunks] already rendered at higher detail
         if (absCx <= spec.innerChunks && absCz <= spec.innerChunks) continue;
+      } else {
+        const absDxChunks = Math.abs(sampleX - centerWorldX) / CHUNK_SIZE;
+        const absDzChunks = Math.abs(sampleZ - centerWorldZ) / CHUNK_SIZE;
+        if (absDxChunks <= spec.innerChunks && absDzChunks <= spec.innerChunks) continue;
+        if (absDxChunks > spec.outerChunks + outerPadChunks || absDzChunks > spec.outerChunks + outerPadChunks) {
+          continue;
+        }
       }
 
       const idx = rowOff + gx;

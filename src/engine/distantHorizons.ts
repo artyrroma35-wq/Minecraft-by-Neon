@@ -164,18 +164,24 @@ export class DistantHorizonsSystem {
     nearDetailRadius: number,
   ): void {
     const currentPreset = world.worldPreset ?? 'default';
-    // Keep atmospheric horizon haze synced to the real honest chunk edge
-    this.uLodFadeStart.value = Math.max(48, (nearDetailRadius - 1.5) * 16);
-    this.uLodFadeEnd.value = Math.max(this.uLodFadeStart.value + 96, renderDistanceChunks * 16);
+    // Keep atmospheric horizon haze synced cleanly from near honest chunks out to 512 chunks (8,192m)
+    const horizonBlocks = renderDistanceChunks * 16;
+    const nearEdgeBlocks = Math.max(48, (nearDetailRadius - 1.5) * 16);
+    this.uLodFadeStart.value = Math.max(nearEdgeBlocks, horizonBlocks * 0.22);
+    this.uLodFadeEnd.value = Math.max(this.uLodFadeStart.value + 96, horizonBlocks * 0.98);
 
+    const movedChunks = Math.max(
+      Math.abs(playerChunkX - this.anchorChunkX),
+      Math.abs(playerChunkZ - this.anchorChunkZ),
+    );
+    const moveThreshold = renderDistanceChunks > 64 ? 2 : 1;
     const needsReplan =
       world.dimension !== this.lastDimension ||
       world.seed !== this.lastSeed ||
       currentPreset !== this.lastPreset ||
       renderDistanceChunks !== this.lastRenderDistance ||
       nearDetailRadius !== this.lastNearRadius ||
-      playerChunkX !== this.anchorChunkX ||
-      playerChunkZ !== this.anchorChunkZ;
+      movedChunks >= moveThreshold;
 
     if (needsReplan) {
       this.lastDimension = world.dimension;

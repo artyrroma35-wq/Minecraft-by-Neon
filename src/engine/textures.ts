@@ -17,7 +17,7 @@ import {
   synthesizeTilePbrPass,
   worleyNoise2D,
 } from '../game/texturePipeline';
-import { ULTRA_4K_ATLAS_URLS } from '../game/ultraAssets';
+import { resolveTargetPbrAtlasSize, ULTRA_8K_ATLAS_URLS } from '../game/ultraAssets';
 
 export { ATLAS_GRID, ATLAS_PX, TILE_PX };
 export type { TileUVRect };
@@ -2815,15 +2815,22 @@ export function createBlockAtlasTextures(
   };
 }
 
-interface Baked4KCanvases {
+interface BakedUltraPbrCanvases {
   colorCanvas: HTMLCanvasElement;
   bumpCanvas: HTMLCanvasElement;
   normalCanvas: HTMLCanvasElement;
   roughnessCanvas: HTMLCanvasElement;
   resolution: string;
+  targetSize: number;
 }
 
-let cached4KCanvasesPromise: Promise<Baked4KCanvases | null> | null = null;
+export interface AtlasPbrOptions {
+  maxTextureSize?: number;
+  isSoftwareGl?: boolean;
+}
+
+let cachedUltraPbrKey = '';
+let cachedUltraPbrPromise: Promise<BakedUltraPbrCanvases | null> | null = null;
 
 function loadImageElement(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -2836,13 +2843,13 @@ function loadImageElement(url: string): Promise<HTMLImageElement> {
   });
 }
 
-const FALLBACK_4K_TILE_INDICES: readonly number[] = [
+const FALLBACK_ULTRA_TILE_INDICES: readonly number[] = [
   0, 1, 2, 3, 4, 5, 8, 9, 11, 17, 21, 22, 23, 24, 25, 26, 38, 39, 40, 42, 43,
   44, 45, 53, 64, 65, 66, 70, 74, 75, 76, 77, 78, 79, 80, 83, 89, 91, 92, 104,
   105,
 ];
 
-function composite4KCanvas(
+function compositeUltraPbrCanvas(
   baseCanvas: HTMLCanvasElement,
   overlayImg: HTMLImageElement,
   size: number,
@@ -2855,11 +2862,14 @@ function composite4KCanvas(
   // 1. Preserve crisp alpha-tested cutouts (tall grass, flowers, leaves, glass, torches) & specialty tiles
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(baseCanvas, 0, 0, size, size);
-  // 2. Blit ONLY the solid 4096x4096 Poly Haven PBR scan tiles listed in manifest.json
-  //    (prevents opaque yuv420p WebP background from overwriting transparent cutout slots!)
-  ctx.imageSmoothingEnabled = true;
+  // 2. Blit ONLY the solid 8K (8192x8192, 512px/tile) Poly Haven PBR scan tiles listed in manifest.json
+  //    (prevents opaque WebP background from overwriting transparent cutout slots!)
   const srcW = overlayImg.naturalWidth || size;
   const srcH = overlayImg.naturalHeight || size;
+  ctx.imageSmoothingEnabled = srcW !== size || srcH !== size;
+  if (ctx.imageSmoothingEnabled && 'imageSmoothingQuality' in ctx) {
+    ctx.imageSmoothingQuality = 'high';
+  }
   const srcTileW = srcW / ATLAS_GRID;
   const srcTileH = srcH / ATLAS_GRID;
   const dstTile = size / ATLAS_GRID;
@@ -2883,66 +2893,87 @@ function composite4KCanvas(
   return out;
 }
 
-async function ensure4KCanvases(
+async function ensureUltraPbrCanvases(
   backups: NonNullable<AtlasBundle['classicBackups']>,
-): Promise<Baked4KCanvases | null> {
-  if (cached4KCanvasesPromise) return cached4KCanvasesPromise;
-  cached4KCanvasesPromise = (async () => {
+  options: AtlasPbrOptions = {},
+): Promise<BakedUltraPbrCanvases | null> {
+  const gpuCap = options.maxTextureSize ?? 8192;
+  const isSw = Boolean(options.isSoftwareGl);
+  const cacheKey = `${gpuCap}:${isSw ? 1 : 0}`;
+  if (cachedUltraPbrPromise && cachedUltraPbrKey === cacheKey) {
+    return cachedUltraPbrPromise;
+  }
+  cachedUltraPbrKey = cacheKey;
+  cachedUltraPbrPromise = (async () => {
     try {
       const [manifestData, diffImg, normImg, armImg, heightImg] = await Promise.all([
-        fetch(ULTRA_4K_ATLAS_URLS.manifest)
+        fetch(ULTRA_8K_ATLAS_URLS.manifest)
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null),
-        loadImageElement(ULTRA_4K_ATLAS_URLS.diffuse),
-        loadImageElement(ULTRA_4K_ATLAS_URLS.normal),
-        loadImageElement(ULTRA_4K_ATLAS_URLS.arm),
-        loadImageElement(ULTRA_4K_ATLAS_URLS.height),
+        loadImageElement(ULTRA_8K_ATLAS_URLS.diffuse),
+        loadImageElement(ULTRA_8K_ATLAS_URLS.normal),
+        loadImageElement(ULTRA_8K_ATLAS_URLS.arm),
+        loadImageElement(ULTRA_8K_ATLAS_URLS.height),
       ]);
       const tileIndices: readonly number[] =
         manifestData && Array.isArray(manifestData.tileIndices) && manifestData.tileIndices.length > 0
           ? manifestData.tileIndices
-          : FALLBACK_4K_TILE_INDICES;
-      const size = Math.max(2048, Math.min(4096, diffImg.naturalWidth || 4096));
+          : FALLBACK_ULTRA_TILE_INDICES;
+      const negotiated = resolveTargetPbrAtlasSize({
+        sourceWidth: diffImg.naturalWidth || 8192,
+        gpuMaxTextureSize: gpuCap,
+        isSoftwareGl: isSw,
+      });
+      const size = negotiated.targetSize;
       return {
-        colorCanvas: composite4KCanvas(backups.colorCanvas, diffImg, size, tileIndices),
-        bumpCanvas: composite4KCanvas(backups.bumpCanvas, heightImg, size, tileIndices),
-        normalCanvas: composite4KCanvas(backups.normalCanvas, normImg, size, tileIndices),
-        roughnessCanvas: composite4KCanvas(backups.roughnessCanvas, armImg, size, tileIndices),
-        resolution: `${size}×${size}`,
+        colorCanvas: compositeUltraPbrCanvas(backups.colorCanvas, diffImg, size, tileIndices),
+        bumpCanvas: compositeUltraPbrCanvas(backups.bumpCanvas, heightImg, size, tileIndices),
+        normalCanvas: compositeUltraPbrCanvas(backups.normalCanvas, normImg, size, tileIndices),
+        roughnessCanvas: compositeUltraPbrCanvas(backups.roughnessCanvas, armImg, size, tileIndices),
+        resolution: negotiated.resolutionLabel,
+        targetSize: size,
       };
     } catch {
-      cached4KCanvasesPromise = null;
+      cachedUltraPbrPromise = null;
+      cachedUltraPbrKey = '';
       return null;
     }
   })();
-  return cached4KCanvasesPromise;
+  return cachedUltraPbrPromise;
 }
 
 /**
- * Seamlessly swaps the active terrain atlas between the downloaded 4096×4096 Poly Haven
- * 4K PBR texture pack (Diffuse + OpenGL Normal + ARM) and the classic 32px procedural pack.
+ * Seamlessly swaps the active terrain atlas between the 8K (8192×8192, 512px/tile) Poly Haven
+ * PBR + POM texture pack (Diffuse + OpenGL Normal + ARM + Height) and the classic 32px procedural pack,
+ * safely respecting GPU maxTextureSize limits.
  */
-export async function applyAtlas4KPbrMode(
+export async function applyAtlas8KPbrMode(
   atlas: AtlasBundle,
   enabled: boolean,
+  options: AtlasPbrOptions = {},
 ): Promise<{ active: boolean; resolution: string }> {
   const backups = atlas.classicBackups;
   if (!backups) {
     return { active: false, resolution: `${ATLAS_PX}×${ATLAS_PX}` };
   }
 
+  const targetAnisotropy = options.isSoftwareGl ? 2 : 16;
+
   const swapTex = (
     tex: THREE.CanvasTexture,
     img: HTMLCanvasElement,
-    use4k: boolean,
+    useUltraPbr: boolean,
+    isColorMap: boolean,
     classicMips: THREE.Texture['mipmaps'],
     magForClassic: THREE.MagnificationTextureFilter,
     minForClassic: THREE.MinificationTextureFilter,
   ) => {
-    // Reallocate GPU texture cleanly when dimensions change (512 <-> 4096)
+    // Reallocate GPU texture cleanly when dimensions change (512 <-> 8192/4096)
     tex.dispose();
     tex.image = img;
-    if (use4k) {
+    tex.colorSpace = isColorMap ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.anisotropy = useUltraPbr ? targetAnisotropy : Math.min(8, targetAnisotropy);
+    if (useUltraPbr) {
       tex.mipmaps = [];
       tex.generateMipmaps = true;
       tex.magFilter = THREE.LinearFilter;
@@ -2962,6 +2993,7 @@ export async function applyAtlas4KPbrMode(
         atlas.colorTexture,
         backups.colorCanvas,
         false,
+        true,
         backups.colorMips,
         THREE.NearestFilter,
         THREE.NearestMipmapLinearFilter,
@@ -2969,6 +3001,7 @@ export async function applyAtlas4KPbrMode(
       swapTex(
         atlas.normalTexture,
         backups.normalCanvas,
+        false,
         false,
         backups.normalMips,
         THREE.NearestFilter,
@@ -2978,6 +3011,7 @@ export async function applyAtlas4KPbrMode(
         atlas.bumpTexture,
         backups.bumpCanvas,
         false,
+        false,
         backups.bumpMips,
         THREE.NearestFilter,
         THREE.LinearMipmapLinearFilter,
@@ -2985,6 +3019,7 @@ export async function applyAtlas4KPbrMode(
       swapTex(
         atlas.roughnessTexture,
         backups.roughnessCanvas,
+        false,
         false,
         backups.roughnessMips,
         THREE.NearestFilter,
@@ -2995,7 +3030,7 @@ export async function applyAtlas4KPbrMode(
     return { active: false, resolution: `${ATLAS_PX}×${ATLAS_PX}` };
   }
 
-  const baked = await ensure4KCanvases(backups);
+  const baked = await ensureUltraPbrCanvases(backups, options);
   if (!baked) {
     return { active: false, resolution: `${ATLAS_PX}×${ATLAS_PX}` };
   }
@@ -3003,6 +3038,7 @@ export async function applyAtlas4KPbrMode(
   swapTex(
     atlas.colorTexture,
     baked.colorCanvas,
+    true,
     true,
     backups.colorMips,
     THREE.NearestFilter,
@@ -3012,6 +3048,7 @@ export async function applyAtlas4KPbrMode(
     atlas.normalTexture,
     baked.normalCanvas,
     true,
+    false,
     backups.normalMips,
     THREE.NearestFilter,
     THREE.LinearMipmapLinearFilter,
@@ -3020,6 +3057,7 @@ export async function applyAtlas4KPbrMode(
     atlas.bumpTexture,
     baked.bumpCanvas,
     true,
+    false,
     backups.bumpMips,
     THREE.NearestFilter,
     THREE.LinearMipmapLinearFilter,
@@ -3028,6 +3066,7 @@ export async function applyAtlas4KPbrMode(
     atlas.roughnessTexture,
     baked.roughnessCanvas,
     true,
+    false,
     backups.roughnessMips,
     THREE.NearestFilter,
     THREE.LinearMipmapLinearFilter,
@@ -3035,6 +3074,9 @@ export async function applyAtlas4KPbrMode(
   atlas.is4kActive = true;
   return { active: true, resolution: baked.resolution };
 }
+
+/** Backwards-compatible export alias for existing callers. */
+export const applyAtlas4KPbrMode = applyAtlas8KPbrMode;
 
 /**
  * High-detail 32x32 branching shatter fracture webs with chipped light bevels & dark core depth.

@@ -4,6 +4,7 @@ import { BlockId } from './blocks';
 import {
   generateTrueStereoIR,
   probeVoxelAcoustics,
+  resolveAudioEngineCapabilities,
   scanNearbyWorldEmitters,
   traceSoundOcclusion,
 } from './acoustics';
@@ -65,7 +66,7 @@ test('traceSoundOcclusion keeps clear sounds crisp and heavily muffles sounds be
   assert.ok(occluded.gainMul < 0.6);
 });
 
-test('generateTrueStereoIR produces finite, non-clipping, decorrelated stereo impulse responses', () => {
+test('generateTrueStereoIR produces finite, non-clipping, decorrelated stereo impulse responses up to 192 kHz', () => {
   for (const preset of ['outdoor', 'room', 'cave'] as const) {
     const ir = generateTrueStereoIR(44100, preset);
     assert.equal(ir.left.length, ir.length);
@@ -81,6 +82,67 @@ test('generateTrueStereoIR produces finite, non-clipping, decorrelated stereo im
     assert.ok(peak > 0.5 && peak <= 0.75, `Unexpected IR peak ${peak} for ${preset}`);
     assert.ok(diffSum > 10, `Expected true stereo decorrelation for ${preset}`);
   }
+
+  // v1 Beta true 192 kHz Hi-Res cave convolution IR (2.35s * 192000 = 451200 samples)
+  const ir192 = generateTrueStereoIR(192000, 'cave');
+  assert.equal(ir192.length, Math.floor(192000 * 2.35));
+  assert.equal(ir192.left.length, 451200);
+  assert.equal(ir192.right.length, 451200);
+  let peak192 = 0;
+  let diff192 = 0;
+  for (let i = 0; i < ir192.length; i += 17) {
+    assert.ok(Number.isFinite(ir192.left[i]) && Number.isFinite(ir192.right[i]));
+    peak192 = Math.max(peak192, Math.abs(ir192.left[i]), Math.abs(ir192.right[i]));
+    diff192 += Math.abs(ir192.left[i] - ir192.right[i]);
+  }
+  assert.ok(peak192 <= 0.75 && diff192 > 50, `Expected crisp decorrelated 192kHz IR, peak=${peak192}`);
+});
+
+test('resolveAudioEngineCapabilities negotiates v1 Beta 24-bit/192kHz 7.1 & Rust 32-bit 655kHz DSP', () => {
+  const discrete192 = resolveAudioEngineCapabilities({
+    hardwareSampleRate: 192000,
+    maxChannelCount: 8,
+    sound2Enabled: true,
+    rustWasmReady: true,
+  });
+  assert.equal(discrete192.sampleRateHz, 192000);
+  assert.equal(discrete192.irSampleRateHz, 192000);
+  assert.equal(discrete192.channelLayout, '7.1 Discrete');
+  assert.equal(discrete192.bitDepth, 32);
+  assert.equal(discrete192.lfeEnabled, true);
+  assert.equal(discrete192.rustDsp655kActive, true);
+  assert.ok(discrete192.badgeLabel.includes('192 кГц') && discrete192.badgeLabel.includes('7.1 Discrete'));
+
+  const hrtf192 = resolveAudioEngineCapabilities({
+    hardwareSampleRate: 192000,
+    maxChannelCount: 2,
+    sound2Enabled: true,
+    rustWasmReady: false,
+  });
+  assert.equal(hrtf192.channelLayout, '7.1 HRTF');
+  assert.equal(hrtf192.bitDepth, 24);
+  assert.equal(hrtf192.rustDsp655kActive, false);
+
+  const dac48WithRust = resolveAudioEngineCapabilities({
+    hardwareSampleRate: 48000,
+    maxChannelCount: 2,
+    sound2Enabled: true,
+    rustWasmReady: true,
+  });
+  assert.equal(dac48WithRust.sampleRateHz, 48000);
+  assert.equal(dac48WithRust.channelLayout, '7.1 HRTF');
+  assert.equal(dac48WithRust.rustDsp655kActive, true);
+  assert.ok(dac48WithRust.badgeLabel.includes('48кГц DAC') && dac48WithRust.badgeLabel.includes('655кГц Rust'));
+
+  const stereoOff = resolveAudioEngineCapabilities({
+    hardwareSampleRate: 48000,
+    maxChannelCount: 8,
+    sound2Enabled: false,
+    rustWasmReady: true,
+  });
+  assert.equal(stereoOff.channelLayout, 'Stereo');
+  assert.equal(stereoOff.lfeEnabled, false);
+  assert.equal(stereoOff.rustDsp655kActive, false);
 });
 
 test('scanNearbyWorldEmitters finds nearest campfire, water, and lava coordinates', () => {

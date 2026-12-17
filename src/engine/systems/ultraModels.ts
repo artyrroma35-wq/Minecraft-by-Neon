@@ -24,6 +24,23 @@ export interface ArticulatedMobGlbRig {
 interface LoadedGlbTemplate {
   spec: UltraModelSpec;
   scene: THREE.Group;
+  triangles: number;
+}
+
+function countSceneTriangles(obj: THREE.Object3D): number {
+  let tris = 0;
+  obj.traverse((node) => {
+    const mesh = node as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const idx = mesh.geometry.index;
+    if (idx) {
+      tris += Math.floor(idx.count / 3);
+    } else {
+      const pos = mesh.geometry.getAttribute('position');
+      if (pos) tris += Math.floor(pos.count / 3);
+    }
+  });
+  return tris;
 }
 
 interface PlacedMinecraftProp {
@@ -113,6 +130,7 @@ export class UltraModelSystem {
   private disposed = false;
   private loadingStarted = false;
   private loadedCount = 0;
+  private totalTemplateTriangles = 0;
 
   constructor(
     scene: THREE.Scene,
@@ -126,11 +144,12 @@ export class UltraModelSystem {
     this.scene.add(this.group);
   }
 
-  getStats(): { enabled: boolean; loaded: number; total: number; activeInstances: number } {
+  getStats(): { enabled: boolean; loaded: number; total: number; triangles: number; activeInstances: number } {
     return {
       enabled: this.enabled,
       loaded: this.loadedCount,
       total: ULTRA_3D_MODELS.length,
+      triangles: this.totalTemplateTriangles,
       activeInstances: this.props.length,
     };
   }
@@ -241,8 +260,12 @@ export class UltraModelSystem {
         (gltf) => {
           if (this.disposed) return;
           calibrateGlbPbr(gltf.scene);
-          this.templates.set(spec.id, { spec, scene: gltf.scene });
+          const triangles = countSceneTriangles(gltf.scene);
+          this.templates.set(spec.id, { spec, scene: gltf.scene, triangles });
           this.loadedCount = this.templates.size;
+          let sum = 0;
+          for (const tpl of this.templates.values()) sum += tpl.triangles;
+          this.totalTemplateTriangles = sum;
           if (spec.kind === 'prop') {
             this.spawnMissingForSpec(spec);
           }

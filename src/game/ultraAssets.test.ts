@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -5,17 +7,68 @@ import {
   MOB_GLB_MODEL_MAP,
   parseUltraAssetPrefs,
   planSpawnUltraProps,
+  resolveTargetPbrAtlasSize,
   serializeUltraAssetPrefs,
   ULTRA_3D_MODELS,
   ULTRA_4K_ATLAS_URLS,
+  ULTRA_8K_ATLAS_URLS,
   ULTRA_FLAC_SOUNDS,
 } from './ultraAssets';
 
-test('Ultra V2 catalogs define 4K PBR+Height textures, 26 authentic Minecraft .glb models, and 44 lossless FLAC tracks', () => {
-  assert.ok(ULTRA_4K_ATLAS_URLS.diffuse.endsWith('.webp'));
-  assert.ok(ULTRA_4K_ATLAS_URLS.normal.endsWith('.webp'));
-  assert.ok(ULTRA_4K_ATLAS_URLS.arm.endsWith('.webp'));
-  assert.ok(ULTRA_4K_ATLAS_URLS.height.endsWith('.webp'));
+function countGlbTriangles(filePath: string): number {
+  const buf = fs.readFileSync(filePath);
+  assert.equal(buf.readUInt32LE(0), 0x46546c67, `Invalid GLB magic in ${filePath}`);
+  assert.equal(buf.readUInt32LE(4), 2, `Expected glTF 2.0 in ${filePath}`);
+  const jsonLen = buf.readUInt32LE(12);
+  assert.equal(buf.readUInt32LE(16), 0x4e4f534a, `Missing JSON chunk in ${filePath}`);
+  const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as {
+    accessors: Array<{ count: number }>;
+    meshes: Array<{ primitives: Array<{ indices?: number; attributes?: { POSITION?: number } }> }>;
+  };
+  let tris = 0;
+  for (const mesh of gltf.meshes ?? []) {
+    for (const prim of mesh.primitives ?? []) {
+      if (typeof prim.indices === 'number') {
+        tris += Math.floor((gltf.accessors[prim.indices]?.count ?? 0) / 3);
+      } else if (typeof prim.attributes?.POSITION === 'number') {
+        tris += Math.floor((gltf.accessors[prim.attributes.POSITION]?.count ?? 0) / 3);
+      }
+    }
+  }
+  return tris;
+}
+
+test('Ultra V2 catalogs define 8K PBR+Height textures, 26 authentic Minecraft .glb models, and 44 lossless FLAC tracks', () => {
+  assert.deepEqual(ULTRA_4K_ATLAS_URLS, ULTRA_8K_ATLAS_URLS);
+  assert.ok(ULTRA_8K_ATLAS_URLS.diffuse.includes('/assets/textures/8k/') && ULTRA_8K_ATLAS_URLS.diffuse.endsWith('.webp'));
+  assert.ok(ULTRA_8K_ATLAS_URLS.normal.includes('/assets/textures/8k/') && ULTRA_8K_ATLAS_URLS.normal.endsWith('.webp'));
+  assert.ok(ULTRA_8K_ATLAS_URLS.arm.includes('/assets/textures/8k/') && ULTRA_8K_ATLAS_URLS.arm.endsWith('.webp'));
+  assert.ok(ULTRA_8K_ATLAS_URLS.height.includes('/assets/textures/8k/') && ULTRA_8K_ATLAS_URLS.height.endsWith('.webp'));
+  assert.ok(ULTRA_8K_ATLAS_URLS.manifest.endsWith('/8k/manifest.json'));
+
+  // GPU capability negotiation: true 8K on 8192+ hardware GPUs, safe fallback on 4096-capped or software renderers
+  const hw8k = resolveTargetPbrAtlasSize({ sourceWidth: 8192, gpuMaxTextureSize: 16384, isSoftwareGl: false });
+  assert.equal(hw8k.targetSize, 8192);
+  assert.equal(hw8k.tierLabel, '8K');
+  assert.equal(hw8k.cappedByGpu, false);
+  assert.equal(hw8k.resolutionLabel, '8192×8192 (8K)');
+
+  const hw4kCap = resolveTargetPbrAtlasSize({ sourceWidth: 8192, gpuMaxTextureSize: 4096, isSoftwareGl: false });
+  assert.equal(hw4kCap.targetSize, 4096);
+  assert.equal(hw4kCap.tierLabel, '4K');
+  assert.equal(hw4kCap.cappedByGpu, true);
+  assert.equal(hw4kCap.resolutionLabel, '4096×4096 (GPU)');
+
+  const swGl = resolveTargetPbrAtlasSize({ sourceWidth: 8192, gpuMaxTextureSize: 8192, isSoftwareGl: true });
+  assert.equal(swGl.targetSize, 4096);
+  assert.equal(swGl.tierLabel, '4K');
+  assert.equal(swGl.cappedByGpu, true);
+  assert.equal(swGl.resolutionLabel, '4096×4096 (SW)');
+
+  const legacy2k = resolveTargetPbrAtlasSize({ sourceWidth: 8192, gpuMaxTextureSize: 2048, isSoftwareGl: false });
+  assert.equal(legacy2k.targetSize, 2048);
+  assert.equal(legacy2k.tierLabel, '2K');
+  assert.equal(legacy2k.cappedByGpu, true);
 
   assert.equal(ULTRA_3D_MODELS.length, 26);
   const modelIds = new Set(ULTRA_3D_MODELS.map((m) => m.id));
@@ -42,6 +95,29 @@ test('Ultra V2 catalogs define 4K PBR+Height textures, 26 authentic Minecraft .g
     assert.ok(s.url.endsWith('.flac'));
     assert.ok(s.gainScale > 0 && s.gainScale <= 1);
   }
+});
+
+test('All 26 bundled Minecraft .glb models deliver >= 150,000 triangles total while staying compact', () => {
+  const publicDir = path.resolve(process.cwd(), 'public');
+  let totalTriangles = 0;
+  let totalBytes = 0;
+  for (const spec of ULTRA_3D_MODELS) {
+    const filePath = path.join(publicDir, spec.url.replace(/^\//, ''));
+    assert.ok(fs.existsSync(filePath), `Missing bundled GLB file: ${filePath}`);
+    const stat = fs.statSync(filePath);
+    totalBytes += stat.size;
+    const tris = countGlbTriangles(filePath);
+    assert.ok(tris > 1500, `Expected high-detail mesh (>1500 tris) for ${spec.id}, got ${tris}`);
+    totalTriangles += tris;
+  }
+  assert.ok(
+    totalTriangles >= 150000,
+    `Expected >= 150,000 total triangles across 26 GLB models, got ${totalTriangles}`,
+  );
+  assert.ok(
+    totalBytes < 16 * 1024 * 1024,
+    `Expected GLB pack under 16 MB for fast web load, got ${(totalBytes / (1024 * 1024)).toFixed(2)} MB`,
+  );
 });
 
 test('Ultra asset preferences parse and serialize safely with defaults enabled', () => {

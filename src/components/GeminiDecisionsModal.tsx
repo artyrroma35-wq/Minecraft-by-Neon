@@ -42,7 +42,7 @@ const MODE_META: Record<DecisionMode, ModeUiMeta> = {
     tabLabel: 'Оценка мира',
     title: 'Мультимодальная оценка мира и постройки',
     description:
-      'Захватывает текущий 4K PBR кадр мира и телеметрию игрока, затем одним запросом оценивает постройку, композицию и следующий проект.',
+      'Захватывает текущий 8K PBR кадр мира и телеметрию игрока, затем одним запросом оценивает постройку, композицию и следующий проект.',
     actionLabel: 'Оценить текущий кадр',
     needsText: false,
     placeholder: '',
@@ -366,11 +366,11 @@ export function GeminiDecisionsModal({
               <div className="flex items-center gap-3 p-2 bg-[#b2b2b2] border-2 border-[#6e6e6e]">
                 <img
                   src={snapshotUrl}
-                  alt="Снимок 4K PBR мира Minecraft"
+                  alt="Снимок 8K PBR мира Minecraft"
                   className="w-28 h-16 object-cover border-2 border-[#1a1a1a] shrink-0"
                 />
                 <div className="text-[11px] text-[#262626] leading-snug">
-                  Живой кадр 4K PBR мира, оценённый моделью{' '}
+                  Живой кадр 8K PBR мира, оценённый моделью{' '}
                   <span className="font-mono font-semibold">gemini-decision-2</span>.
                 </div>
               </div>
@@ -406,7 +406,7 @@ export function GeminiDecisionsModal({
                     {prefersCreative ? 'Запустить мир в Творческом режиме' : 'Запустить мир в режиме Выживания'}
                   </div>
                   <div className="text-[11px] text-[#243d1d]">
-                    Сид «{textInput.trim().slice(0, 28) || telemetry.seed}» в полном 4K PBR движке Minecraft.
+                    Сид «{textInput.trim().slice(0, 28) || telemetry.seed}» в полном 8K PBR движке Minecraft.
                   </div>
                 </div>
                 <button

@@ -1,8 +1,16 @@
 import { CHUNK_SIZE } from './world';
-import { MAX_RENDER_DISTANCE, MIN_RENDER_DISTANCE } from './distantHorizons';
+import {
+  HONEST_MAX_RENDER_DISTANCE,
+  MAX_RENDER_DISTANCE,
+  MIN_RENDER_DISTANCE,
+} from './distantHorizons';
 
-/** Maximum pure honest voxel chunk radius supported by the engine (exact 1:1 with MAX_RENDER_DISTANCE). */
-export const HONEST_MAX_NEAR_RADIUS = MAX_RENDER_DISTANCE;
+/** Maximum 100% pure honest full-detail voxel chunk radius (0 LOD rings). */
+export const HONEST_MAX_NEAR_RADIUS = HONEST_MAX_RENDER_DISTANCE;
+
+/** Full-detail near radius used inside 512-chunk Ultra-Horizon mode (33..512 chunks). */
+export const ULTRA_HORIZON_GPU_NEAR_RADIUS = 12;
+export const ULTRA_HORIZON_SW_NEAR_RADIUS = 4;
 
 /** Circular disk padding so cardinal chunks at exact distance `radius` stay cleanly included. */
 export const CIRCULAR_CHUNK_EPSILON = 0.35;
@@ -27,17 +35,27 @@ export interface WorkerStreamingCaps {
 }
 
 /**
- * Resolves the active full-detail voxel chunk radius.
- * Always honors the exact user-selected render distance (2..32):
- * - Selected 2 -> 2 pure honest chunks (0 fake LOD)
- * - Selected 12 -> 12 pure honest chunks (0 fake LOD)
- * - Selected 32 -> 32 pure honest chunks (0 fake LOD)
+ * Resolves the active full-detail voxel chunk radius:
+ * - For `2..=32`: strictly 1:1 pure honest full-detail chunks (0 LOD rings).
+ * - For `33..=512` (Ultra-Horizon v1 Beta mode): crisp full-detail inner core (`12` GPU / `4` SW)
+ *   seamlessly extended out to `renderDistance` (up to 512 chunks = 8,192m) via Distant Horizons LOD.
  */
 export function resolveHonestNearRadius(opts: HonestNearRadiusOptions): number {
-  return Math.max(
+  const clamped = Math.max(
     MIN_RENDER_DISTANCE,
     Math.min(MAX_RENDER_DISTANCE, Math.floor(opts.renderDistance)),
   );
+  if (clamped <= HONEST_MAX_NEAR_RADIUS) {
+    return clamped;
+  }
+  return opts.isSoftwareGl ? ULTRA_HORIZON_SW_NEAR_RADIUS : ULTRA_HORIZON_GPU_NEAR_RADIUS;
+}
+
+/**
+ * Returns true when the selected render distance activates 512-chunk Ultra-Horizon LOD rings.
+ */
+export function isUltraHorizonDistance(renderDistance: number): boolean {
+  return Math.floor(renderDistance) > HONEST_MAX_NEAR_RADIUS;
 }
 
 /**
@@ -108,14 +126,15 @@ export function forEachConcentricCircularChunk(
  * active pure chunks or their 1-chunk neighbor halo (prevents rebuild thrashing up to R = 32).
  */
 export function computeChunkCacheLimit(nearRadius: number): number {
-  const r = Math.max(MIN_RENDER_DISTANCE, Math.min(MAX_RENDER_DISTANCE, Math.ceil(nearRadius)));
+  const r = Math.max(MIN_RENDER_DISTANCE, Math.min(HONEST_MAX_NEAR_RADIUS, Math.ceil(nearRadius)));
   return Math.min(4500, Math.max(160, countCircularChunksInRadius(r + 2) + 64));
 }
 
 /**
- * Computes smooth atmospheric fog range aligned strictly to the loaded pure chunk perimeter:
- * dissolves the outer ~1.5 chunks cleanly into sky haze at EVERY distance (2..32)
- * so honest chunks never terminate in an abrupt hard cliff.
+ * Computes smooth atmospheric fog range aligned strictly to the loaded chunk perimeter:
+ * - Pure honest chunks (`2..32`, `hasLodRings = false`): dissolves outer ~1.5 chunks cleanly into sky haze.
+ * - Ultra-Horizon (`33..512`, `hasLodRings = true`): projects clear vistas out to 512 chunks (8.2 km)
+ *   with smooth Rayleigh/Mie aerial haze starting around ~45–55% of horizon distance.
  */
 export function computeHonestFogRange(
   renderDistance: number,
@@ -133,7 +152,7 @@ export function computeHonestFogRange(
 
   const far = Math.max(72, clampedDist * CHUNK_SIZE + 14);
   const honestEdge = Math.max(48, (clampedNear - 1.25) * CHUNK_SIZE);
-  const near = Math.min(far * 0.68, Math.max(honestEdge, far * 0.44));
+  const near = Math.min(far * 0.68, Math.max(honestEdge, far * 0.46));
   return { near, far };
 }
 
