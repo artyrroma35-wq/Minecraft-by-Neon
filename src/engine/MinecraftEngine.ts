@@ -29,6 +29,7 @@ import {
   SmeltRecipe,
   smeltRecipeOnce,
 } from '../game/crafting';
+import type { DirectorActionRecommendation } from '../services/geminiDecisions';
 import {
   blockIntersectsPlayer,
   createInitialPlayerState,
@@ -231,7 +232,7 @@ import {
   type SavedWorldData,
   writeSavedWorldToStorage,
 } from './systems/savePersistence';
-import { createTerrainMaterials } from './systems/terrainMaterials';
+import { createBaseTerrainMaterials, createTerrainMaterials } from './systems/terrainMaterials';
 import { TntSystem } from './systems/tntSystem';
 import { VehicleSystem } from './systems/vehicleSystem';
 import { WorldSimulationSystem } from './systems/worldSimulationSystem';
@@ -258,6 +259,11 @@ import {
   computeGodRayAlignment,
   computeShaderPackParams,
   cycleShaderMode,
+  evaluateShaderFallback,
+  formatShaderFallbackToast,
+  formatStartupToast,
+  resolveInitialShaderMode,
+  type ShaderFallbackReason,
   type ShaderMode,
 } from '../game/shaderPack';
 import { MAX_RENDER_DISTANCE, MIN_RENDER_DISTANCE } from '../game/distantHorizons';
@@ -290,10 +296,13 @@ import {
   getItemIconUrl,
   getTileUVRect,
 } from './textures';
+import { Ktx2BasisManager } from './ktx2Support';
 import {
+  formatPbrTexturesToast,
   parseUltraAssetPrefs,
   serializeUltraAssetPrefs,
   ULTRA_ASSETS_PREFS_KEY,
+  type PbrAtlasTier,
   type UltraAssetPrefs,
   type UltraAssetStatus,
 } from '../game/ultraAssets';
@@ -590,6 +599,11 @@ export class MinecraftEngine {
   private readonly opaqueMaterial: THREE.MeshStandardNodeMaterial;
   private readonly cutoutMaterial: THREE.MeshStandardNodeMaterial;
   private readonly waterMaterial: THREE.MeshStandardNodeMaterial;
+  private readonly baseOpaqueMaterial: THREE.MeshLambertNodeMaterial;
+  private readonly baseCutoutMaterial: THREE.MeshLambertMaterial;
+  private readonly baseWaterMaterial: THREE.MeshLambertMaterial;
+  private usingBaseTerrainMaterials = false;
+  private consecutiveZeroDrawFrames = 0;
   private readonly waterTimeUniform = uniform(0);
   private readonly swayEnabledUniform = uniform(1.0);
   private readonly causticsIntensityUniform = uniform(0.55);
@@ -710,10 +724,12 @@ export class MinecraftEngine {
   private readonly chunkWorkers = new ChunkWorkerManager();
   private readonly geoMarkers: GeoPlaceMarkerSystem;
   private readonly ultraModels: UltraModelSystem;
+  private readonly ktx2Basis = new Ktx2BasisManager();
   private readonly atlasBundle: AtlasBundle;
   private ultraAssetPrefs: UltraAssetPrefs;
-  private textures4kReady = false;
-  private textures4kResolution = '512×512';
+  private texturesPbrReady = false;
+  private texturesPbrResolution = '512×512';
+  private texturesPbrTier: PbrAtlasTier = '512';
   private readonly beaconSystem: BeaconSystem;
   private multiplayer: MultiplayerClient | null = null;
   private remoteBlockApplying = false;
@@ -884,6 +900,8 @@ export class MinecraftEngine {
   private airPeakY = 0;
   private toastMessage: string | null = null;
   private toastTimer = 0;
+  private pendingFirstFrameToast: string | null = null;
+  private firstPlayFrameRendered = false;
   private titleOrbitAngle = 0.25;
 
   // Mining state
@@ -901,6 +919,7 @@ export class MinecraftEngine {
   private rightMouseHeld = false;
   private rightMouseJustPressed = false;
   private pointerLocked = false;
+  private programmaticPointerUnlock = false;
   private inputBindings!: InputBindingSystem;
 
   // Virtual touch controls state (mobile / tablet)
@@ -1028,6 +1047,13 @@ export class MinecraftEngine {
     this.opaqueMaterial = terrainMats.opaqueMaterial;
     this.cutoutMaterial = terrainMats.cutoutMaterial;
     this.waterMaterial = terrainMats.waterMaterial;
+    const baseTerrainMats = createBaseTerrainMaterials(atlas);
+    this.baseOpaqueMaterial = baseTerrainMats.opaqueMaterial;
+    this.baseCutoutMaterial = baseTerrainMats.cutoutMaterial;
+    this.baseWaterMaterial = baseTerrainMats.waterMaterial;
+    this.shaderMode = resolveInitialShaderMode(this.isSoftwareGl);
+    this.shaderPackEnabled = this.shaderMode !== 'off';
+    this.usingBaseTerrainMaterials = this.isSoftwareGl || this.shaderMode === 'off';
     this.dropSystem = new DropSystem({
       scene: this.scene,
       dropShadowGeo: terrainMats.dropShadowGeo,
@@ -1177,7 +1203,9 @@ export class MinecraftEngine {
     // MultiplayerClient is lazily loaded on first connectMultiplayer() so Firebase SDK stays out of initial boot bundle
 
     // Apply initial graphics preset (low = 4 pure chunks on software GL, high = 12 pure chunks on GPU)
+    // and ensure software WebGL2 (SwiftShader) starts in guaranteed-compilable base shader mode
     this.applyGraphicsQuality(this.isSoftwareGl ? 'low' : 'high', false);
+    this.setShaderMode(resolveInitialShaderMode(this.isSoftwareGl), false);
     this.syncFogDistance();
 
     // Spawn initial passive mobs; starter chunks + Rust WASM + 8K PBR + 26 GLBs finish during startup preload screen
@@ -1242,15 +1270,20 @@ export class MinecraftEngine {
         });
       }
 
-      // Build PBR environment map once WebGPU/WebGL2 backend is initialized
-      try {
-        const pmrem = new THREE.PMREMGenerator(this.renderer);
-        this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-        this.scene.environmentIntensity = getGraphicsPresetConfig(this.graphicsQuality).environmentIntensity;
-        pmrem.dispose();
-      } catch {
-        // Non-fatal on limited drivers
+      // Build PBR environment map once WebGPU/WebGL2 backend is initialized (skip expensive cubemap blur on SwiftShader)
+      if (!this.isSoftwareGl) {
+        try {
+          const pmrem = new THREE.PMREMGenerator(this.renderer);
+          this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+          this.scene.environmentIntensity = getGraphicsPresetConfig(this.graphicsQuality).environmentIntensity;
+          pmrem.dispose();
+        } catch {
+          // Non-fatal on limited drivers
+        }
       }
+
+      this.ktx2Basis.init(this.renderer);
+      this.ultraModels.setKtx2Loader(this.ktx2Basis.getLoader());
 
       this.postPipeline.initPipeline();
       this.rendererReady = true;
@@ -1310,11 +1343,11 @@ export class MinecraftEngine {
       // Resilient fallback if WASM fails
     }
 
-    // 2. 8K PBR Texture Atlases (off-thread ImageBitmap decode + 1 map per frame)
+    // 2. PBR Texture Atlases (negotiates 8K -> 4K -> 2K -> 1K -> 512 safely per GPU cap)
     if (this.ultraAssetPrefs.enable4kTextures) {
-      this.updatePreloadProgress(22, '8K PBR текстуры', 'Загрузка 8K Diffuse / Normal / Height / ARM...');
+      this.updatePreloadProgress(22, 'PBR текстуры', 'Загрузка Diffuse / Normal / Height / ARM...');
       await this.apply4kTexturesAsync(true, false, (frac, detail) => {
-        this.updatePreloadProgress(22 + frac * 40, '8K PBR текстуры', detail);
+        this.updatePreloadProgress(22 + frac * 40, 'PBR текстуры', detail);
       });
       if (this.disposed) return;
     }
@@ -1341,23 +1374,23 @@ export class MinecraftEngine {
     }
 
     // 4. Starter Pure Rust Voxel Chunks + background FLAC audio pack
-    this.updatePreloadProgress(92, 'Сборка чанков на Rust', 'Построение стартовых чанков с 8K PBR...');
+    this.updatePreloadProgress(92, 'Сборка чанков на Rust', `Построение стартовых чанков с ${this.texturesPbrTier} PBR...`);
     await this.yieldPreloadFrame();
     this.rebuildInitialChunks();
     if (this.ultraAssetPrefs.enableFlacAudio) {
       this.sound.preloadFlacPack();
     }
 
-    // 5. Warm GPU shader compilation & 8K texture upload behind the loading screen so frame 1 is 100% smooth
-    this.updatePreloadProgress(97, 'Компиляция шейдеров GPU', 'Загрузка 8K текстур в видеопамять...');
+    // 5. Warm GPU shader compilation & texture upload behind the loading screen so frame 1 is 100% smooth
+    this.updatePreloadProgress(97, 'Компиляция шейдеров GPU', `Загрузка ${this.texturesPbrTier} текстур в видеопамять...`);
     await this.yieldPreloadFrame();
     if (this.disposed) return;
     this.step(0.016);
     if (this.rendererReady && this.renderer.initialized) {
-      try {
+      const warmRes = this.postPipeline.render();
+      if (!warmRes.ok) {
+        this.triggerAutoShaderFallback('compile_error', false);
         this.postPipeline.render();
-      } catch {
-        // Ignore transient warmup error
       }
     }
     await this.yieldPreloadFrame();
@@ -1445,10 +1478,14 @@ export class MinecraftEngine {
   private getUltraAssetStatus(): UltraAssetStatus {
     const m = this.ultraModels.getStats();
     const f = this.sound.getFlacStatus();
+    const ktx2 = this.ktx2Basis.getInfo();
     return {
-      textures4kEnabled: this.ultraAssetPrefs.enable4kTextures,
-      textures4kReady: this.textures4kReady,
-      textures4kResolution: this.textures4kResolution,
+      texturesPbrEnabled: this.ultraAssetPrefs.enable4kTextures,
+      texturesPbrReady: this.texturesPbrReady,
+      texturesPbrResolution: this.texturesPbrResolution,
+      texturesPbrTier: this.texturesPbrTier,
+      ktx2BasisReady: ktx2.ready,
+      ktx2Formats: ktx2.formats,
       modelsEnabled: m.enabled,
       modelsLoaded: m.loaded,
       modelsTotal: m.total,
@@ -1467,16 +1504,23 @@ export class MinecraftEngine {
     const res = await applyAtlas8KPbrMode(this.atlasBundle, enabled, {
       maxTextureSize: this.gpuMaxTextureSize,
       isSoftwareGl: this.isSoftwareGl,
+      ktx2Ready: this.ktx2Basis.getInfo().ready,
       onProgress,
     });
     if (this.disposed) return;
-    this.textures4kReady = res.active;
-    this.textures4kResolution = res.resolution;
+    this.texturesPbrReady = res.active;
+    this.texturesPbrResolution = res.resolution;
+    this.texturesPbrTier = res.tierLabel;
     if (notify) {
       this.showToast(
-        enabled && res.active
-          ? `Включены 8K PBR текстуры (${res.resolution})`
-          : 'Включены классические текстуры 32px',
+        formatPbrTexturesToast({
+          enabled,
+          active: res.active,
+          resolution: res.resolution,
+          tierLabel: res.tierLabel,
+          cappedByGpu: res.cappedByGpu,
+          ktx2BasisReady: this.ktx2Basis.getInfo().ready,
+        }),
       );
     }
     this.emitHud(true);
@@ -1546,8 +1590,12 @@ export class MinecraftEngine {
     const inShadowCast = allowShadows && dxAbs <= 3 && dzAbs <= 3;
     const inShadowRecv = allowShadows && dxAbs <= 4 && dzAbs <= 4;
 
+    const opaqueMat = this.usingBaseTerrainMaterials ? this.baseOpaqueMaterial : this.opaqueMaterial;
+    const cutoutMat = this.usingBaseTerrainMaterials ? this.baseCutoutMaterial : this.cutoutMaterial;
+    const waterMat = this.usingBaseTerrainMaterials ? this.baseWaterMaterial : this.waterMaterial;
+
     if (built.opaque) {
-      const m = new THREE.Mesh(built.opaque, this.opaqueMaterial);
+      const m = new THREE.Mesh(built.opaque, opaqueMat);
       m.castShadow = inShadowCast;
       m.receiveShadow = inShadowRecv;
       m.matrixAutoUpdate = false;
@@ -1556,7 +1604,7 @@ export class MinecraftEngine {
       record.opaqueMesh = m;
     }
     if (built.cutout) {
-      const m = new THREE.Mesh(built.cutout, this.cutoutMaterial);
+      const m = new THREE.Mesh(built.cutout, cutoutMat);
       m.castShadow = inShadowCast;
       m.receiveShadow = inShadowRecv;
       m.matrixAutoUpdate = false;
@@ -1565,7 +1613,7 @@ export class MinecraftEngine {
       record.cutoutMesh = m;
     }
     if (built.water) {
-      const m = new THREE.Mesh(built.water, this.waterMaterial);
+      const m = new THREE.Mesh(built.water, waterMat);
       m.renderOrder = 2;
       m.matrixAutoUpdate = false;
       m.updateMatrix();
@@ -1973,7 +2021,17 @@ export class MinecraftEngine {
     }
 
     this.clearAllInputs();
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     this.usingCraftingTable = false;
+    this.firstPlayFrameRendered = false;
+    this.pendingFirstFrameToast = formatStartupToast({
+      pbrTier: this.texturesPbrTier,
+      pbrResolution: this.texturesPbrResolution,
+      isSoftwareGl: this.isSoftwareGl,
+      shaderMode: this.shaderMode,
+    });
     this.appState = 'playing';
     this.viewmodelGroup.visible = true;
     syncRustCanaryStart(this.world.seed, this.mode === 'creative');
@@ -2059,6 +2117,9 @@ export class MinecraftEngine {
       this.appState === 'workspace'
     ) {
       this.clearAllInputs();
+      if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
       this.chatOpen = false;
       this.usingCraftingTable = false;
       this.activeChestKey = null;
@@ -2928,6 +2989,136 @@ export class MinecraftEngine {
     return kit.items.length;
   }
 
+  notifyDecision(toastText: string, chatText?: string): void {
+    this.showToast(toastText);
+    if (chatText) {
+      this.pushSystemChat(chatText);
+    }
+    this.emitHud(true);
+  }
+
+  applyDecisionAction(action: DirectorActionRecommendation): string {
+    const notes: string[] = [];
+
+    if (typeof action.timeOfDay === 'number') {
+      const preset =
+        action.timeOfDay >= 0.85
+          ? 'night'
+          : action.timeOfDay >= 0.62
+            ? 'sunset'
+            : action.timeOfDay <= 0.16
+              ? 'dawn'
+              : 'day';
+      this.setTimeOfDay(preset);
+      notes.push(
+        preset === 'sunset'
+          ? 'закат'
+          : preset === 'dawn'
+            ? 'рассвет'
+            : preset === 'night'
+              ? 'ночь'
+              : 'день',
+      );
+    }
+
+    if (typeof action.weatherCode === 'number') {
+      const weather: WeatherType =
+        action.weatherCode === 2 ? 'snow' : action.weatherCode === 1 ? 'rain' : 'clear';
+      this.setWeather(weather, true);
+      notes.push(weather === 'clear' ? 'ясно' : weather === 'rain' ? 'ливень' : 'снег');
+    }
+
+    if (action.shaderMode) {
+      this.setShaderMode(action.shaderMode, false);
+      notes.push(`шейдер ${action.shaderMode}`);
+    }
+
+    if (action.colorGrade) {
+      this.setColorGrade(action.colorGrade, false);
+      notes.push(`LUT ${action.colorGrade}`);
+    }
+
+    if (action.blueprintId) {
+      const placed = this.buildStructure(action.blueprintId);
+      if (placed > 0) {
+        notes.push(`построено: ${action.blueprintId} (${placed} бл.)`);
+      }
+    }
+
+    const mobKind = action.spawnMobKind;
+    const mobCode = action.spawnMobCode;
+    if (mobKind || typeof mobCode === 'number') {
+      this.camera.getWorldDirection(_camDir);
+      const count = Math.max(1, Math.min(3, action.spawnCount ?? 1));
+      let engineKind: MobKind = 'sheep';
+      let tamed = false;
+      let labelRu = 'овца';
+
+      if (mobKind === 'iron_golem') {
+        engineKind = 'wolf';
+        tamed = true;
+        labelRu = 'страж-волк (союзник)';
+        this.applyStatusEffect('regeneration', 25);
+      } else if (mobKind === 'wolf') {
+        engineKind = 'wolf';
+        tamed = true;
+        labelRu = 'боевой волк';
+      } else if (mobKind === 'villager' || mobCode === 2) {
+        engineKind = 'villager';
+        labelRu = 'житель-торговец';
+      } else if (mobKind === 'zombie' || mobCode === 4) {
+        engineKind = 'zombie';
+        labelRu = 'ночной патруль';
+      } else if (mobKind === 'skeleton') {
+        engineKind = 'skeleton';
+        labelRu = 'скелет-лучник';
+      }
+
+      for (let i = 0; i < count; i++) {
+        const spread = (i - (count - 1) * 0.5) * 2.2;
+        const sx = this.player.x + _camDir.x * 6 - _camDir.z * spread;
+        const sz = this.player.z + _camDir.z * 6 + _camDir.x * spread;
+        const sy = Math.max(this.player.y, this.world.findHighestSolidY(Math.floor(sx), Math.floor(sz)) + 1);
+        this.mobs.spawnMob(engineKind, sx, sy, sz, tamed ? { tamed: true } : undefined);
+      }
+      notes.push(`${labelRu} ×${count}`);
+    }
+
+    if (action.healPlayer) {
+      this.hp = this.maxHp;
+      this.hunger = this.maxHunger;
+      this.oxygen = this.maxOxygen;
+      this.sound.playPickup();
+      notes.push('полное лечение');
+    }
+
+    if (action.grantSupplyKit === 'emergency_survival') {
+      addItemToInventory(this.inventory, BlockId.GoldenApple, 2);
+      addItemToInventory(this.inventory, BlockId.CookedBeef, 6);
+      addItemToInventory(this.inventory, BlockId.Torch, 16);
+      this.updateHeldViewmodel();
+      this.sound.playPickup();
+      notes.push('экстренный паёк');
+    } else if (action.grantSupplyKit === 'knight' || action.grantSupplyKit === 'builder') {
+      this.grantStarterKit(action.grantSupplyKit);
+      notes.push(`набор ${action.grantSupplyKit}`);
+    }
+
+    if (action.triggerRaid) {
+      this.startPillagerRaid();
+      notes.push('рейд разбойников');
+    }
+
+    const summary =
+      notes.length > 0
+        ? `Decision 2: ${notes.join(' · ')}`
+        : `Decision 2: ${action.label}`;
+    this.showToast(summary);
+    this.pushSystemChat(`[Decision 2 · ${Math.round(action.confidence * 100)}%] ${summary}`);
+    this.emitHud(true);
+    return summary;
+  }
+
   getWorldInfoSummary(): string {
     const presetCfg = getWorldPresetConfig(this.worldPreset);
     const diffCfg = getDifficultyConfig(this.difficulty);
@@ -3202,10 +3393,35 @@ export class MinecraftEngine {
     this.emitHud(true);
   }
 
+  private applyTerrainMaterialMode(useBase: boolean): void {
+    if (this.usingBaseTerrainMaterials === useBase) return;
+    this.usingBaseTerrainMaterials = useBase;
+    const opaqueMat = useBase ? this.baseOpaqueMaterial : this.opaqueMaterial;
+    const cutoutMat = useBase ? this.baseCutoutMaterial : this.cutoutMaterial;
+    const waterMat = useBase ? this.baseWaterMaterial : this.waterMaterial;
+    for (const rec of this.chunkMeshes.values()) {
+      if (rec.opaqueMesh) rec.opaqueMesh.material = opaqueMat;
+      if (rec.cutoutMesh) rec.cutoutMesh.material = cutoutMat;
+      if (rec.waterMesh) rec.waterMesh.material = waterMat;
+    }
+  }
+
+  private triggerAutoShaderFallback(reason: ShaderFallbackReason, notify = true): void {
+    this.consecutiveZeroDrawFrames = 0;
+    this.applyTerrainMaterialMode(true);
+    this.setShaderMode('off', false);
+    if (notify) {
+      this.showToast(formatShaderFallbackToast(reason), 3.0);
+    }
+    this.emitHud(true);
+  }
+
   setShaderMode(mode: ShaderMode, notify = true): void {
     this.shaderMode = mode;
     const enabled = mode !== 'off';
     this.shaderPackEnabled = enabled;
+    this.consecutiveZeroDrawFrames = 0;
+    this.applyTerrainMaterialMode(!enabled);
     this.shaderPackUniform.value = enabled ? 1.0 : 0.0;
     this.vibrantStrengthUniform.value = mode === 'vibrant' || mode === 'neo' || mode === 'v2' ? 1.0 : 0.0;
     this.v2StrengthUniform.value = mode === 'v2' ? 1.0 : 0.0;
@@ -3227,7 +3443,7 @@ export class MinecraftEngine {
     if (notify) {
       const label =
         mode === 'v2'
-          ? 'Графика V2 (8K POM + WebGPU) ВКЛ'
+          ? `Графика V2 (${this.texturesPbrTier} POM) ВКЛ`
           : mode === 'neo'
             ? 'Шейдеры Neo 2.0 ВКЛ'
             : mode === 'vibrant'
@@ -4010,9 +4226,12 @@ export class MinecraftEngine {
     return this.importWorldSnapshot(data);
   }
 
-  private showToast(msg: string): void {
-    this.toastMessage = msg;
-    this.toastTimer = 2.6;
+  private showToast(msg: string, durationSec = 2.8): void {
+    const clean = msg.trim();
+    if (!clean) return;
+    this.toastMessage = clean;
+    this.toastTimer = Math.max(1.5, durationSec);
+    this.emitHud(true);
   }
 
   setTouchMode(enabled: boolean): void {
@@ -4039,10 +4258,11 @@ export class MinecraftEngine {
       const wasLocked = Boolean(document.pointerLockElement);
       this.overlayHadPointerLock = wasLocked;
       if (wasLocked) {
+        this.programmaticPointerUnlock = true;
         document.exitPointerLock?.();
       }
     } catch {
-      // ignore
+      this.programmaticPointerUnlock = false;
     }
   }
 
@@ -4089,6 +4309,11 @@ export class MinecraftEngine {
       getPointerLocked: () => this.pointerLocked,
       setPointerLocked: (locked) => {
         this.pointerLocked = locked;
+      },
+      consumeProgrammaticPointerUnlock: () => {
+        const wasProgrammatic = this.programmaticPointerUnlock;
+        this.programmaticPointerUnlock = false;
+        return wasProgrammatic;
       },
       getWeather: () => this.sky.weather,
       setWeather: (weather) => this.setWeather(weather),
@@ -5490,6 +5715,7 @@ export class MinecraftEngine {
     }
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE!, 0);
     gl.flush();
+    const waitDeadline = performance.now() + 240;
     const poll = () => {
       if (this.disposed) {
         if (sync && typeof gl.deleteSync === 'function') gl.deleteSync(sync);
@@ -5499,14 +5725,14 @@ export class MinecraftEngine {
         sync && typeof gl.getSyncParameter === 'function'
           ? gl.getSyncParameter(sync, gl.SYNC_STATUS!)
           : gl.SIGNALED;
-      if (state === gl.UNSIGNALED) {
-        this.frameId = window.setTimeout(poll, 5);
+      if (state === gl.UNSIGNALED && performance.now() < waitDeadline) {
+        this.frameId = window.setTimeout(poll, 8);
       } else {
         if (sync && typeof gl.deleteSync === 'function') gl.deleteSync(sync);
         this.frameId = window.setTimeout(cb, 80);
       }
     };
-    this.frameId = window.setTimeout(poll, 5);
+    this.frameId = window.setTimeout(poll, 8);
   }
 
   private readonly tick = () => {
@@ -5579,7 +5805,35 @@ export class MinecraftEngine {
     }
 
     if (this.rendererReady && this.renderer.initialized) {
-      this.postPipeline.render();
+      let renderRes = this.postPipeline.render();
+      if (this.chunkMeshes.size > 0) {
+        if (!renderRes.ok || renderRes.calls === 0) {
+          this.consecutiveZeroDrawFrames++;
+        } else {
+          this.consecutiveZeroDrawFrames = 0;
+        }
+      }
+      const fallbackCheck = evaluateShaderFallback({
+        currentMode: this.shaderMode,
+        usingBaseMaterials: this.usingBaseTerrainMaterials,
+        isSoftwareGl: this.isSoftwareGl,
+        renderError: !renderRes.ok,
+        consecutiveZeroDrawFrames: this.consecutiveZeroDrawFrames,
+        loadedChunkMeshes: this.chunkMeshes.size,
+      });
+      if (fallbackCheck.shouldFallback && fallbackCheck.reason) {
+        this.triggerAutoShaderFallback(fallbackCheck.reason, true);
+        renderRes = this.postPipeline.render();
+      }
+
+      if (this.appState === 'playing' && renderRes.ok && renderRes.calls > 0 && !this.firstPlayFrameRendered) {
+        this.firstPlayFrameRendered = true;
+        if (this.pendingFirstFrameToast) {
+          const startupMsg = this.pendingFirstFrameToast;
+          this.pendingFirstFrameToast = null;
+          this.showToast(startupMsg, 3.0);
+        }
+      }
     }
 
     if (this.isSoftwareGl) {
@@ -5592,7 +5846,7 @@ export class MinecraftEngine {
   private step(dt: number): void {
     this.waterTimeUniform.value += dt;
 
-    if (this.toastTimer > 0) {
+    if (this.toastTimer > 0 && (this.appState !== 'playing' || this.firstPlayFrameRendered)) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) {
         this.toastMessage = null;
@@ -6637,7 +6891,7 @@ export class MinecraftEngine {
     this.shaderPackUniform.value = params.enabled ? 1.0 : 0.0;
     this.vibrantStrengthUniform.value = params.vibrantStrength;
     this.v2StrengthUniform.value = params.v2Strength;
-    this.pomDepthUniform.value = params.pomDepth * (this.textures4kReady ? 1.0 : 0.42);
+    this.pomDepthUniform.value = params.pomDepth * (this.texturesPbrReady ? 1.0 : 0.42);
     this.skyBounceUniform.value = params.skyBounceStrength;
     this.aerialScatterUniform.value = params.aerialScatter;
     this.pixelSpecularUniform.value = params.pixelSpecularStrength;
@@ -6740,7 +6994,7 @@ export class MinecraftEngine {
         : '';
 
     const ultraSnap = this.getUltraAssetStatus();
-    const sig = `${this.appState}|${this.preloadProgress.ready ? 1 : 0}:${this.preloadProgress.percent}:${this.preloadProgress.stage}|${this.mode}|${this.difficulty}|${this.dimension}|${this.shaderMode}|${this.colorGrade}|${this.handheldLightLabel}|${this.neoCombat.streak}:${this.neoCombat.bestStreak}|${this.structuresBuilt}|${this.biomesVisited.size}|${this.biomeBannerRu ?? ''}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockSig}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}|${this.unlockedAdvancements.size}|${this.lastReportedFps}|${this.backendInfo.kind}|${this.geoDiscoveredIds.size}|${this.geoTrackedPlaceId ?? ''}|${this.geoAerialTourActive ? this.geoAerialTourCaption ?? '1' : '0'}|${ultraSnap.textures4kEnabled ? 1 : 0}${ultraSnap.textures4kReady ? 1 : 0}${ultraSnap.modelsEnabled ? 1 : 0}:${ultraSnap.modelsLoaded}:${ultraSnap.flacEnabled ? 1 : 0}:${ultraSnap.flacLoaded}`;
+    const sig = `${this.appState}|${this.preloadProgress.ready ? 1 : 0}:${this.preloadProgress.percent}:${this.preloadProgress.stage}|${this.mode}|${this.difficulty}|${this.dimension}|${this.shaderMode}|${this.colorGrade}|${this.handheldLightLabel}|${this.neoCombat.streak}:${this.neoCombat.bestStreak}|${this.structuresBuilt}|${this.biomesVisited.size}|${this.biomeBannerRu ?? ''}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockSig}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}|${this.unlockedAdvancements.size}|${this.lastReportedFps}|${this.backendInfo.kind}|${this.geoDiscoveredIds.size}|${this.geoTrackedPlaceId ?? ''}|${this.geoAerialTourActive ? this.geoAerialTourCaption ?? '1' : '0'}|${ultraSnap.texturesPbrEnabled ? 1 : 0}${ultraSnap.texturesPbrReady ? 1 : 0}${ultraSnap.ktx2BasisReady ? 1 : 0}${ultraSnap.modelsEnabled ? 1 : 0}:${ultraSnap.modelsLoaded}:${ultraSnap.flacEnabled ? 1 : 0}:${ultraSnap.flacLoaded}`;
 
     // Skip React re-render completely on periodic 10Hz ticks when zero visible HUD fields changed!
     if (!immediate && sig === this.lastHudSignature) {
@@ -7003,6 +7257,7 @@ export class MinecraftEngine {
     this.clearBeaconBeams();
     this.clearGeoPlaceMarkers();
     this.ultraModels.dispose();
+    this.ktx2Basis.dispose();
     this.stopActiveJukebox(false);
     this.mobs.clearAll();
     this.multiplayer?.dispose();
@@ -7025,6 +7280,9 @@ export class MinecraftEngine {
     this.opaqueMaterial.dispose();
     this.cutoutMaterial.dispose();
     this.waterMaterial.dispose();
+    this.baseOpaqueMaterial.dispose();
+    this.baseCutoutMaterial.dispose();
+    this.baseWaterMaterial.dispose();
     this.crackTextures.forEach((t) => t.dispose());
     this.heldItemTextures.forEach((t) => t.dispose());
     this.heldItemTextures.clear();

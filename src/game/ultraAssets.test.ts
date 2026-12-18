@@ -4,9 +4,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DEFAULT_ULTRA_ASSET_PREFS,
+  formatPbrTexturesToast,
+  KTX2_BASIS_TRANSCODER_PATH,
   MOB_GLB_MODEL_MAP,
   parseUltraAssetPrefs,
   planSpawnUltraProps,
+  resolvePbrAtlasMapUrl,
   resolveTargetPbrAtlasSize,
   serializeUltraAssetPrefs,
   ULTRA_3D_MODELS,
@@ -69,6 +72,76 @@ test('Ultra V2 catalogs define 8K PBR+Height textures, 26 authentic Minecraft .g
   assert.equal(legacy2k.targetSize, 2048);
   assert.equal(legacy2k.tierLabel, '2K');
   assert.equal(legacy2k.cappedByGpu, true);
+
+  // Low-limit GPUs (< 2048) must NEVER be forced up to 2048 (prevents GL_MAX_TEXTURE_SIZE overflow)
+  const low1k = resolveTargetPbrAtlasSize({ sourceWidth: 8192, gpuMaxTextureSize: 1024, isSoftwareGl: false });
+  assert.equal(low1k.targetSize, 1024);
+  assert.equal(low1k.tierLabel, '1K');
+  assert.equal(low1k.cappedByGpu, true);
+  assert.equal(low1k.resolutionLabel, '1024×1024 (GPU)');
+
+  const low512 = resolveTargetPbrAtlasSize({ sourceWidth: 8192, gpuMaxTextureSize: 512, isSoftwareGl: false });
+  assert.equal(low512.targetSize, 512);
+  assert.equal(low512.tierLabel, '512');
+  assert.equal(low512.cappedByGpu, true);
+  assert.equal(low512.resolutionLabel, '512×512 (GPU)');
+
+  // Truthful fallback toast never claims "8K" when running on 4K/2K/1K fallback
+  const fallbackToast = formatPbrTexturesToast({
+    enabled: true,
+    active: true,
+    resolution: swGl.resolutionLabel,
+    tierLabel: swGl.tierLabel,
+    cappedByGpu: swGl.cappedByGpu,
+    ktx2BasisReady: true,
+  });
+  assert.ok(!fallbackToast.includes('8K'), `Fallback toast must not claim 8K: ${fallbackToast}`);
+  assert.ok(fallbackToast.includes('4K PBR') && fallbackToast.includes('4096×4096 (SW)') && fallbackToast.includes('KTX2/Basis'));
+
+  const true8kToast = formatPbrTexturesToast({
+    enabled: true,
+    active: true,
+    resolution: hw8k.resolutionLabel,
+    tierLabel: hw8k.tierLabel,
+    cappedByGpu: hw8k.cappedByGpu,
+    ktx2BasisReady: true,
+  });
+  assert.ok(true8kToast.includes('8K PBR') && true8kToast.includes('8192×8192 (8K)'));
+
+  assert.equal(
+    formatPbrTexturesToast({
+      enabled: false,
+      active: false,
+      resolution: '512×512',
+      tierLabel: '512',
+      cappedByGpu: false,
+    }),
+    'Включены классические текстуры 32px',
+  );
+
+  // KTX2/Basis transcoder assets & manifest map resolver
+  assert.equal(KTX2_BASIS_TRANSCODER_PATH, '/basis/');
+  const basisJs = path.resolve(process.cwd(), 'public/basis/basis_transcoder.js');
+  const basisWasm = path.resolve(process.cwd(), 'public/basis/basis_transcoder.wasm');
+  assert.ok(fs.existsSync(basisJs) && fs.statSync(basisJs).size > 10_000, 'Missing public/basis/basis_transcoder.js');
+  assert.ok(fs.existsSync(basisWasm) && fs.statSync(basisWasm).size > 100_000, 'Missing public/basis/basis_transcoder.wasm');
+
+  const ktxSelected = resolvePbrAtlasMapUrl(
+    'diffuse',
+    {
+      maps: { diffuse: '/assets/textures/8k/atlas_8k_diffuse.webp' },
+      ktx2Maps: { diffuse: '/assets/textures/8k/atlas_8k_diffuse.ktx2' },
+    },
+    true,
+  );
+  assert.deepEqual(ktxSelected, { url: '/assets/textures/8k/atlas_8k_diffuse.ktx2', format: 'ktx2' });
+
+  const webpFallback = resolvePbrAtlasMapUrl(
+    'diffuse',
+    { maps: { diffuse: '/assets/textures/8k/atlas_8k_diffuse.webp' } },
+    true,
+  );
+  assert.deepEqual(webpFallback, { url: '/assets/textures/8k/atlas_8k_diffuse.webp', format: 'webp' });
 
   assert.equal(ULTRA_3D_MODELS.length, 26);
   const modelIds = new Set(ULTRA_3D_MODELS.map((m) => m.id));

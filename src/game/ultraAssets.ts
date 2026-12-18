@@ -4,10 +4,15 @@ export interface UltraAssetPrefs {
   enableFlacAudio: boolean;
 }
 
+export type PbrAtlasTier = '8K' | '4K' | '2K' | '1K' | '512';
+
 export interface UltraAssetStatus {
-  textures4kEnabled: boolean;
-  textures4kReady: boolean;
-  textures4kResolution: string;
+  texturesPbrEnabled: boolean;
+  texturesPbrReady: boolean;
+  texturesPbrResolution: string;
+  texturesPbrTier: PbrAtlasTier;
+  ktx2BasisReady: boolean;
+  ktx2Formats: string[];
   modelsEnabled: boolean;
   modelsLoaded: number;
   modelsTotal: number;
@@ -140,6 +145,8 @@ export const ULTRA_8K_ATLAS_URLS = {
 /** Backwards-compatible alias pointing to the 8K PBR+POM atlas pack. */
 export const ULTRA_4K_ATLAS_URLS = ULTRA_8K_ATLAS_URLS;
 
+export const KTX2_BASIS_TRANSCODER_PATH = '/basis/' as const;
+
 export interface PbrAtlasSizeRequest {
   sourceWidth: number;
   gpuMaxTextureSize: number;
@@ -148,33 +155,46 @@ export interface PbrAtlasSizeRequest {
 
 export interface ResolvedPbrAtlasSize {
   targetSize: number;
-  tierLabel: '8K' | '4K' | '2K';
+  tierLabel: PbrAtlasTier;
   cappedByGpu: boolean;
   resolutionLabel: string;
 }
 
+const PBR_ATLAS_POW2_LADDER = [8192, 4096, 2048, 1024, 512, 256] as const;
+
 /**
- * Negotiates the safest high-resolution PBR atlas upload size (8192 -> 4096 -> 2048)
- * based on source atlas dimensions, GPU max texture dimension, and software WebGL fallback.
+ * Negotiates the safest power-of-two PBR atlas upload size (8192 -> 4096 -> 2048 -> 1024 -> 512 -> 256)
+ * strictly respecting GPU `maxTextureSize` (never overflowing low-limit GPUs) and capping software
+ * WebGL (SwiftShader/llvmpipe) to 4096.
  */
 export function resolveTargetPbrAtlasSize(req: PbrAtlasSizeRequest): ResolvedPbrAtlasSize {
-  const src = Math.max(2048, Math.min(8192, Math.floor(req.sourceWidth || 8192)));
+  const src = Math.max(256, Math.min(8192, Math.floor(req.sourceWidth || 8192)));
   const rawCap =
     Number.isFinite(req.gpuMaxTextureSize) && req.gpuMaxTextureSize > 0
       ? Math.floor(req.gpuMaxTextureSize)
       : 4096;
   // Software WebGL (SwiftShader/llvmpipe) allocates uncompressed textures in CPU RAM; cap at 4096.
   const effectiveCap = req.isSoftwareGl ? Math.min(rawCap, 4096) : Math.min(rawCap, 8192);
+  const ceiling = Math.max(256, Math.min(src, effectiveCap));
 
-  let targetSize = 2048;
-  if (src >= 8192 && effectiveCap >= 8192) {
-    targetSize = 8192;
-  } else if (src >= 4096 && effectiveCap >= 4096) {
-    targetSize = 4096;
+  let targetSize = 256;
+  for (const candidate of PBR_ATLAS_POW2_LADDER) {
+    if (candidate <= ceiling) {
+      targetSize = candidate;
+      break;
+    }
   }
 
-  const tierLabel: '8K' | '4K' | '2K' =
-    targetSize >= 8192 ? '8K' : targetSize >= 4096 ? '4K' : '2K';
+  const tierLabel: PbrAtlasTier =
+    targetSize >= 8192
+      ? '8K'
+      : targetSize >= 4096
+        ? '4K'
+        : targetSize >= 2048
+          ? '2K'
+          : targetSize >= 1024
+            ? '1K'
+            : '512';
   const cappedByGpu = targetSize < src;
   const resolutionLabel =
     targetSize >= 8192
@@ -186,6 +206,55 @@ export function resolveTargetPbrAtlasSize(req: PbrAtlasSizeRequest): ResolvedPbr
           : `${targetSize}×${targetSize}`;
 
   return { targetSize, tierLabel, cappedByGpu, resolutionLabel };
+}
+
+export interface PbrToastInput {
+  enabled: boolean;
+  active: boolean;
+  resolution: string;
+  tierLabel: PbrAtlasTier;
+  cappedByGpu: boolean;
+  ktx2BasisReady?: boolean;
+}
+
+/**
+ * Produces a truthful user-facing toast when toggling PBR textures — never claims "8K"
+ * when GPU caps or software rendering negotiated a lower fallback resolution.
+ */
+export function formatPbrTexturesToast(input: PbrToastInput): string {
+  if (!input.enabled || !input.active) {
+    return 'Включены классические текстуры 32px';
+  }
+  const ktxSuffix = input.ktx2BasisReady ? ' · KTX2/Basis' : '';
+  if (input.cappedByGpu) {
+    return `Включены ${input.tierLabel} PBR текстуры (${input.resolution}, адаптация под GPU${ktxSuffix})`;
+  }
+  return `Включены ${input.tierLabel} PBR текстуры (${input.resolution}${ktxSuffix})`;
+}
+
+export interface AtlasManifestMaps {
+  maps?: Partial<Record<'diffuse' | 'normal' | 'arm' | 'height', string>>;
+  ktx2Maps?: Partial<Record<'diffuse' | 'normal' | 'arm' | 'height', string>>;
+}
+
+/**
+ * Selects a `.ktx2` Basis Universal map URL when the KTX2 transcoder is active and the
+ * manifest advertises compressed maps, otherwise falls back cleanly to the WebP atlas URL.
+ */
+export function resolvePbrAtlasMapUrl(
+  channel: 'diffuse' | 'normal' | 'arm' | 'height',
+  manifest: AtlasManifestMaps | null | undefined,
+  ktx2Ready: boolean,
+): { url: string; format: 'ktx2' | 'webp' } {
+  const ktxUrl = ktx2Ready ? manifest?.ktx2Maps?.[channel] : undefined;
+  if (typeof ktxUrl === 'string' && ktxUrl.trim().endsWith('.ktx2')) {
+    return { url: ktxUrl.trim(), format: 'ktx2' };
+  }
+  const manifestWebp = manifest?.maps?.[channel];
+  if (typeof manifestWebp === 'string' && manifestWebp.trim().length > 0) {
+    return { url: manifestWebp.trim(), format: 'webp' };
+  }
+  return { url: ULTRA_8K_ATLAS_URLS[channel], format: 'webp' };
 }
 
 /**

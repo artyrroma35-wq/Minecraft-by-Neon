@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import {
   planSpawnUltraProps,
   ULTRA_3D_MODELS,
@@ -143,6 +144,12 @@ export class UltraModelSystem {
     this.onStatusChange = onStatusChange;
     this.group.name = 'MinecraftGlbModelsGroup';
     this.scene.add(this.group);
+  }
+
+  setKtx2Loader(ktx2Loader: KTX2Loader | null): void {
+    if (ktx2Loader) {
+      this.loader.setKTX2Loader(ktx2Loader);
+    }
   }
 
   getStats(): { enabled: boolean; loaded: number; total: number; triangles: number; activeInstances: number } {

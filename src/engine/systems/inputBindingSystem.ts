@@ -9,6 +9,11 @@ import {
 } from '../../game/gameplayPolish';
 import type { PlayerPhysicsState } from '../../game/physics';
 import type { VoxelHit } from '../../game/raycast';
+import {
+  normalizeGameKeyCode,
+  shouldAutoPauseOnPointerUnlock,
+  shouldPreventDefaultDuringPlay,
+} from '../../game/inputKeys';
 import type { WeatherType } from '../sky';
 
 export interface InputBindingHost {
@@ -28,6 +33,7 @@ export interface InputBindingHost {
   getCurrentTarget(): VoxelHit | null;
   getPointerLocked(): boolean;
   setPointerLocked(locked: boolean): void;
+  consumeProgrammaticPointerUnlock(): boolean;
   getWeather(): WeatherType;
   setWeather(weather: WeatherType): void;
 
@@ -193,16 +199,19 @@ export class InputBindingSystem {
     const h = this.host;
     h.unlockSound();
 
+    const code = normalizeGameKeyCode(e.code, e.key);
+    if (!code) return;
+
     const appState = h.getAppState();
     if (appState === 'title') {
-      if (e.code === 'Enter' || e.code === 'Space') {
+      if (code === 'Enter' || code === 'Space') {
         e.preventDefault();
         h.startGame();
       }
       return;
     }
 
-    if (e.code === 'Escape') {
+    if (code === 'Escape') {
       e.preventDefault();
       if (h.getChatOpen()) {
         h.setChatOpen(false);
@@ -220,44 +229,44 @@ export class InputBindingSystem {
 
     if (h.getChatOpen()) return;
 
-    if (e.code === 'KeyP' && (appState === 'playing' || appState === 'paused')) {
+    if (code === 'KeyP' && (appState === 'playing' || appState === 'paused')) {
       e.preventDefault();
       if (appState === 'playing') h.pauseGame();
       else h.resumeGame();
       return;
     }
 
-    if (e.code === 'KeyE' && KEY_E_TOGGLE_STATES.has(appState)) {
+    if (code === 'KeyE' && KEY_E_TOGGLE_STATES.has(appState)) {
       e.preventDefault();
       h.openInventory(false);
       return;
     }
 
-    if (e.code === 'KeyM' && (appState === 'playing' || appState === 'worldmap')) {
+    if (code === 'KeyM' && (appState === 'playing' || appState === 'worldmap')) {
       e.preventDefault();
       h.openWorldMap();
       return;
     }
 
-    if (e.code === 'KeyL' && (appState === 'playing' || appState === 'advancements')) {
+    if (code === 'KeyL' && (appState === 'playing' || appState === 'advancements')) {
       e.preventDefault();
       h.openAdvancements();
       return;
     }
 
-    if ((e.code === 'KeyT' || e.code === 'Slash') && appState === 'playing') {
+    if ((code === 'KeyT' || code === 'Slash') && appState === 'playing') {
       e.preventDefault();
       h.setChatOpen(true);
       return;
     }
 
-    if (e.code === 'F5' && appState === 'playing') {
+    if (code === 'F5' && appState === 'playing') {
       e.preventDefault();
       h.toggleCameraView();
       return;
     }
 
-    if (e.code === 'KeyV' && appState === 'playing' && !e.repeat) {
+    if (code === 'KeyV' && appState === 'playing' && !e.repeat) {
       e.preventDefault();
       const cur = h.getWeather();
       const next: WeatherType = cur === 'clear' ? 'rain' : cur === 'rain' ? 'snow' : 'clear';
@@ -265,50 +274,54 @@ export class InputBindingSystem {
       return;
     }
 
-    if (e.code === 'KeyN') {
+    if (code === 'KeyN') {
       h.toggleMute();
       return;
     }
 
     if (appState !== 'playing') return;
 
-    if (e.code.startsWith('Digit')) {
-      const num = parseInt(e.code.slice(5), 10);
+    if (shouldPreventDefaultDuringPlay(code)) {
+      e.preventDefault();
+    }
+
+    if (code.startsWith('Digit')) {
+      const num = parseInt(code.slice(5), 10);
       if (num >= 1 && num <= 9) {
         h.selectHotbarSlot(num - 1);
       }
     }
 
-    if (e.code === 'KeyF' && !e.repeat) {
+    if (code === 'KeyF' && !e.repeat) {
       e.preventDefault();
       h.swapOffhand();
     }
 
-    if (e.code === 'KeyG' && !e.repeat) {
+    if (code === 'KeyG' && !e.repeat) {
       h.setRightMouseJustPressed(true);
     }
 
-    if (e.code === 'KeyQ' && !e.repeat) {
+    if (code === 'KeyQ' && !e.repeat) {
       e.preventDefault();
       h.dropActiveItem();
     }
 
-    if (e.code === 'KeyO' && !e.repeat) {
+    if (code === 'KeyO' && !e.repeat) {
       e.preventDefault();
       h.toggleShaderPack();
     }
 
-    if (e.code === 'KeyX' && !e.repeat) {
+    if (code === 'KeyX' && !e.repeat) {
       e.preventDefault();
       h.pickTargetBlock();
     }
 
-    if (e.code === 'KeyZ' && (e.ctrlKey || e.metaKey) && !e.repeat) {
+    if (code === 'KeyZ' && (e.ctrlKey || e.metaKey) && !e.repeat) {
       e.preventDefault();
       h.undoLastBuild();
     }
 
-    if (e.code === 'Space' && !e.repeat) {
+    if (code === 'Space' && !e.repeat) {
       if (h.isRidingHorse()) {
         h.beginHorseJumpCharge();
       } else {
@@ -325,22 +338,24 @@ export class InputBindingSystem {
       }
     }
 
-    if (e.code === 'KeyW' && !e.repeat) {
+    if (code === 'KeyW' && !e.repeat) {
       h.setDoubleTapSprint(registerForwardTap(h.getDoubleTapSprint(), performance.now()));
     }
 
-    h.keys.add(e.code);
+    h.keys.add(code);
   };
 
   private readonly onKeyUp = (e: KeyboardEvent) => {
     const h = this.host;
-    if (e.code === 'KeyW') {
+    const code = normalizeGameKeyCode(e.code, e.key);
+    if (!code) return;
+    if (code === 'KeyW') {
       h.setDoubleTapSprint(releaseForwardKey(h.getDoubleTapSprint()));
     }
-    if (e.code === 'Space' && h.isHorseJumpCharging() && h.isRidingHorse()) {
+    if (code === 'Space' && h.isHorseJumpCharging() && h.isRidingHorse()) {
       h.releaseHorseJump();
     }
-    h.keys.delete(e.code);
+    h.keys.delete(code);
   };
 
   private readonly onMouseDown = (e: MouseEvent) => {
@@ -384,6 +399,11 @@ export class InputBindingSystem {
       } else if (heldId !== BlockId.Spyglass) {
         h.setRightMouseJustPressed(true);
       }
+      if (!h.getPointerLocked()) {
+        this.dragLooking = true;
+        this.lastPointerX = e.clientX;
+        this.lastPointerY = e.clientY;
+      }
     } else if (e.button === 1 && h.getCurrentTarget()) {
       e.preventDefault();
       h.pickTargetBlock();
@@ -398,6 +418,7 @@ export class InputBindingSystem {
       h.resetMining();
     } else if (e.button === 2) {
       h.setRightMouseHeld(false);
+      this.dragLooking = false;
       if (h.getBowCharging() && h.getAppState() === 'playing' && h.getHeldItem() === BlockId.Bow) {
         h.shootArrow(Math.max(0.25, h.getBowCharge()));
       }
@@ -454,11 +475,25 @@ export class InputBindingSystem {
 
   private readonly onPointerLockChange = () => {
     const h = this.host;
+    const wasLocked = h.getPointerLocked();
     const locked = document.pointerLockElement === h.domElement;
-    if (locked && !h.getPointerLocked()) {
+    if (locked && !wasLocked) {
       this.pointerLockGraceMoves = 2;
     }
+    const programmaticUnlock = h.consumeProgrammaticPointerUnlock();
     h.setPointerLocked(locked);
+    if (
+      shouldAutoPauseOnPointerUnlock({
+        wasLocked,
+        isNowLocked: locked,
+        appState: h.getAppState(),
+        chatOpen: h.getChatOpen(),
+        programmaticUnlock,
+      })
+    ) {
+      h.pauseGame();
+      return;
+    }
     h.emitHud(true);
   };
 

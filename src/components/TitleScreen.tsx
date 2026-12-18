@@ -236,7 +236,7 @@ export const TitleScreen = memo(function TitleScreen({
                   onOpenGeminiDecisions ? '' : 'col-span-2'
                 }`}
               >
-                R Beta (Rust)…
+                Ultra Canary v1.1
               </button>
             )}
           </div>

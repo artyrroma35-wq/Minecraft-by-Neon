@@ -126,6 +126,7 @@
 | `/summon <моб>` · `/raid` | Призвать моба или запустить рейд разбойников |
 | `/dim <overworld\|nether\|end>` | Перейти в другое измерение |
 | `/waypoint <название>` · `/locate` | Сохранить метку или найти координаты ближайших структур |
+| `/decision` · `/director` · `/tactics` · `/architect` · `/critic` | Центр Gemini Decision 2, живой ИИ-директор, боевой советник, 3D-архитектор и оценка кадра |
 | `/build <house\|tower\|bridge\|portal\|farm\|castle\|lighthouse\|mansion\|pagoda\|observatory>` | Мгновенно построить одну из 10 3D-структур перед игроком |
 | `/fill <блок\|air> [радиус]` | Залить ровную площадку под ногами или расчистить пространство (`air`) |
 | `/sphere <блок> [радиус] [hollow]` | Создать сплошную сферу или полый купол (например `/sphere glass 5 hollow`) |

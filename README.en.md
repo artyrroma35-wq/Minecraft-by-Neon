@@ -117,6 +117,7 @@ Press `T` or `/` to open chat with `Tab` autocomplete, live hints, and `鈫慲/`鈫
 | `/summon <mob>` 路 `/raid` | Spawn a mob or start a pillager raid |
 | `/dim <overworld\|nether\|end>` | Switch dimension |
 | `/waypoint <name>` 路 `/locate` | Save a waypoint or locate nearest structures |
+| `/decision` 路 `/director` 路 `/tactics` 路 `/architect` 路 `/critic` | Open Gemini Decision 2 hub, live AI World Director, Combat Tactics, 3D Architect, or Scene Critic |
 | `/build <house\|tower\|bridge\|portal\|farm\|castle\|lighthouse\|mansion\|pagoda\|observatory>` | Instantly construct one of 10 oriented 3D blueprints in front of the player |
 | `/fill <block\|air> [radius]` | Lay a flat platform under your feet or clear a walking corridor (`air`) |
 | `/sphere <block> [radius] [hollow]` | Sculpt a solid or hollow voxel sphere/dome (e.g. `/sphere glass 5 hollow`) |

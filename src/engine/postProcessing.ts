@@ -207,23 +207,37 @@ export class ShaderPostPipeline {
     this.uTime.value = elapsedTime;
   }
 
-  render(): void {
+  render(): { ok: boolean; calls: number; triangles: number; error?: unknown } {
     if (!this.enabled || this.isSoftwareGl || !this.pipelineReady || !this.renderPipeline || this.pipelineFailed) {
-      this.renderer.render(this.scene, this.camera);
-      this.lastSceneCalls = this.renderer.info.render.drawCalls;
-      this.lastSceneTriangles = this.renderer.info.render.triangles;
-      return;
+      try {
+        this.renderer.render(this.scene, this.camera);
+        this.lastSceneCalls = this.renderer.info.render.drawCalls;
+        this.lastSceneTriangles = this.renderer.info.render.triangles;
+        return { ok: true, calls: this.lastSceneCalls, triangles: this.lastSceneTriangles };
+      } catch (err) {
+        this.lastSceneCalls = 0;
+        this.lastSceneTriangles = 0;
+        return { ok: false, calls: 0, triangles: 0, error: err };
+      }
     }
     try {
       this.renderPipeline.render();
       this.lastSceneCalls = this.renderer.info.render.drawCalls;
       this.lastSceneTriangles = this.renderer.info.render.triangles;
-    } catch {
+      return { ok: true, calls: this.lastSceneCalls, triangles: this.lastSceneTriangles };
+    } catch (err) {
       this.pipelineFailed = true;
       this.renderPipeline = null;
-      this.renderer.render(this.scene, this.camera);
-      this.lastSceneCalls = this.renderer.info.render.drawCalls;
-      this.lastSceneTriangles = this.renderer.info.render.triangles;
+      try {
+        this.renderer.render(this.scene, this.camera);
+        this.lastSceneCalls = this.renderer.info.render.drawCalls;
+        this.lastSceneTriangles = this.renderer.info.render.triangles;
+        return { ok: true, calls: this.lastSceneCalls, triangles: this.lastSceneTriangles, error: err };
+      } catch (fallbackErr) {
+        this.lastSceneCalls = 0;
+        this.lastSceneTriangles = 0;
+        return { ok: false, calls: 0, triangles: 0, error: fallbackErr };
+      }
     }
   }
 

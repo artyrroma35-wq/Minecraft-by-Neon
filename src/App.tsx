@@ -127,7 +127,13 @@ import {
   persistCloudWorldSnapshot,
   syncCloudProfile,
 } from './services/cloudSavesApi';
-import type { DecisionMode, DirectorActionRecommendation } from './services/geminiDecisions';
+import {
+  evaluateGeminiDecision,
+  type DecisionHistoryEntry,
+  type DecisionMode,
+  type DirectorActionRecommendation,
+  type RustWorldTelemetry,
+} from './services/geminiDecisions';
 
 function detectMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -251,9 +257,12 @@ const INITIAL_HUD: HudSnapshot = {
   renderBackendLabel: 'WebGL2 (Fallback)',
   isSoftwareRenderer: false,
   ultraAssets: {
-    textures4kEnabled: true,
-    textures4kReady: false,
-    textures4kResolution: '8192×8192 (8K)',
+    texturesPbrEnabled: true,
+    texturesPbrReady: false,
+    texturesPbrResolution: '8192×8192 (8K)',
+    texturesPbrTier: '8K',
+    ktx2BasisReady: false,
+    ktx2Formats: [],
     modelsEnabled: true,
     modelsLoaded: 0,
     modelsTotal: 26,
@@ -310,7 +319,15 @@ function MinecraftGameApp() {
   const [worldsOpen, setWorldsOpen] = useState<boolean>(false);
   const [rustCanaryOpen, setRustCanaryOpen] = useState<boolean>(false);
   const [geminiDecisionsOpen, setGeminiDecisionsOpen] = useState<boolean>(false);
-  const [geminiDecisionsMode, setGeminiDecisionsMode] = useState<DecisionMode>('scene_critic');
+  const [geminiDecisionsMode, setGeminiDecisionsMode] = useState<DecisionMode>('world_director');
+  const [autoDirectorEnabled, setAutoDirectorEnabled] = useState<boolean>(false);
+  const [chatShieldEnabled, setChatShieldEnabled] = useState<boolean>(false);
+  const [decisionPulseActive, setDecisionPulseActive] = useState<boolean>(false);
+  const [decisionHistory, setDecisionHistory] = useState<DecisionHistoryEntry[]>([]);
+  const decisionPulseBusyRef = useRef<boolean>(false);
+  const runLiveDecisionPulseRef = useRef<
+    ((mode: DecisionMode, source: 'auto' | 'hotkey' | 'chat', autoExecute: boolean) => Promise<void>) | null
+  >(null);
   const [controlsOpen, setControlsOpen] = useState<boolean>(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
   const [neoJournalOpen, setNeoJournalOpen] = useState<boolean>(false);
@@ -618,12 +635,18 @@ function MinecraftGameApp() {
         setMinimapVisible((v) => !v);
       } else if (e.code === 'KeyG' && hudRef.current.appState === 'playing' && !hudRef.current.chatOpen) {
         e.preventDefault();
-        setGeminiDecisionsMode('scene_critic');
+        setGeminiDecisionsMode('world_director');
         setGeminiDecisionsOpen((v) => {
           const next = !v;
           if (next && document.pointerLockElement) document.exitPointerLock?.();
           return next;
         });
+      } else if (e.code === 'KeyV' && hudRef.current.appState === 'playing' && !hudRef.current.chatOpen) {
+        e.preventDefault();
+        const cur = hudRef.current;
+        const isNight = cur.timeOfDay > 0.78 || cur.timeOfDay < 0.14;
+        const pulseMode: DecisionMode = cur.hp <= 12 || isNight ? 'combat_tactics' : 'world_director';
+        void runLiveDecisionPulseRef.current?.(pulseMode, 'hotkey', true);
       } else if (e.code === 'KeyH') {
         if (!hudRef.current.chatOpen && (hudRef.current.appState === 'playing' || hudRef.current.appState === 'paused')) {
           e.preventDefault();
@@ -714,6 +737,9 @@ function MinecraftGameApp() {
       engine.setTimeOfDay(timeParam);
     }
     const inviteRoomParam = params.get('room');
+    if (params.get('canary') === '1') {
+      setRustCanaryOpen(true);
+    }
     if (inviteRoomParam && inviteRoomParam.trim().length > 0) {
       const cleanCode = sanitizeCloudRoomCode(inviteRoomParam);
       pendingInviteRoomRef.current = cleanCode;
@@ -900,9 +926,95 @@ function MinecraftGameApp() {
     engineRef.current?.setChatOpen(false);
   }, []);
 
-  const handleSendChat = useCallback((text: string) => {
-    engineRef.current?.sendChatOrCommand(text);
-  }, []);
+  const handleSendChat = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const lower = trimmed.toLowerCase();
+
+      if (lower === '/decision' || lower === '/d2') {
+        if (document.pointerLockElement) document.exitPointerLock?.();
+        setGeminiDecisionsMode('world_director');
+        setGeminiDecisionsOpen(true);
+        return;
+      }
+      if (lower === '/director') {
+        void runLiveDecisionPulseRef.current?.('world_director', 'chat', true);
+        return;
+      }
+      if (lower === '/tactics') {
+        void runLiveDecisionPulseRef.current?.('combat_tactics', 'chat', true);
+        return;
+      }
+      if (lower === '/architect') {
+        void runLiveDecisionPulseRef.current?.('world_architect', 'chat', true);
+        return;
+      }
+      if (lower === '/critic') {
+        void runLiveDecisionPulseRef.current?.('scene_critic', 'chat', false);
+        return;
+      }
+
+      if (chatShieldEnabled && !trimmed.startsWith('/')) {
+        const engine = engineRef.current;
+        engine?.notifyDecision('Щит Decision 2 проверяет сообщение…');
+        void evaluateGeminiDecision({
+          mode: 'chat_moderation',
+          textInput: trimmed,
+        })
+          .then((res) => {
+            const safeAns = res.answers.find((a) => a.key === 'is_safe');
+            const intentAns = res.answers.find((a) => a.key === 'intent');
+            const urgencyAns = res.answers.find((a) => a.key === 'urgency');
+            const isSafe = safeAns?.type === 'noul' ? safeAns.verdict : true;
+            const safePct = safeAns?.type === 'noul' ? Math.round(safeAns.noul * 100) : 100;
+
+            setDecisionHistory((prev) =>
+              [
+                {
+                  id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                  timestamp: Date.now(),
+                  mode: 'chat_moderation' as DecisionMode,
+                  source: 'chat' as const,
+                  elapsedMs: res.elapsedMs,
+                  headline: isSafe ? `Чат одобрен (${safePct}%)` : `Чат заблокирован (${safePct}%)`,
+                  confidence: safeAns?.confidence ?? 1,
+                  response: res,
+                },
+                ...prev,
+              ].slice(0, 12),
+            );
+
+            if (!isSafe) {
+              engine?.notifyDecision(
+                `Щит Decision 2 заблокировал сообщение (${safePct}%)`,
+                `[Щит Decision 2] Сообщение отклонено (P(safe) = ${safePct}%).`,
+              );
+              return;
+            }
+            const tagMap: Record<string, string> = {
+              building_showcase: '[ПОСТРОЙКА]',
+              trade_offer: '[ТОРГ]',
+              team_quest: '[КОМАНДА]',
+              help_request: '[ПОМОЩЬ]',
+            };
+            const intentTag =
+              intentAns?.type === 'choice' && tagMap[intentAns.choice] ? `${tagMap[intentAns.choice]} ` : '';
+            const urgentTag =
+              urgencyAns?.type === 'score' && urgencyAns.score >= 1.5 ? '[СРОЧНО] ' : '';
+            engine?.sendChatOrCommand(`${urgentTag}${intentTag}${trimmed}`);
+          })
+          .catch((err: unknown) => {
+            const msg = err instanceof Error ? err.message : 'Ошибка Щита Decision 2';
+            engine?.notifyDecision(`Щит Decision 2: ${msg}`, `[Щит Decision 2] ${msg}`);
+          });
+        return;
+      }
+
+      engineRef.current?.sendChatOrCommand(trimmed);
+    },
+    [chatShieldEnabled],
+  );
 
   const handleToggleMute = useCallback(() => {
     engineRef.current?.toggleMute();
@@ -1175,11 +1287,54 @@ function MinecraftGameApp() {
     engineRef.current?.respawnPlayer();
   }, []);
 
-  const handleOpenGeminiDecisions = useCallback((mode: DecisionMode = 'scene_critic') => {
+  const handleOpenGeminiDecisions = useCallback((mode: DecisionMode = 'world_director') => {
     if (document.pointerLockElement) document.exitPointerLock?.();
     setGeminiDecisionsMode(mode);
     setGeminiDecisionsOpen(true);
   }, []);
+
+  const buildLiveDecisionTelemetry = useCallback((): RustWorldTelemetry => {
+    const cur = hudRef.current;
+    return {
+      seed: cur.seed,
+      creative: cur.mode === 'creative',
+      pos: { x: cur.x, y: cur.y, z: cur.z },
+      health: cur.hp,
+      hunger: cur.hunger,
+      blocksMined: cur.blocksMined,
+      blocksPlaced: cur.blocksPlaced,
+      renderedChunks: cur.renderDistance * cur.renderDistance * 4,
+      mobCount: cur.mobsDefeated + 12,
+      timeOfDay: cur.timeOfDay,
+      selectedBlock: cur.targetBlockName ?? 'Блок',
+      biome: cur.biome,
+      dimension: cur.dimension,
+      weather: cur.weather,
+      mobsDefeated: cur.mobsDefeated,
+      xpLevel: cur.xpLevel,
+      armorDefense: cur.armorDefense,
+      dayCount: cur.dayCount,
+      shaderMode: cur.shaderMode,
+      colorGrade: cur.colorGrade,
+      difficulty: cur.difficulty,
+    };
+  }, []);
+
+  const handleRecordDecision = useCallback(
+    (entry: Omit<DecisionHistoryEntry, 'id' | 'timestamp'>) => {
+      setDecisionHistory((prev) =>
+        [
+          {
+            ...entry,
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            timestamp: Date.now(),
+          },
+          ...prev,
+        ].slice(0, 12),
+      );
+    },
+    [],
+  );
 
   const handleCaptureDecisionSnapshot = useCallback(async (): Promise<string | null> => {
     const engine = engineRef.current;
@@ -1209,30 +1364,98 @@ function MinecraftGameApp() {
   const handleApplyDirectorAction = useCallback((action: DirectorActionRecommendation): string => {
     const engine = engineRef.current;
     if (!engine) return 'Движок ещё инициализируется.';
-    const notes: string[] = [];
-    if (typeof action.timeOfDay === 'number') {
-      const preset = action.timeOfDay >= 0.65 ? 'sunset' : action.timeOfDay <= 0.15 ? 'dawn' : 'day';
-      engine.setTimeOfDay(preset);
-      notes.push(preset === 'sunset' ? 'время → закат' : preset === 'dawn' ? 'время → рассвет' : 'время → день');
-    }
-    if (typeof action.weatherCode === 'number') {
-      const weather: WeatherType =
-        action.weatherCode === 2 ? 'snow' : action.weatherCode === 1 ? 'rain' : 'clear';
-      engine.setWeather(weather, true);
-      notes.push(weather === 'clear' ? 'погода → ясно' : weather === 'rain' ? 'погода → дождь' : 'погода → снег');
-    }
-    if (typeof action.spawnMobCode === 'number') {
-      const mobCmd =
-        action.spawnMobCode === 2
-          ? '/summon villager'
-          : action.spawnMobCode === 4
-            ? '/summon zombie'
-            : '/summon sheep';
-      engine.sendChatOrCommand(mobCmd);
-      notes.push(`призван моб (${mobCmd.replace('/summon ', '')})`);
-    }
-    return notes.length > 0 ? `Применено в мире: ${notes.join(', ')}.` : 'Решение директора применено.';
+    return engine.applyDecisionAction(action);
   }, []);
+
+  const runLiveDecisionPulse = useCallback(
+    async (mode: DecisionMode, source: 'auto' | 'hotkey' | 'chat', autoExecute: boolean) => {
+      const engine = engineRef.current;
+      if (!engine || hudRef.current.appState !== 'playing') return;
+      if (decisionPulseBusyRef.current) return;
+
+      decisionPulseBusyRef.current = true;
+      setDecisionPulseActive(true);
+      if (source !== 'auto') {
+        engine.notifyDecision(`Decision 2: анализ (${mode})…`);
+      }
+
+      try {
+        const snapshot = await handleCaptureDecisionSnapshot();
+        const data = await evaluateGeminiDecision({
+          mode,
+          telemetry: buildLiveDecisionTelemetry(),
+          screenshotDataUrl: snapshot,
+          imageResolution: mode === 'world_architect' || mode === 'scene_critic' ? 'medium' : 'low',
+        });
+
+        const minConf = source === 'auto' ? 0.58 : 0.45;
+        let appliedMessage: string | undefined;
+
+        if (autoExecute && data.directorAction && data.directorAction.confidence >= minConf) {
+          appliedMessage = engine.applyDecisionAction(data.directorAction);
+        } else if (mode === 'scene_critic') {
+          const scoreAns = data.answers.find((a) => a.key === 'scene_quality');
+          const buildAns = data.answers.find((a) => a.key === 'recommended_build');
+          const scoreText =
+            scoreAns?.type === 'score'
+              ? `${scoreAns.topLevelLabel} (${scoreAns.score.toFixed(1)}/${scoreAns.maxScore})`
+              : 'Готово';
+          const buildText = buildAns?.type === 'choice' ? ` · Совет: ${buildAns.choiceLabel}` : '';
+          appliedMessage = `Оценка кадра: ${scoreText}${buildText} (${data.elapsedMs} мс, 0 ток.)`;
+          engine.notifyDecision(appliedMessage, `[Decision 2 Критик] ${appliedMessage}`);
+        } else if (data.directorAction) {
+          const pct = Math.round(data.directorAction.confidence * 100);
+          appliedMessage = `Decision 2 (${pct}%): ${data.directorAction.label} (ниже порога авто-исполнения)`;
+          engine.notifyDecision(appliedMessage, `[Decision 2] ${appliedMessage}`);
+        }
+
+        const firstChoice = data.answers.find((a) => a.type === 'choice');
+        const headline =
+          data.directorAction?.label ??
+          (firstChoice && firstChoice.type === 'choice' ? firstChoice.choiceLabel : mode);
+        const topConf = data.directorAction?.confidence ?? data.answers[0]?.confidence ?? 0;
+
+        handleRecordDecision({
+          mode,
+          source,
+          elapsedMs: data.elapsedMs,
+          headline,
+          confidence: topConf,
+          appliedMessage,
+          response: data,
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Сбой Gemini Decisions API';
+        if (source === 'auto') {
+          setAutoDirectorEnabled(false);
+          engine.notifyDecision(
+            'Авто-Директор приостановлен (ошибка API)',
+            `[Авто-Директор Decision 2] Остановлен: ${msg}`,
+          );
+        } else {
+          engine.notifyDecision(`Decision 2: ${msg}`, `[Decision 2] ${msg}`);
+        }
+      } finally {
+        decisionPulseBusyRef.current = false;
+        setDecisionPulseActive(false);
+      }
+    },
+    [buildLiveDecisionTelemetry, handleCaptureDecisionSnapshot, handleRecordDecision],
+  );
+
+  runLiveDecisionPulseRef.current = runLiveDecisionPulse;
+
+  useEffect(() => {
+    if (!autoDirectorEnabled) return;
+    const timer = window.setInterval(() => {
+      const cur = hudRef.current;
+      if (cur.appState !== 'playing' || cur.chatOpen || geminiDecisionsOpen) return;
+      const isNight = cur.timeOfDay > 0.78 || cur.timeOfDay < 0.14;
+      const mode: DecisionMode = cur.hp <= 13 || isNight ? 'combat_tactics' : 'world_director';
+      void runLiveDecisionPulse(mode, 'auto', true);
+    }, 45_000);
+    return () => window.clearInterval(timer);
+  }, [autoDirectorEnabled, geminiDecisionsOpen, runLiveDecisionPulse]);
 
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#7db5ff] touch-game-surface">
@@ -1264,95 +1487,77 @@ function MinecraftGameApp() {
         className="fixed inset-0 w-full h-full touch-game-surface"
       />
 
-      {/* Startup Preload Screen: completes Rust WASM + 8K PBR + 26 GLB models BEFORE Title/Gameplay */}
+      {/* Brutal Forged Bedrock Startup Preload Screen: zero AI slop, hard chiseled voxel iron */}
       {!hud.preloadProgress.ready && (
         <div
           data-testid="preload-screen"
-          className="fixed inset-0 z-[100] flex flex-col items-center justify-center px-6 select-none bg-[#121417] text-[#f5f5f5]"
-          style={{
-            backgroundImage:
-              'radial-gradient(circle at 50% 35%, rgba(44, 62, 48, 0.45) 0%, rgba(16, 18, 22, 0.96) 72%)',
-          }}
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center px-5 select-none mc-brutal-bg text-[#f2f2f0]"
         >
-          <div className="w-full max-w-[540px] border-2 border-[#3c434d] bg-[#1b1f25] shadow-[0_20px_60px_rgba(0,0,0,0.75)] p-7">
-            <div className="flex items-center justify-between border-b-2 border-[#2c323a] pb-4 mb-5">
-              <div>
-                <h1
-                  className="text-3xl font-black tracking-[0.14em] text-[#f4f4f0] uppercase"
-                  style={{ textShadow: '0 3px 0 #1e241d, 0 5px 14px rgba(0,0,0,0.65)' }}
-                >
-                  MINECRAFT
-                </h1>
-                <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.18em] text-[#86efac]">
-                  R BETA STABLE · 100% RUST WASM · 8K PBR
-                </p>
-              </div>
-              <div className="text-right font-mono">
-                <div className="text-2xl font-bold tabular-nums text-[#7ec850]">
-                  {hud.preloadProgress.percent}%
-                </div>
-                <div className="text-[10px] uppercase tracking-wider text-[#9ca3af]">
-                  ЗАГРУЗКА
-                </div>
+          <div className="relative w-full max-w-[560px] mc-brutal-slab p-7 sm:p-8">
+            {/* 4 Riveted Iron Corner Bolts */}
+            <div className="pointer-events-none absolute top-2.5 left-2.5 w-2.5 h-2.5 bg-[#46464d] border border-[#050506]" />
+            <div className="pointer-events-none absolute top-2.5 right-2.5 w-2.5 h-2.5 bg-[#46464d] border border-[#050506]" />
+            <div className="pointer-events-none absolute bottom-2.5 left-2.5 w-2.5 h-2.5 bg-[#46464d] border border-[#050506]" />
+            <div className="pointer-events-none absolute bottom-2.5 right-2.5 w-2.5 h-2.5 bg-[#46464d] border border-[#050506]" />
+
+            <div className="flex items-end justify-between gap-4 pb-4">
+              <h1
+                className="font-pixel text-3xl sm:text-4xl font-black tracking-[0.08em] text-[#f4f4ef] uppercase leading-none"
+                style={{ textShadow: '4px 4px 0 #050506, -1px -1px 0 #48484f' }}
+              >
+                MINECRAFT
+              </h1>
+              <div
+                data-testid="preload-percent"
+                className="font-mono text-2xl sm:text-3xl font-black tabular-nums text-[#f0f0eb] leading-none tracking-tight"
+                style={{ textShadow: '3px 3px 0 #050506' }}
+              >
+                {hud.preloadProgress.percent}%
               </div>
             </div>
 
-            <div className="mb-2 flex items-baseline justify-between gap-3">
-              <span className="text-sm font-bold text-[#f3f4f6]">{hud.preloadProgress.stage}</span>
-              <span className="font-mono text-xs text-[#a3b1a8] truncate max-w-[60%] text-right">
+            {/* Heavy Forged Crimson Divider */}
+            <div className="h-1.5 w-full bg-[#a82424] border-y border-[#050506] mb-6" />
+
+            {/* Blunt Raw Stage Readout */}
+            <div className="mb-3 flex items-baseline justify-between gap-3">
+              <span className="font-mono text-xs sm:text-sm font-bold uppercase tracking-wide text-[#f0f0eb] truncate">
+                {hud.preloadProgress.stage}
+              </span>
+              <span className="font-mono text-xs text-[#9c9ca6] truncate max-w-[46%] text-right shrink-0">
                 {hud.preloadProgress.detail}
               </span>
             </div>
 
-            {/* Authentic Minecraft-style beveled progress bar */}
-            <div className="h-5 w-full bg-[#0d1013] border-2 border-[#3a4149] p-0.5 mb-5">
-              <div
-                data-testid="preload-progress-bar"
-                className="h-full bg-[#5ea832] transition-[width] duration-150 ease-out relative"
-                style={{
-                  width: `${Math.max(4, hud.preloadProgress.percent)}%`,
-                  boxShadow: 'inset 0 2px 0 rgba(190, 242, 100, 0.45), inset 0 -2px 0 rgba(22, 65, 18, 0.65)',
-                }}
-              />
+            {/* 20-Block Hard-Edged Segmented Voxel Forge Bar */}
+            <div
+              data-testid="preload-progress-bar"
+              className="grid grid-cols-20 gap-1 bg-[#080809] border-4 border-[#040405] p-1.5 shadow-[inset_2px_2px_0_#000000,inset_-2px_-2px_0_#2b2b30]"
+            >
+              {Array.from({ length: 20 }).map((_, idx) => {
+                const filledCount = Math.max(1, Math.round((hud.preloadProgress.percent / 100) * 20));
+                const filled = idx < filledCount;
+                const complete = hud.preloadProgress.percent >= 100;
+                return (
+                  <div
+                    key={idx}
+                    className={`h-5 ${
+                      filled
+                        ? complete
+                          ? 'bg-[#4f8f34] border-t-2 border-l border-[#86c963] border-b-2 border-r border-[#234516]'
+                          : 'bg-[#b92929] border-t-2 border-l border-[#ef5350] border-b-2 border-r border-[#5c1111]'
+                        : 'bg-[#17171a] border border-[#232328]'
+                    }`}
+                  />
+                );
+              })}
             </div>
 
-            <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
-              <div
-                className={`border px-2.5 py-2 ${
-                  hud.preloadProgress.percent >= 22
-                    ? 'border-[#4d7c36] bg-[#1d2b1c] text-[#bbf7d0]'
-                    : 'border-[#2f353d] bg-[#14171c] text-[#9ca3af]'
-                }`}
-              >
-                <div className="font-bold">Rust WASM</div>
-                <div className="text-[10px] opacity-80">
-                  {hud.preloadProgress.percent >= 22 ? 'Готово' : 'Загрузка...'}
-                </div>
-              </div>
-              <div
-                className={`border px-2.5 py-2 ${
-                  hud.ultraAssets.textures4kReady || hud.preloadProgress.percent >= 64
-                    ? 'border-[#4d7c36] bg-[#1d2b1c] text-[#bbf7d0]'
-                    : 'border-[#2f353d] bg-[#14171c] text-[#9ca3af]'
-                }`}
-              >
-                <div className="font-bold">8K PBR</div>
-                <div className="text-[10px] opacity-80 truncate">
-                  {hud.ultraAssets.textures4kReady ? hud.ultraAssets.textures4kResolution : 'Подготовка...'}
-                </div>
-              </div>
-              <div
-                className={`border px-2.5 py-2 ${
-                  hud.ultraAssets.modelsLoaded >= hud.ultraAssets.modelsTotal
-                    ? 'border-[#4d7c36] bg-[#1d2b1c] text-[#bbf7d0]'
-                    : 'border-[#2f353d] bg-[#14171c] text-[#9ca3af]'
-                }`}
-              >
-                <div className="font-bold">3D GLB</div>
-                <div className="text-[10px] opacity-80">
-                  {hud.ultraAssets.modelsLoaded}/{hud.ultraAssets.modelsTotal}
-                </div>
-              </div>
+            <div className="mt-4 flex items-center justify-between font-mono text-[11px] text-[#7a7a85] uppercase tracking-wider">
+              <span>RUST WASM · 512 ЧАНКОВ</span>
+              <span>
+                {hud.ultraAssets.texturesPbrTier} PBR · {hud.ultraAssets.modelsLoaded}/{hud.ultraAssets.modelsTotal} GLB
+              </span>
             </div>
           </div>
         </div>
@@ -1371,7 +1576,7 @@ function MinecraftGameApp() {
           onOpenWorlds={handleOpenWorlds}
           onOpenMultiplayer={handleOpenMultiplayerFromTitle}
           onOpenRustCanary={() => setRustCanaryOpen(true)}
-          onOpenGeminiDecisions={() => handleOpenGeminiDecisions('scene_critic')}
+          onOpenGeminiDecisions={() => handleOpenGeminiDecisions('world_director')}
           onOpenGoogleDrive={handleOpenGoogleDrive}
           onOpenIntegrations={handleOpenWorkspace}
         />
@@ -1484,10 +1689,26 @@ function MinecraftGameApp() {
           <ChatConsole
             open={hud.chatOpen}
             messages={hud.chatMessages}
+            chatShieldEnabled={chatShieldEnabled}
+            onToggleChatShield={() => setChatShieldEnabled((v) => !v)}
             onSubmit={handleSendChat}
             onClose={handleCloseChat}
           />
         )}
+
+        {!cinematicHudHidden &&
+          !photoModeOpen &&
+          hud.appState === 'playing' &&
+          (autoDirectorEnabled || decisionPulseActive) && (
+            <div
+              data-testid="decision-live-hud"
+              className="fixed top-3 right-3 z-30 pointer-events-none bg-[#121214]/92 border-2 border-[#a82424] px-2.5 py-1 font-pixel text-[10px] text-[#f5f5f2] shadow-[3px_3px_0_#050506]"
+            >
+              {decisionPulseActive
+                ? 'DECISION 2 · ОПРОС…'
+                : 'DECISION 2 · АВТО [V]'}
+            </div>
+          )}
 
       {hud.appState === 'playing' && touchControlsEnabled && (
         <MobileControls
@@ -1781,6 +2002,7 @@ function MinecraftGameApp() {
           onOpenMultiplayer={handleOpenMultiplayer}
           onOpenRustCanary={() => setRustCanaryOpen(true)}
           onOpenGeminiDecisions={() => handleOpenGeminiDecisions('world_director')}
+          autoDirectorEnabled={autoDirectorEnabled}
           onOpenGoogleDrive={handleOpenGoogleDrive}
           onOpenIntegrations={handleOpenWorkspace}
           onOpenGoogleMaps={handleOpenGoogleMaps}
@@ -1850,7 +2072,7 @@ function MinecraftGameApp() {
 
         {controlsOpen && <ControlsModal onClose={handleCloseControls} />}
 
-        {rustCanaryOpen && (
+        {rustCanaryOpen && hud.preloadProgress.ready && (
           <RustCanaryModal
             initialSeed={hud.seed}
             isPlaying={hud.appState !== 'title'}
@@ -1863,30 +2085,19 @@ function MinecraftGameApp() {
           <GeminiDecisionsModal
             initialMode={geminiDecisionsMode}
             isPlaying={hud.appState !== 'title'}
-            telemetry={{
-              seed: hud.seed,
-              creative: hud.mode === 'creative',
-              pos: { x: hud.x, y: hud.y, z: hud.z },
-              health: hud.hp,
-              hunger: hud.hunger,
-              blocksMined: hud.blocksMined,
-              blocksPlaced: hud.blocksPlaced,
-              renderedChunks: hud.renderDistance * hud.renderDistance * 4,
-              mobCount: hud.mobsDefeated + 12,
-              timeOfDay: hud.timeOfDay,
-              selectedBlock: hud.targetBlockName ?? 'Блок',
-              biome: hud.biome,
-              dimension: hud.dimension,
-              weather: hud.weather,
-              mobsDefeated: hud.mobsDefeated,
-              xpLevel: hud.xpLevel,
-            }}
+            telemetry={buildLiveDecisionTelemetry()}
+            autoDirectorEnabled={autoDirectorEnabled}
+            chatShieldEnabled={chatShieldEnabled}
+            history={decisionHistory}
+            onToggleAutoDirector={() => setAutoDirectorEnabled((v) => !v)}
+            onToggleChatShield={() => setChatShieldEnabled((v) => !v)}
+            onRecordDecision={handleRecordDecision}
             onCaptureSnapshot={handleCaptureDecisionSnapshot}
             onApplyDirectorAction={handleApplyDirectorAction}
             onLaunchSeed={(seedText, creative) =>
               handleStart(creative ? 'creative' : 'survival', seedText, hud.difficulty, hud.worldPreset)
             }
-            onSendSafeChat={handleSendChat}
+            onSendSafeChat={(msg) => engineRef.current?.sendChatOrCommand(msg)}
             onClose={() => setGeminiDecisionsOpen(false)}
           />
         )}

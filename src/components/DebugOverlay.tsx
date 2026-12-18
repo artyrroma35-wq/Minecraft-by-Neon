@@ -108,7 +108,7 @@ export const DebugOverlay = memo(function DebugOverlay({
 
   const rightLines: string[] = [
     `${hud.renderBackendLabel} · Качество: ${hud.graphicsQuality.toUpperCase()} · Шейдеры: ${hud.shaderMode} · LUT: ${hud.colorGrade}`,
-    `Текстуры PBR: ${hud.ultraAssets.textures4kResolution} · 3D GLB: ${hud.ultraAssets.modelsLoaded}/${hud.ultraAssets.modelsTotal}${hud.ultraAssets.modelsTriangles > 0 ? ` (${(hud.ultraAssets.modelsTriangles / 1000).toFixed(1)}K tris)` : ''} · FLAC: ${hud.ultraAssets.flacLoaded}/${hud.ultraAssets.flacTotal}`,
+    `Текстуры PBR: ${hud.ultraAssets.texturesPbrResolution}${hud.ultraAssets.ktx2BasisReady ? ` · KTX2/Basis${hud.ultraAssets.ktx2Formats.length > 0 ? ` (${hud.ultraAssets.ktx2Formats.slice(0, 2).join('/')})` : ''}` : ''} · 3D GLB: ${hud.ultraAssets.modelsLoaded}/${hud.ultraAssets.modelsTotal}${hud.ultraAssets.modelsTriangles > 0 ? ` (${(hud.ultraAssets.modelsTriangles / 1000).toFixed(1)}K tris)` : ''} · FLAC: ${hud.ultraAssets.flacLoaded}/${hud.ultraAssets.flacTotal}`,
     `Звук v1 Beta: ${hud.audioQualityLabel} · ${hud.acousticZoneLabel}`,
     perf
       ? `Draw Calls: ${perf.drawCalls} · Треугольники: ${perf.triangles.toLocaleString('ru-RU')}`

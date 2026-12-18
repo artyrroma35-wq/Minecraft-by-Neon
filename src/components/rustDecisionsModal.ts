@@ -47,8 +47,30 @@ const MODE_META: Record<DecisionMode, ModeUiMeta> = {
     tabLabel: 'ИИ-директор',
     title: 'Калиброванный ИИ-директор мира',
     description:
-      'Анализирует координаты, здоровье, время суток и активность игрока, выбирая событие для живого Rust-движка (погода, закат или спавн моба).',
+      'Анализирует координаты, здоровье, время суток и активность игрока, выбирая событие для живого Rust-движка (погода, закат, страж, башня или спавн моба).',
     actionLabel: 'Запросить решение директора',
+    needsText: false,
+    placeholder: '',
+    defaultText: '',
+  },
+  combat_tactics: {
+    id: 'combat_tactics',
+    tabLabel: 'Бой / Тактика',
+    title: 'Боевой советник и арбитр выживания',
+    description:
+      'Оценивает HP, голод, броню и время суток — выбирает экстренное лечение, призыв голема/волков, башню-укрытие или контр-рейд.',
+    actionLabel: 'Оценить боевую ситуацию',
+    needsText: false,
+    placeholder: '',
+    defaultText: '',
+  },
+  world_architect: {
+    id: 'world_architect',
+    tabLabel: 'Архитектор',
+    title: '3D-Архитектор и постановка света',
+    description:
+      'По текущему 3D-кадру и биому подбирает оптимальный чертёж из каталога построек и световую схему.',
+    actionLabel: 'Подобрать чертёж и свет',
     needsText: false,
     placeholder: '',
     defaultText: '',
@@ -92,7 +114,7 @@ function createAnswerCard(answer: NormalizedDecisionAnswer): HTMLElement {
   badgeEl.className = 'font-mono-num text-[11px] font-semibold px-1.5 py-0.5 border border-[#444]';
 
   if (answer.type === 'noul') {
-    const pct = Math.round(answer.probability * 100);
+    const pct = Math.round(answer.noul * 100);
     badgeEl.textContent = `${answer.verdict ? 'ДА' : 'НЕТ'} · ${pct}%`;
     badgeEl.style.backgroundColor = answer.verdict ? '#2f6d24' : '#6b2828';
     badgeEl.style.color = '#ffffff';
@@ -169,7 +191,7 @@ export function mountRustDecisionsModal(
       <div class="flex items-start justify-between gap-3">
         <div class="flex flex-col gap-0.5 min-w-0">
           <h2 class="font-pixel text-base sm:text-lg text-[#1f1f1f]">Gemini Decisions API</h2>
-          <p class="text-xs text-[#3f3f3f] font-mono-num">Модель: gemini-decision-2 · Калиброванные оценки noul / choice / score</p>
+          <p class="text-xs text-[#3f3f3f] font-mono-num">Модель: gemini-decision-2 · Калиброванные оценки bool / choice / score</p>
         </div>
         <button id="btn-dec-close" type="button" data-testid="decisions-close-btn" class="mc-btn px-3 py-1.5 font-pixel text-xs cursor-pointer whitespace-nowrap shrink-0">Закрыть</button>
       </div>
@@ -344,7 +366,7 @@ export function mountRustDecisionsModal(
 
       const data = payload as DecisionEvaluateResponse;
       resultsWrapEl.classList.remove('hidden');
-      summaryEl.textContent = data.summaryText;
+      summaryEl.textContent = data.directorAction?.label ?? MODE_META[activeMode].title;
       metaEl.textContent = `${data.model} · ${data.elapsedMs} мс · ${data.totalOutputTokens} вых. токенов`;
 
       if (screenshotDataUrl) {
@@ -359,15 +381,15 @@ export function mountRustDecisionsModal(
       if (data.directorAction) {
         lastDirectorAction = data.directorAction;
         actionTitleEl.textContent = data.directorAction.label;
-        actionDescEl.textContent = data.directorAction.description;
+        actionDescEl.textContent = data.directorAction.summary;
         applyBtn.textContent = 'Применить в Rust-мире';
         actionBarEl.classList.remove('hidden');
       } else if (activeMode === 'seed_triage' && hooks.applySeedFromTriage) {
-        const safeAns = data.answers.find((a) => a.key === 'is_safe_content' && a.type === 'noul');
-        const creativeAns = data.answers.find((a) => a.key === 'prefers_creative_mode' && a.type === 'noul');
-        const isSafe = !safeAns || (safeAns.type === 'noul' && safeAns.probability >= 0.5);
+        const safeAns = data.answers.find((a) => a.key === 'is_safe_prompt' && a.type === 'noul');
+        const creativeAns = data.answers.find((a) => a.key === 'recommended_creative' && a.type === 'noul');
+        const isSafe = !safeAns || (safeAns.type === 'noul' && safeAns.noul >= 0.5);
         if (isSafe) {
-          lastTriageCreative = Boolean(creativeAns && creativeAns.type === 'noul' && creativeAns.probability >= 0.5);
+          lastTriageCreative = Boolean(creativeAns && creativeAns.type === 'noul' && creativeAns.noul >= 0.5);
           actionTitleEl.textContent = lastTriageCreative
             ? 'Запустить мир в Творческом режиме'
             : 'Запустить мир в режиме Выживания';

@@ -6,7 +6,7 @@ import {
   parseDecisionEvaluateBody,
 } from './geminiDecisions';
 
-test('parseDecisionEvaluateBody validates modes, telemetry, and base64 image data URLs', () => {
+test('parseDecisionEvaluateBody validates all 6 modes, telemetry, image resolutions, and base64 image data URLs', () => {
   const badMode = parseDecisionEvaluateBody({ mode: 'unknown_mode' });
   assert.equal(badMode.ok, false);
 
@@ -20,7 +20,7 @@ test('parseDecisionEvaluateBody validates modes, telemetry, and base64 image dat
   assert.equal(badImg.ok, false);
 
   const valid = parseDecisionEvaluateBody({
-    mode: 'scene_critic',
+    mode: 'world_architect',
     screenshotDataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
     telemetry: {
       seed: '777',
@@ -28,9 +28,13 @@ test('parseDecisionEvaluateBody validates modes, telemetry, and base64 image dat
       pos: { x: 12.34, y: 74.2, z: -4.8 },
       health: 20,
       hunger: 18,
+      armorDefense: 14,
+      dayCount: 5,
+      shaderMode: 'vibrant',
+      colorGrade: 'golden',
       blocksMined: 5,
       blocksPlaced: 24,
-      renderedChunks: 25,
+      renderedChunks: 512,
       mobCount: 12,
       timeOfDay: 0.25,
       selectedBlock: 'Кирпичи',
@@ -40,14 +44,28 @@ test('parseDecisionEvaluateBody validates modes, telemetry, and base64 image dat
   if (valid.ok) {
     assert.equal(valid.value.image?.mimeType, 'image/jpeg');
     assert.equal(valid.value.image?.base64Data, '/9j/4AAQSkZJRg==');
+    assert.equal(valid.value.image?.resolution, 'medium');
     assert.equal(valid.value.telemetry.blocksPlaced, 24);
+    assert.equal(valid.value.telemetry.armorDefense, 14);
+    assert.equal(valid.value.telemetry.dayCount, 5);
+  }
+
+  const fastPulse = parseDecisionEvaluateBody({
+    mode: 'combat_tactics',
+    screenshotDataUrl: 'data:image/jpeg;base64,AAAA',
+  });
+  assert.equal(fastPulse.ok, true);
+  if (fastPulse.ok) {
+    assert.equal(fastPulse.value.image?.resolution, 'low');
   }
 });
 
-test('buildDecisionSpec creates valid batched gemini-decision-2 requests for all 4 modes', () => {
+test('buildDecisionSpec creates valid batched gemini-decision-2 requests for all 6 modes', () => {
   const modes = [
     { mode: 'scene_critic' as const, screenshotDataUrl: 'data:image/jpeg;base64,AAAA' },
     { mode: 'world_director' as const },
+    { mode: 'combat_tactics' as const, screenshotDataUrl: 'data:image/jpeg;base64,AAAA' },
+    { mode: 'world_architect' as const, screenshotDataUrl: 'data:image/jpeg;base64,AAAA' },
     { mode: 'seed_triage' as const, textInput: 'Построить каменную крепость на острове' },
     { mode: 'chat_moderation' as const, textInput: 'Пойдём вместе искать алмазы на y=12!' },
   ];
@@ -75,13 +93,13 @@ test('buildDecisionSpec creates valid batched gemini-decision-2 requests for all
   }
 });
 
-test('normalizeDecisionResponse formats noul, choice, score, and director actions accurately', () => {
-  const parsed = parseDecisionEvaluateBody({ mode: 'world_director' });
-  assert.equal(parsed.ok, true);
-  if (!parsed.ok) return;
-
-  const spec = buildDecisionSpec(parsed.value);
-  const normalized = normalizeDecisionResponse(
+test('normalizeDecisionResponse formats world_director, combat_tactics, world_architect, and scene_critic actions accurately', () => {
+  // 1. world_director
+  const directorReq = parseDecisionEvaluateBody({ mode: 'world_director' });
+  assert.equal(directorReq.ok, true);
+  if (!directorReq.ok) return;
+  const directorSpec = buildDecisionSpec(directorReq.value);
+  const directorNorm = normalizeDecisionResponse(
     'world_director',
     {
       director_event: {
@@ -103,15 +121,95 @@ test('normalizeDecisionResponse formats noul, choice, score, and director action
         confidence: 0.81,
       },
     },
-    spec,
+    directorSpec,
     142.4,
     0,
   );
+  assert.equal(directorNorm.model, 'gemini-decision-2');
+  assert.equal(directorNorm.totalOutputTokens, 0);
+  assert.equal(directorNorm.elapsedMs, 142);
+  assert.equal(directorNorm.directorAction?.actionId, 'sunset_atmosphere');
+  assert.equal(directorNorm.directorAction?.timeOfDay, 0.72);
+  assert.equal(directorNorm.directorAction?.colorGrade, 'golden');
 
-  assert.equal(normalized.model, 'gemini-decision-2');
-  assert.equal(normalized.totalOutputTokens, 0);
-  assert.equal(normalized.elapsedMs, 142);
-  assert.equal(normalized.answers.length, 3);
-  assert.equal(normalized.directorAction?.actionId, 'sunset_atmosphere');
-  assert.equal(normalized.directorAction?.timeOfDay, 0.72);
+  // 2. combat_tactics -> emergency_supply_drop
+  const combatReq = parseDecisionEvaluateBody({ mode: 'combat_tactics', telemetry: { health: 6, hunger: 5 } });
+  assert.equal(combatReq.ok, true);
+  if (!combatReq.ok) return;
+  const combatSpec = buildDecisionSpec(combatReq.value);
+  const combatNorm = normalizeDecisionResponse(
+    'combat_tactics',
+    {
+      tactical_order: {
+        type: 'choice',
+        choice: 'emergency_supply_drop',
+        confidence: 0.91,
+        probabilities: { emergency_supply_drop: 0.91, summon_golem_ally: 0.09 },
+      },
+      survival_threat_level: {
+        type: 'score',
+        score: 3.8,
+        confidence: 0.88,
+        probabilities: { '3': 0.2, '4': 0.8 },
+      },
+      should_retreat_or_heal: { type: 'noul', noul: 0.95, confidence: 0.95 },
+    },
+    combatSpec,
+    98.2,
+    0,
+  );
+  assert.equal(combatNorm.directorAction?.actionId, 'emergency_supply_drop');
+  assert.equal(combatNorm.directorAction?.healPlayer, true);
+  assert.equal(combatNorm.directorAction?.grantSupplyKit, 'emergency_survival');
+
+  // 3. world_architect -> combines blueprint + lighting preset
+  const archReq = parseDecisionEvaluateBody({ mode: 'world_architect' });
+  assert.equal(archReq.ok, true);
+  if (!archReq.ok) return;
+  const archSpec = buildDecisionSpec(archReq.value);
+  const archNorm = normalizeDecisionResponse(
+    'world_architect',
+    {
+      recommended_blueprint: {
+        type: 'choice',
+        choice: 'pagoda',
+        confidence: 0.79,
+        probabilities: { pagoda: 0.79, observatory: 0.21 },
+      },
+      recommended_lighting: {
+        type: 'choice',
+        choice: 'sunset_golden',
+        confidence: 0.86,
+        probabilities: { sunset_golden: 0.86, day_neo: 0.14 },
+      },
+    },
+    archSpec,
+    115,
+    0,
+  );
+  assert.equal(archNorm.directorAction?.blueprintId, 'pagoda');
+  assert.equal(archNorm.directorAction?.colorGrade, 'golden');
+  assert.equal(archNorm.directorAction?.shaderMode, 'vibrant');
+  assert.equal(archNorm.directorAction?.timeOfDay, 0.72);
+
+  // 4. scene_critic -> maps recommended_build to executable BlueprintId
+  const criticReq = parseDecisionEvaluateBody({ mode: 'scene_critic' });
+  assert.equal(criticReq.ok, true);
+  if (!criticReq.ok) return;
+  const criticSpec = buildDecisionSpec(criticReq.value);
+  const criticNorm = normalizeDecisionResponse(
+    'scene_critic',
+    {
+      recommended_build: {
+        type: 'choice',
+        choice: 'fortress',
+        confidence: 0.82,
+        probabilities: { fortress: 0.82, watchtower: 0.18 },
+      },
+    },
+    criticSpec,
+    120,
+    0,
+  );
+  assert.equal(criticNorm.directorAction?.blueprintId, 'castle');
 });

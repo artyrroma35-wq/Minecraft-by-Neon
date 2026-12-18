@@ -69,6 +69,12 @@ export interface TerrainMaterialBundle {
   dropBlockCutoutMat: THREE.MeshStandardMaterial;
 }
 
+export interface BaseTerrainMaterialBundle {
+  opaqueMaterial: THREE.MeshLambertNodeMaterial;
+  cutoutMaterial: THREE.MeshLambertMaterial;
+  waterMaterial: THREE.MeshLambertMaterial;
+}
+
 /**
  * Builds WebGPU/WebGL2 TSL Vibrant Visuals PBR materials:
  * - Opaque terrain: zero-bleed textureGrad, 2-step POM, MER roughness/metalness, Ice/Glass Fresnel,
@@ -661,5 +667,43 @@ export function createTerrainMaterials(
     dropShadowMat,
     dropBlockOpaqueMat,
     dropBlockCutoutMat,
+  };
+}
+
+/**
+ * Lightweight, guaranteed-compilable base voxel terrain materials for software WebGL2
+ * renderers (SwiftShader/llvmpipe) and automatic compile-error / zero-draw-call fallback.
+ * Uses only a single atlas color lookup per fragment (zero POM, zero dFdx/dFdy/textureGrad,
+ * zero extra PBR samplers) so SwiftShader compiles in milliseconds and renders reliably.
+ */
+export function createBaseTerrainMaterials(atlas: AtlasBundle): BaseTerrainMaterialBundle {
+  const opaqueMaterial = new THREE.MeshLambertNodeMaterial({
+    vertexColors: false,
+  });
+  const aTileRect = attribute('aTileRect', 'vec4');
+  const tileUv = clamp(fract(uv()), vec2(0.012), vec2(0.988));
+  const atlasTileUv = aTileRect.xy.add(tileUv.mul(aTileRect.zw));
+  opaqueMaterial.colorNode = texture(atlas.colorTexture, atlasTileUv).rgb.mul(vertexColor().rgb);
+
+  const cutoutMaterial = new THREE.MeshLambertMaterial({
+    map: atlas.colorTexture,
+    vertexColors: true,
+    alphaTest: 0.45,
+    side: THREE.DoubleSide,
+  });
+
+  const waterMaterial = new THREE.MeshLambertMaterial({
+    map: atlas.colorTexture,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.74,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  return {
+    opaqueMaterial,
+    cutoutMaterial,
+    waterMaterial,
   };
 }

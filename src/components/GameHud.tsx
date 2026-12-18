@@ -1078,9 +1078,10 @@ export const GameHud = memo(function GameHud({
       )}
 
       {/* Toast message */}
-      {hud.toastMessage && (
+      {hud.toastMessage && hud.toastMessage.trim().length > 0 && (
         <div
-          className={`fixed left-1/2 -translate-x-1/2 px-3.5 py-1.5 font-pixel text-xs text-[#ffff55] mc-text-shadow max-w-[90vw] text-center ${
+          data-testid="hud-toast"
+          className={`fixed left-1/2 -translate-x-1/2 z-40 pointer-events-none px-3.5 py-1.5 font-pixel text-xs text-[#ffff55] mc-text-shadow max-w-[90vw] text-center ${
             hud.activeBoss || hud.raid.active ? 'top-20' : 'top-14'
           }`}
           style={{ backgroundColor: 'rgba(20, 20, 20, 0.86)', border: '2px solid #0e0e0e' }}

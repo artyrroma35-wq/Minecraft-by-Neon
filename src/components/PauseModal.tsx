@@ -43,6 +43,7 @@ interface PauseModalProps {
   onOpenMultiplayer: () => void;
   onOpenRustCanary?: () => void;
   onOpenGeminiDecisions?: () => void;
+  autoDirectorEnabled?: boolean;
   onOpenGoogleDrive: () => void;
   onOpenIntegrations: () => void;
   onOpenGoogleMaps?: () => void;
@@ -85,6 +86,7 @@ export function PauseModal({
   onOpenMultiplayer,
   onOpenRustCanary,
   onOpenGeminiDecisions,
+  autoDirectorEnabled = false,
   onOpenGoogleDrive,
   onOpenIntegrations,
   onOpenGoogleMaps,
@@ -258,7 +260,7 @@ export function PauseModal({
                     onClick={onOpenRustCanary}
                     className="mc-btn py-2 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap"
                   >
-                    R Beta (Rust)…
+                    Ultra Canary v1.1
                   </button>
                 )}
 
@@ -267,9 +269,9 @@ export function PauseModal({
                     type="button"
                     data-testid="pause-decisions-btn"
                     onClick={onOpenGeminiDecisions}
-                    className="mc-btn py-2 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap"
+                    className={`${autoDirectorEnabled ? 'mc-brutal-btn-crimson' : 'mc-btn'} py-2 px-2.5 font-pixel text-xs cursor-pointer whitespace-nowrap`}
                   >
-                    Decision 2…
+                    {autoDirectorEnabled ? 'Decision 2 · АВТО' : 'Decision 2…'}
                   </button>
                 )}
 
@@ -424,26 +426,34 @@ export function PauseModal({
                 </div>
               </div>
 
-              {/* Resource Pack (8K PBR + 150K 3D GLB Models + Lossless FLAC Audio) */}
+              {/* Resource Pack (PBR + KTX2/Basis + 150K 3D GLB Models + Lossless FLAC Audio) */}
               <div className="flex flex-col gap-1.5" data-testid="pause-ultra-assets">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-pixel text-[11px] text-[#3b3b3b]">Ресурсы (8K · 150K 3D · FLAC)</span>
-                  <span className="text-[10px] font-mono text-[#4a4a4a] truncate">
-                    {hud.ultraAssets.textures4kResolution} · {hud.ultraAssets.modelsLoaded}/{hud.ultraAssets.modelsTotal} 3D
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-pixel text-[11px] text-[#3b3b3b] whitespace-nowrap">
+                      Ресурсы ({hud.ultraAssets.texturesPbrTier} PBR · 3D · FLAC)
+                    </span>
+                    <span className="text-[10px] font-mono text-[#4a4a4a] whitespace-nowrap">
+                      {hud.ultraAssets.texturesPbrResolution}
+                      {hud.ultraAssets.ktx2BasisReady ? ' · KTX2' : ''}
+                    </span>
+                  </div>
+                  <div className="text-[10px] font-mono text-[#4a4a4a]">
+                    {hud.ultraAssets.modelsLoaded}/{hud.ultraAssets.modelsTotal} 3D
                     {hud.ultraAssets.modelsTriangles > 0
                       ? ` (${(hud.ultraAssets.modelsTriangles / 1000).toFixed(1)}K tris)`
                       : ''} · {hud.ultraAssets.flacLoaded}/{hud.ultraAssets.flacTotal} FLAC
-                  </span>
+                  </div>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
                     data-testid="toggle-ultra-4k"
-                    aria-pressed={hud.ultraAssets.textures4kEnabled}
-                    onClick={() => onToggleUltraAsset?.('enable4kTextures', !hud.ultraAssets.textures4kEnabled)}
-                    className={`${hud.ultraAssets.textures4kEnabled ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-1.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
+                    aria-pressed={hud.ultraAssets.texturesPbrEnabled}
+                    onClick={() => onToggleUltraAsset?.('enable4kTextures', !hud.ultraAssets.texturesPbrEnabled)}
+                    className={`${hud.ultraAssets.texturesPbrEnabled ? 'mc-btn-primary' : 'mc-btn'} py-1.5 px-1.5 font-pixel text-[10px] cursor-pointer whitespace-nowrap`}
                   >
-                    8K PBR: {hud.ultraAssets.textures4kEnabled ? 'ВКЛ' : 'ВЫКЛ'}
+                    {hud.ultraAssets.texturesPbrTier} PBR: {hud.ultraAssets.texturesPbrEnabled ? 'ВКЛ' : 'ВЫКЛ'}
                   </button>
                   <button
                     type="button"
@@ -472,7 +482,7 @@ export function PauseModal({
                   <span className="font-pixel text-[11px] text-[#3b3b3b]">Шейдеры</span>
                   <span className="text-[10px] font-medium text-[#4a4a4a]">
                     {hud.shaderMode === 'v2'
-                      ? 'Реализм (8K POM)'
+                      ? `Реализм (${hud.ultraAssets.texturesPbrTier} POM)`
                       : hud.shaderMode === 'neo'
                         ? 'Кинематограф'
                         : hud.shaderMode === 'vibrant'

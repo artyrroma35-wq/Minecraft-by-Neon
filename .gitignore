@@ -30,6 +30,5 @@ google-services-secret*.json
 .cache/
 public/assets/aistudio/
 local/
-rust/
 canary-rust/target/
 

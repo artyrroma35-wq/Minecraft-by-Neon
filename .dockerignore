@@ -5,10 +5,8 @@ dist/
 .playwright-cli/
 .aistudio/
 docs/
-rust/
 canary-rust/
 scripts/
-bun.lock
 *.log
 *.test.ts
 src/**/*.test.ts

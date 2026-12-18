@@ -3,6 +3,7 @@
   "resolution": "8192x8192",
   "tilePx": 512,
   "grid": 16,
+  "ktx2TranscoderPath": "/basis/",
   "tileIndices": [
     0,
     1,

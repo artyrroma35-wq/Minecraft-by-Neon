@@ -12,26 +12,13 @@ import {
   type ClientToServerMsg,
   type ServerToClientMsg,
 } from './src/game/multiplayerProtocol.ts';
-import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import type { AuthRequest } from './src/middleware/auth.ts';
 import {
   createRateLimiter,
   isAllowedRequestOrigin,
   securityHeadersMiddleware,
 } from './src/middleware/security.ts';
 import { compressionMiddleware } from './src/middleware/compression.ts';
-import { getOrCreateUser } from './src/db/users.ts';
-import {
-  QuotaExceededError,
-  createUserWaypoint,
-  deleteUserSavedWorld,
-  deleteUserWaypoint,
-  getUserPlayerStats,
-  getUserSavedWorldById,
-  listUserSavedWorlds,
-  listUserWaypoints,
-  saveUserWorld,
-  upsertUserPlayerStats,
-} from './src/db/worlds.ts';
 import {
   parsePositiveIntId,
   parseSaveWorldBody,
@@ -39,7 +26,32 @@ import {
   parseWaypointBody,
 } from './src/services/cloudSavesValidation.ts';
 import { parseDecisionEvaluateBody } from './src/services/geminiDecisions.ts';
-import { DecisionsApiError, executeGeminiDecision } from './src/server/decisionsService.ts';
+
+// Lazy-load heavy server SDKs (firebase-admin, drizzle-orm/pg, @google/genai) on first API hit
+// so Express binds port 3000 in <200ms instead of blocking container startup healthchecks.
+let authModPromise: Promise<typeof import('./src/middleware/auth.ts')> | null = null;
+let usersDbModPromise: Promise<typeof import('./src/db/users.ts')> | null = null;
+let worldsDbModPromise: Promise<typeof import('./src/db/worlds.ts')> | null = null;
+let decisionsModPromise: Promise<typeof import('./src/server/decisionsService.ts')> | null = null;
+
+function getAuthMod() {
+  return (authModPromise ??= import('./src/middleware/auth.ts'));
+}
+function getUsersDbMod() {
+  return (usersDbModPromise ??= import('./src/db/users.ts'));
+}
+function getWorldsDbMod() {
+  return (worldsDbModPromise ??= import('./src/db/worlds.ts'));
+}
+function getDecisionsMod() {
+  return (decisionsModPromise ??= import('./src/server/decisionsService.ts'));
+}
+
+const requireAuthLazy: express.RequestHandler = (req, res, next) => {
+  void getAuthMod()
+    .then(({ requireAuth }) => requireAuth(req as AuthRequest, res, next))
+    .catch(next);
+};
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -157,7 +169,7 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
   });
   const decisionsApiLimiter = createRateLimiter({
     windowMs: 60_000,
-    maxRequests: 25,
+    maxRequests: 45,
     keyPrefix: 'decisions',
   });
 
@@ -206,9 +218,11 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
         return res.status(400).json({ error: parsed.error });
       }
       try {
+        const { executeGeminiDecision } = await getDecisionsMod();
         const decision = await executeGeminiDecision(parsed.value);
         return res.json(decision);
       } catch (err: unknown) {
+        const { DecisionsApiError } = await getDecisionsMod();
         if (err instanceof DecisionsApiError) {
           return res.status(err.statusCode).json({
             error: err.message,
@@ -343,6 +357,7 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
     }
     const email = req.user?.email || `${uid}@firebase.local`;
     const displayName = typeof req.user?.name === 'string' ? req.user.name : null;
+    const { getOrCreateUser } = await getUsersDbMod();
     return getOrCreateUser(uid, email, displayName);
   }
 
@@ -351,9 +366,12 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
     next();
   });
 
-  app.get('/api/cloud/me', requireAuth, async (req: AuthRequest, res) => {
+  app.get('/api/cloud/me', requireAuthLazy, async (req: AuthRequest, res) => {
     try {
-      const user = await resolveSqlUser(req);
+      const [user, { listUserSavedWorlds, getUserPlayerStats }] = await Promise.all([
+        resolveSqlUser(req),
+        getWorldsDbMod(),
+      ]);
       const [worlds, stats] = await Promise.all([
         listUserSavedWorlds(user.id),
         getUserPlayerStats(user.id),
@@ -374,9 +392,12 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
     }
   });
 
-  app.get('/api/cloud/worlds', requireAuth, async (req: AuthRequest, res) => {
+  app.get('/api/cloud/worlds', requireAuthLazy, async (req: AuthRequest, res) => {
     try {
-      const user = await resolveSqlUser(req);
+      const [user, { listUserSavedWorlds }] = await Promise.all([
+        resolveSqlUser(req),
+        getWorldsDbMod(),
+      ]);
       const worlds = await listUserSavedWorlds(user.id);
       res.json({ worlds });
     } catch (error: unknown) {
@@ -385,13 +406,16 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
     }
   });
 
-  app.get('/api/cloud/worlds/:id', requireAuth, async (req: AuthRequest, res) => {
+  app.get('/api/cloud/worlds/:id', requireAuthLazy, async (req: AuthRequest, res) => {
     const worldId = parsePositiveIntId(req.params.id);
     if (!worldId) {
       return res.status(400).json({ error: 'Invalid world ID' });
     }
     try {
-      const user = await resolveSqlUser(req);
+      const [user, { getUserSavedWorldById }] = await Promise.all([
+        resolveSqlUser(req),
+        getWorldsDbMod(),
+      ]);
       const world = await getUserSavedWorldById(user.id, worldId);
       if (!world) {
         return res.status(404).json({ error: 'Saved world not found' });
@@ -403,13 +427,16 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
     }
   });
 
-  app.post('/api/cloud/worlds', requireAuth, worldSaveJsonParser, async (req: AuthRequest, res) => {
+  app.post('/api/cloud/worlds', requireAuthLazy, worldSaveJsonParser, async (req: AuthRequest, res) => {
     const parsed = parseSaveWorldBody(req.body);
     if (!parsed) {
       return res.status(400).json({ error: 'Invalid world save payload' });
     }
     try {
-      const user = await resolveSqlUser(req);
+      const [user, { saveUserWorld, upsertUserPlayerStats }] = await Promise.all([
+        resolveSqlUser(req),
+        getWorldsDbMod(),
+      ]);
       const world = await saveUserWorld(user.id, parsed);
       const statsInput = parseStatsBody({
         blocksMined: parsed.blocksMined,
@@ -424,6 +451,7 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
       }
       res.status(201).json({ world });
     } catch (error: unknown) {
+      const { QuotaExceededError } = await getWorldsDbMod();
       if (error instanceof QuotaExceededError) {
         return res.status(409).json({ error: error.message });
       }
@@ -432,13 +460,16 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
     }
   });
 
-  app.delete('/api/cloud/worlds/:id', requireAuth, async (req: AuthRequest, res) => {
+  app.delete('/api/cloud/worlds/:id', requireAuthLazy, async (req: AuthRequest, res) => {
     const worldId = parsePositiveIntId(req.params.id);
     if (!worldId) {
       return res.status(400).json({ error: 'Invalid world ID' });
     }
     try {
-      const user = await resolveSqlUser(req);
+      const [user, { deleteUserSavedWorld }] = await Promise.all([
+        resolveSqlUser(req),
+        getWorldsDbMod(),
+      ]);
       const deleted = await deleteUserSavedWorld(user.id, worldId);
       if (!deleted) {
         return res.status(404).json({ error: 'Saved world not found' });
@@ -450,9 +481,12 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
     }
   });
 
-  app.get('/api/cloud/waypoints', requireAuth, async (req: AuthRequest, res) => {
+  app.get('/api/cloud/waypoints', requireAuthLazy, async (req: AuthRequest, res) => {
     try {
-      const user = await resolveSqlUser(req);
+      const [user, { listUserWaypoints }] = await Promise.all([
+        resolveSqlUser(req),
+        getWorldsDbMod(),
+      ]);
       const seed = typeof req.query.seed === 'string' && req.query.seed.trim()
         ? req.query.seed.trim().slice(0, 64)
         : undefined;
@@ -464,16 +498,20 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
     }
   });
 
-  app.post('/api/cloud/waypoints', requireAuth, smallJsonParser, async (req: AuthRequest, res) => {
+  app.post('/api/cloud/waypoints', requireAuthLazy, smallJsonParser, async (req: AuthRequest, res) => {
     const parsed = parseWaypointBody(req.body);
     if (!parsed) {
       return res.status(400).json({ error: 'Invalid waypoint payload' });
     }
     try {
-      const user = await resolveSqlUser(req);
+      const [user, { createUserWaypoint }] = await Promise.all([
+        resolveSqlUser(req),
+        getWorldsDbMod(),
+      ]);
       const waypoint = await createUserWaypoint(user.id, parsed);
       res.status(201).json({ waypoint });
     } catch (error: unknown) {
+      const { QuotaExceededError } = await getWorldsDbMod();
       if (error instanceof QuotaExceededError) {
         return res.status(409).json({ error: error.message });
       }
@@ -482,13 +520,16 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
     }
   });
 
-  app.delete('/api/cloud/waypoints/:id', requireAuth, async (req: AuthRequest, res) => {
+  app.delete('/api/cloud/waypoints/:id', requireAuthLazy, async (req: AuthRequest, res) => {
     const waypointId = parsePositiveIntId(req.params.id);
     if (!waypointId) {
       return res.status(400).json({ error: 'Invalid waypoint ID' });
     }
     try {
-      const user = await resolveSqlUser(req);
+      const [user, { deleteUserWaypoint }] = await Promise.all([
+        resolveSqlUser(req),
+        getWorldsDbMod(),
+      ]);
       const deleted = await deleteUserWaypoint(user.id, waypointId);
       if (!deleted) {
         return res.status(404).json({ error: 'Waypoint not found' });
@@ -500,13 +541,16 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
     }
   });
 
-  app.post('/api/cloud/stats', requireAuth, smallJsonParser, async (req: AuthRequest, res) => {
+  app.post('/api/cloud/stats', requireAuthLazy, smallJsonParser, async (req: AuthRequest, res) => {
     const parsed = parseStatsBody(req.body);
     if (!parsed) {
       return res.status(400).json({ error: 'Invalid stats payload' });
     }
     try {
-      const user = await resolveSqlUser(req);
+      const [user, { upsertUserPlayerStats }] = await Promise.all([
+        resolveSqlUser(req),
+        getWorldsDbMod(),
+      ]);
       const stats = await upsertUserPlayerStats(user.id, parsed);
       res.json({ stats });
     } catch (error: unknown) {
@@ -534,14 +578,46 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
   });
 
   const isProd = process.env.NODE_ENV === 'production';
+  let viteServer: { middlewares: express.RequestHandler; close: () => Promise<void> } | null = null;
+  let viteReadyPromise: Promise<{ middlewares: express.RequestHandler; close: () => Promise<void> }> | null = null;
+
   if (mountFrontend) {
     if (!isProd) {
-      const { createServer: createViteServer } = await import('vite');
-      const vite = await createViteServer({
-        server: { middlewareMode: true },
-        appType: 'spa',
+      const hmrEnabled = process.env.DISABLE_HMR !== 'true';
+      viteReadyPromise = import('vite').then(({ createServer: createViteServer }) =>
+        createViteServer({
+          server: {
+            middlewareMode: true,
+            hmr: hmrEnabled,
+            ws: hmrEnabled ? undefined : false,
+          },
+          appType: 'spa',
+        }),
+      );
+      viteReadyPromise
+        .then((vite) => {
+          viteServer = vite;
+        })
+        .catch((err) => {
+          console.error('Failed to initialize Vite dev middleware:', err);
+        });
+
+      app.use((req, res, next) => {
+        if (viteServer) {
+          viteServer.middlewares(req, res, next);
+          return;
+        }
+        if (!viteReadyPromise) {
+          next();
+          return;
+        }
+        viteReadyPromise
+          .then((vite) => {
+            viteServer = vite;
+            vite.middlewares(req, res, next);
+          })
+          .catch(next);
       });
-      app.use(vite.middlewares);
     } else {
       const distDir = path.resolve(__dirname, 'dist');
       app.use(
@@ -774,6 +850,24 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
 
   const close = async (): Promise<void> => {
     clearInterval(heartbeatTimer);
+    if (viteServer) {
+      try {
+        await viteServer.close();
+      } catch {
+        // Ignore shutdown error
+      }
+      viteServer = null;
+    } else if (viteReadyPromise) {
+      try {
+        const vite = await Promise.race([
+          viteReadyPromise,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+        ]);
+        if (vite) await vite.close();
+      } catch {
+        // Ignore shutdown error
+      }
+    }
     for (const ws of wss.clients) {
       try {
         ws.close(1001, 'Server shutting down');
@@ -795,6 +889,29 @@ export async function createMinecraftServer(options: CreateServerOptions = {}) {
   return { app, server, wss, close };
 }
 
+function parseServerCliOptions(argv: string[]): { port: number; host: string } {
+  let cliPort: number | null = null;
+  let cliHost: string | null = null;
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i];
+    if ((arg === '--port' || arg === '-p') && argv[i + 1]) {
+      const parsed = Number(argv[++i]);
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) cliPort = parsed;
+    } else if (arg.startsWith('--port=')) {
+      const parsed = Number(arg.slice('--port='.length));
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) cliPort = parsed;
+    } else if (arg === '--host' && argv[i + 1]) {
+      cliHost = argv[++i];
+    } else if (arg.startsWith('--host=')) {
+      cliHost = arg.slice('--host='.length);
+    }
+  }
+  const envPort = Number(process.env.PORT);
+  const port = cliPort ?? (Number.isInteger(envPort) && envPort > 0 ? envPort : 3000);
+  const host = cliHost || '0.0.0.0';
+  return { port, host };
+}
+
 async function startServer(): Promise<void> {
   const { server, close } = await createMinecraftServer({ mountFrontend: true });
 
@@ -811,9 +928,9 @@ async function startServer(): Promise<void> {
   process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
   process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
-  const PORT = Number(process.env.PORT) || 3000;
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Minecraft server running on http://0.0.0.0:${PORT} (WebSocket /ws)`);
+  const { port, host } = parseServerCliOptions(process.argv);
+  server.listen(port, host, () => {
+    console.log(`Minecraft server running on http://${host}:${port} (WebSocket /ws)`);
   });
 }
 

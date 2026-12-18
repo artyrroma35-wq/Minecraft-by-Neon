@@ -1,20 +1,28 @@
 import { useCallback, useEffect, useState } from 'react';
-import type {
-  DecisionEvaluateResponse,
-  DecisionMode,
-  DirectorActionRecommendation,
-  NormalizedDecisionAnswer,
-  RustWorldTelemetry,
+import {
+  evaluateGeminiDecision,
+  type DecisionEvaluateResponse,
+  type DecisionHistoryEntry,
+  type DecisionMode,
+  type DirectorActionRecommendation,
+  type NormalizedDecisionAnswer,
+  type RustWorldTelemetry,
 } from '../services/geminiDecisions';
 
 export interface GeminiDecisionsModalProps {
   initialMode?: DecisionMode;
-  telemetry: RustWorldTelemetry;
   isPlaying: boolean;
+  telemetry: RustWorldTelemetry;
+  autoDirectorEnabled: boolean;
+  chatShieldEnabled: boolean;
+  history: DecisionHistoryEntry[];
+  onToggleAutoDirector: () => void;
+  onToggleChatShield: () => void;
+  onRecordDecision: (entry: Omit<DecisionHistoryEntry, 'id' | 'timestamp'>) => void;
   onCaptureSnapshot: () => Promise<string | null>;
   onApplyDirectorAction: (action: DirectorActionRecommendation) => string;
-  onLaunchSeed?: (seedText: string, creative: boolean) => void;
-  onSendSafeChat?: (text: string) => void;
+  onLaunchSeed: (seedText: string, creative: boolean) => void;
+  onSendSafeChat: (message: string) => void;
   onClose: () => void;
 }
 
@@ -25,157 +33,217 @@ interface ModeUiMeta {
   description: string;
   actionLabel: string;
   needsText: boolean;
+  supportsSnapshot: boolean;
   placeholder: string;
   defaultText: string;
 }
 
-const MODE_ORDER: readonly DecisionMode[] = [
-  'scene_critic',
-  'world_director',
-  'seed_triage',
-  'chat_moderation',
-];
-
-const MODE_META: Record<DecisionMode, ModeUiMeta> = {
-  scene_critic: {
-    id: 'scene_critic',
-    tabLabel: 'Оценка мира',
-    title: 'Мультимодальная оценка мира и постройки',
-    description:
-      'Захватывает текущий 8K PBR кадр мира и телеметрию игрока, затем одним запросом оценивает постройку, композицию и следующий проект.',
-    actionLabel: 'Оценить текущий кадр',
-    needsText: false,
-    placeholder: '',
-    defaultText: '',
-  },
-  world_director: {
+const MODE_LIST: ModeUiMeta[] = [
+  {
     id: 'world_director',
     tabLabel: 'ИИ-директор',
-    title: 'Калиброванный ИИ-директор мира',
+    title: 'Живой ИИ-директор мира',
     description:
-      'Оценивает биом, погоду, здоровье, прогресс и кадр мира, подбирая оптимальное событие (смена погоды, закат или спавн моба) с применением в 1 клик.',
-    actionLabel: 'Запросить решение директора',
+      'Оценивает телеметрию и кадр, выбирая событие в реальном 3D-мире: страж-голем, торговец, аванпост, погода, закат, патруль или рейд.',
+    actionLabel: 'Запросить вердикт директора',
     needsText: false,
+    supportsSnapshot: true,
     placeholder: '',
     defaultText: '',
   },
-  seed_triage: {
+  {
+    id: 'combat_tactics',
+    tabLabel: 'Бой / Тактика',
+    title: 'Боевой советник выживания',
+    description:
+      'Разбирает HP, голод, броню, биом и время суток: решает, нужно ли лечение, призыв голема/волков, башня-укрытие или контр-рейд.',
+    actionLabel: 'Боевой анализ (Decision 2)',
+    needsText: false,
+    supportsSnapshot: true,
+    placeholder: '',
+    defaultText: '',
+  },
+  {
+    id: 'world_architect',
+    tabLabel: 'Архитектор',
+    title: '3D-Архитектор и постановка света',
+    description:
+      'По 3D-кадру (medium-res) и биому выбирает лучший чертёж из 10 построек + LUT/шейдер и позволяет возвести его в 1 клик.',
+    actionLabel: 'Подобрать чертёж и свет',
+    needsText: false,
+    supportsSnapshot: true,
+    placeholder: '',
+    defaultText: '',
+  },
+  {
+    id: 'scene_critic',
+    tabLabel: 'Оценка кадра',
+    title: 'Мультимодальный критик сцены',
+    description:
+      'Оценивает композицию, архитектуру и витринность текущего 3D-кадра (score + bool + choice) с мгновенной постройкой рекомендации.',
+    actionLabel: 'Оценить текущий кадр',
+    needsText: false,
+    supportsSnapshot: true,
+    placeholder: '',
+    defaultText: '',
+  },
+  {
     id: 'seed_triage',
     tabLabel: 'Сид / Идея',
-    title: 'Классификатор сида и идеи мира',
+    title: 'Классификатор сида и сценария',
     description:
-      'Определяет тип приключения, сложность, безопасность и подходящий режим игры (Выживание или Творческий) без генерации лишнего текста.',
-    actionLabel: 'Классифицировать идею',
+      'Разбирает текстовое описание мира или сида: архетип, сложность, режим (Творчество/Выживание) и запуск мира в 1 клик.',
+    actionLabel: 'Классифицировать сид',
     needsText: true,
-    placeholder: 'Например: Средневековая крепость на утёсе над океаном',
-    defaultText: 'Построить каменную крепость и маяк у берега озера',
+    supportsSnapshot: false,
+    placeholder: 'Например: Каменная крепость на острове в штормовом океане',
+    defaultText: 'Построить каменную крепость и сторожевую башню у озера',
   },
-  chat_moderation: {
+  {
     id: 'chat_moderation',
     tabLabel: 'Чат-фильтр',
-    title: 'Модерация и маршрутизация чата',
+    title: 'Щит модерации и маршрутизация чата',
     description:
-      'Проверяет сообщение для сетевого чата: безопасность, категорию (команда, торговля, постройка) и срочность ответа.',
+      'Проверяет сообщение до отправки в чат: безопасность (bool), категорию команды (choice) и срочность (score).',
     actionLabel: 'Проверить сообщение',
     needsText: true,
+    supportsSnapshot: false,
     placeholder: 'Например: Кто пойдёт вместе в шахту за алмазами?',
     defaultText: 'Ребята, я построил маяк на холме — прилетайте посмотреть!',
   },
-};
+];
 
-function AnswerCard({ answer }: { answer: NormalizedDecisionAnswer }) {
-  if (answer.type === 'noul') {
-    const pct = Math.round(answer.probability * 100);
-    return (
-      <div className="p-2.5 bg-[#bcbcbc] border-2 border-[#6e6e6e] flex flex-col gap-1.5">
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-[#181818]">{answer.label}</span>
-          <span
-            className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 border border-[#3a3a3a] text-white shrink-0"
-            style={{ backgroundColor: answer.verdict ? '#2f6d24' : '#6b2828' }}
-          >
-            {answer.verdict ? 'ДА' : 'НЕТ'} · {pct}%
-          </span>
-        </div>
-        <div className="w-full h-2 bg-[#4a4a4a] border border-[#222]">
-          <div
-            className="h-full"
-            style={{
-              width: `${Math.max(2, Math.min(100, pct))}%`,
-              backgroundColor: answer.verdict ? '#4fa83b' : '#b84242',
-            }}
-          />
-        </div>
-      </div>
-    );
-  }
+const MODE_MAP = Object.fromEntries(MODE_LIST.map((m) => [m.id, m])) as Record<DecisionMode, ModeUiMeta>;
 
-  if (answer.type === 'score') {
-    const pct = Math.round(answer.normalized * 100);
-    return (
-      <div className="p-2.5 bg-[#bcbcbc] border-2 border-[#6e6e6e] flex flex-col gap-1.5">
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-[#181818]">{answer.label}</span>
-          <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 border border-[#3a3a3a] bg-[#284a70] text-white shrink-0">
-            {(answer.score + 1).toFixed(1)} / {answer.maxScore + 1}
-          </span>
-        </div>
-        <div className="w-full h-2 bg-[#4a4a4a] border border-[#222]">
-          <div className="h-full bg-[#3f82c8]" style={{ width: `${Math.max(4, Math.min(100, pct))}%` }} />
-        </div>
-        <div className="text-[11px] text-[#2a2a2a] leading-snug">
-          {answer.topLevelLabel} (уверенность {Math.round(answer.confidence * 100)}%)
-        </div>
-      </div>
-    );
-  }
+function SegmentedMeter({ ratio, tone }: { ratio: number; tone: 'emerald' | 'crimson' | 'amber' }) {
+  const segments = 12;
+  const filled = Math.round(Math.max(0, Math.min(1, ratio)) * segments);
+  const fillColor =
+    tone === 'crimson'
+      ? 'bg-[#c93434] border-[#ff6b6b]'
+      : tone === 'amber'
+        ? 'bg-[#c98b24] border-[#ffd166]'
+        : 'bg-[#4f8f34] border-[#86c963]';
 
   return (
-    <div className="p-2.5 bg-[#bcbcbc] border-2 border-[#6e6e6e] flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="font-semibold text-[#181818]">{answer.label}</span>
-        <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 border border-[#3a3a3a] bg-[#3f5a20] text-white shrink-0">
-          {answer.choiceLabel} · {Math.round(answer.confidence * 100)}%
+    <div className="grid grid-cols-12 gap-0.5 bg-[#09090a] border-2 border-[#2a2a2e] p-0.5">
+      {Array.from({ length: segments }).map((_, idx) => (
+        <div
+          key={idx}
+          className={`h-2 ${
+            idx < filled ? `${fillColor} border-t` : 'bg-[#1a1a1d]'
+          }`}
+        />
+      ))}
+    </div>
+  );
+}
+
+function AnswerCard({ answer }: { answer: NormalizedDecisionAnswer }) {
+  const pct = Math.round(answer.confidence * 100);
+  const typeTag = answer.type === 'noul' ? 'BOOL' : answer.type === 'choice' ? 'CHOICE' : 'SCORE';
+
+  return (
+    <div
+      data-testid={`decision-answer-${answer.key}`}
+      className="bg-[#111113] border-2 border-[#2c2c30] p-3 flex flex-col gap-2"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-bold text-[#f2f2f0]">{answer.label}</span>
+        <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 bg-[#202024] border border-[#3a3a40] text-[#d4d4d8]">
+          {typeTag} · {pct}%
         </span>
       </div>
-      <div className="flex flex-col gap-1 pt-0.5">
-        {answer.probabilities.slice(0, 4).map((opt) => (
-          <div
-            key={opt.id}
-            className="flex items-center justify-between gap-2 text-[11px] font-mono-num text-[#262626]"
-          >
-            <span className="truncate">{opt.label}</span>
-            <span className="shrink-0 font-semibold">{Math.round(opt.probability * 100)}%</span>
+
+      {answer.type === 'noul' && (
+        <>
+          <div className="flex items-center justify-between text-xs">
+            <span className={`font-pixel ${answer.verdict ? 'text-[#86c963]' : 'text-[#ef6666]'}`}>
+              {answer.verdict ? 'ДА' : 'НЕТ'}
+            </span>
+            <span className="font-mono text-[#a8a8b2]">
+              P(да) = {(answer.noul * 100).toFixed(1)}%
+            </span>
           </div>
-        ))}
-      </div>
+          <SegmentedMeter ratio={answer.noul} tone={answer.verdict ? 'emerald' : 'crimson'} />
+        </>
+      )}
+
+      {answer.type === 'score' && (
+        <>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="font-pixel text-sm text-[#f0c05a]">{answer.topLevelLabel}</span>
+            <span className="font-mono text-xs text-[#d4d4d8]">
+              {answer.score.toFixed(2)} / {answer.maxScore}
+            </span>
+          </div>
+          <SegmentedMeter ratio={answer.normalized} tone="amber" />
+        </>
+      )}
+
+      {answer.type === 'choice' && (
+        <>
+          <div className="font-pixel text-xs text-[#f5f5f0]">{answer.choiceLabel}</div>
+          <div className="flex flex-col gap-1.5 mt-0.5">
+            {answer.probabilities.slice(0, 4).map((opt, idx) => (
+              <div key={opt.id} className="grid grid-cols-[1fr_84px_38px] items-center gap-2 text-[11px]">
+                <span className={idx === 0 ? 'text-[#ffffff] font-bold truncate' : 'text-[#a1a1aa] truncate'}>
+                  {opt.label}
+                </span>
+                <div className="h-2 bg-[#09090a] border border-[#2a2a2e] overflow-hidden">
+                  <div
+                    className={`h-full ${idx === 0 ? 'bg-[#b92d2d]' : 'bg-[#46464f]'}`}
+                    style={{ width: `${Math.max(2, Math.round(opt.probability * 100))}%` }}
+                  />
+                </div>
+                <span className="font-mono text-right text-[#d4d4d8]">
+                  {Math.round(opt.probability * 100)}%
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
 export function GeminiDecisionsModal({
-  initialMode = 'scene_critic',
-  telemetry,
+  initialMode = 'world_director',
   isPlaying,
+  telemetry,
+  autoDirectorEnabled,
+  chatShieldEnabled,
+  history,
+  onToggleAutoDirector,
+  onToggleChatShield,
+  onRecordDecision,
   onCaptureSnapshot,
   onApplyDirectorAction,
   onLaunchSeed,
   onSendSafeChat,
   onClose,
 }: GeminiDecisionsModalProps) {
-  const [mode, setMode] = useState<DecisionMode>(initialMode);
-  const [textInput, setTextInput] = useState<string>(MODE_META[initialMode].defaultText);
-  const [busy, setBusy] = useState(false);
+  const [activeMode, setActiveMode] = useState<DecisionMode>(initialMode);
+  const [textInput, setTextInput] = useState<string>(MODE_MAP[initialMode].defaultText);
+  const [includeSnapshot, setIncludeSnapshot] = useState<boolean>(isPlaying);
+  const [busy, setBusy] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<DecisionEvaluateResponse | null>(null);
-  const [snapshotUrl, setSnapshotUrl] = useState<string | null>(null);
-  const [appliedNote, setAppliedNote] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState<boolean>(false);
 
-  const meta = MODE_META[mode];
+  useEffect(() => {
+    setActiveMode(initialMode);
+    setTextInput(MODE_MAP[initialMode].defaultText);
+    setResult(null);
+    setErrorMsg(null);
+    setActionFeedback(null);
+  }, [initialMode]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Escape') {
+      if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -185,268 +253,420 @@ export function GeminiDecisionsModal({
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [onClose]);
 
-  const handleSelectMode = (nextMode: DecisionMode) => {
-    if (busy) return;
-    setMode(nextMode);
+  const modeMeta = MODE_MAP[activeMode];
+
+  const handleSelectMode = (mode: DecisionMode) => {
+    setActiveMode(mode);
+    setTextInput(MODE_MAP[mode].defaultText);
+    setResult(null);
     setErrorMsg(null);
-    setAppliedNote(null);
-    if (MODE_META[nextMode].needsText) {
-      setTextInput(MODE_META[nextMode].defaultText);
-    }
+    setActionFeedback(null);
+    setShowHistory(false);
   };
 
   const handleRun = useCallback(async () => {
     if (busy) return;
-    const trimmed = textInput.trim();
-    if (meta.needsText && !trimmed) {
-      setErrorMsg('Введите текст перед запуском анализа.');
+    if (modeMeta.needsText && textInput.trim().length === 0) {
+      setErrorMsg('Введите текст для проверки.');
       return;
     }
 
     setBusy(true);
     setErrorMsg(null);
-    setAppliedNote(null);
+    setActionFeedback(null);
 
     try {
-      const captured =
-        mode === 'scene_critic' || mode === 'world_director' ? await onCaptureSnapshot() : null;
-      setSnapshotUrl(captured);
-
-      const response = await fetch('/api/decisions/evaluate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode,
-          telemetry,
-          screenshotDataUrl: captured ?? undefined,
-          textInput: meta.needsText ? trimmed : undefined,
-        }),
-      });
-
-      const payload = (await response.json()) as Partial<DecisionEvaluateResponse> & {
-        error?: string;
-        code?: string;
-      };
-
-      if (!response.ok) {
-        throw new Error(payload.error || `HTTP ${response.status}`);
+      let screenshotDataUrl: string | null = null;
+      if (modeMeta.supportsSnapshot && includeSnapshot && isPlaying) {
+        screenshotDataUrl = await onCaptureSnapshot();
       }
 
-      setResult(payload as DecisionEvaluateResponse);
+      const data = await evaluateGeminiDecision({
+        mode: activeMode,
+        telemetry,
+        screenshotDataUrl,
+        textInput: modeMeta.needsText ? textInput.trim() : undefined,
+      });
+
+      setResult(data);
+      const firstChoice = data.answers.find((a) => a.type === 'choice');
+      const headline =
+        data.directorAction?.label ??
+        (firstChoice && firstChoice.type === 'choice' ? firstChoice.choiceLabel : modeMeta.tabLabel);
+      const topConf = data.directorAction?.confidence ?? data.answers[0]?.confidence ?? 0;
+
+      onRecordDecision({
+        mode: activeMode,
+        source: 'manual',
+        elapsedMs: data.elapsedMs,
+        headline,
+        confidence: topConf,
+        response: data,
+      });
     } catch (err: unknown) {
       setResult(null);
-      setErrorMsg(err instanceof Error ? err.message : 'Ошибка запроса Gemini Decision 2 API');
+      setErrorMsg(err instanceof Error ? err.message : 'Сбой подключения к Gemini Decisions API.');
     } finally {
       setBusy(false);
     }
-  }, [busy, meta.needsText, mode, onCaptureSnapshot, telemetry, textInput]);
+  }, [
+    activeMode,
+    busy,
+    includeSnapshot,
+    isPlaying,
+    modeMeta.needsText,
+    modeMeta.supportsSnapshot,
+    modeMeta.tabLabel,
+    onCaptureSnapshot,
+    onRecordDecision,
+    telemetry,
+    textInput,
+  ]);
 
-  const safeContentAns = result?.answers.find(
-    (a) => (a.key === 'is_safe_content' || a.key === 'is_safe_chat') && a.type === 'noul',
-  );
-  const creativePrefAns = result?.answers.find(
-    (a) => a.key === 'prefers_creative_mode' && a.type === 'noul',
-  );
-  const isContentSafe =
-    !safeContentAns || (safeContentAns.type === 'noul' && safeContentAns.probability >= 0.5);
-  const prefersCreative =
-    Boolean(creativePrefAns && creativePrefAns.type === 'noul' && creativePrefAns.probability >= 0.5);
+  const seedSafe = result?.answers.find((a) => a.key === 'is_safe_prompt');
+  const seedCreative = result?.answers.find((a) => a.key === 'recommended_creative');
+  const chatSafe = result?.answers.find((a) => a.key === 'is_safe');
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5"
-      style={{ backgroundColor: 'rgba(10, 12, 16, 0.78)' }}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Gemini Decision 2 API"
       data-testid="gemini-decisions-modal"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-3 sm:p-5 select-none"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="mc-panel w-full max-w-[720px] p-4 sm:p-5 flex flex-col gap-3 max-h-[92vh] overflow-y-auto">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex flex-col gap-0.5 min-w-0">
-            <h2 className="font-pixel text-base sm:text-lg text-[#1f1f1f]">Gemini Decision 2 API</h2>
-            <p className="text-xs text-[#3f3f3f] font-mono-num">
-              Модель: gemini-decision-2 · Калиброванные оценки noul / choice / score · 0 выходных токенов
+      <div className="mc-brutal-slab w-full max-w-[820px] max-h-[92vh] flex flex-col overflow-hidden">
+        {/* Brutal Iron Header */}
+        <div className="px-4 py-3 bg-[#101012] border-b-4 border-[#060607] flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="font-pixel text-sm sm:text-base text-[#f5f5f2] tracking-wider uppercase mc-text-shadow">
+                GEMINI DECISION 2
+              </h2>
+              <span className="font-mono text-[10px] font-bold uppercase px-1.5 py-0.5 bg-[#8f1d1d] border border-[#140505] text-[#fff2f2]">
+                0 ТОКЕНОВ · КАЛИБРОВКА
+              </span>
+            </div>
+            <p className="text-[11px] text-[#9b9ba4] mt-0.5">
+              Горячие клавиши: <span className="font-mono text-[#e4e4e7]">G</span> — панель ·{' '}
+              <span className="font-mono text-[#e4e4e7]">V</span> — мгновенный импульс в мире · Чат:{' '}
+              <span className="font-mono text-[#e4e4e7]">/director /tactics /architect /critic</span>
             </p>
           </div>
-          <button
-            type="button"
-            data-testid="decisions-close-btn"
-            onClick={onClose}
-            className="mc-btn px-3 py-1.5 font-pixel text-xs cursor-pointer whitespace-nowrap shrink-0"
-          >
-            Закрыть
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="decision-history-toggle"
+              onClick={() => setShowHistory((v) => !v)}
+              className={`px-2.5 py-1.5 font-mono font-bold text-xs cursor-pointer ${
+                showHistory ? 'mc-brutal-btn-crimson' : 'mc-btn'
+              }`}
+            >
+              Журнал ({history.length})
+            </button>
+            <button
+              type="button"
+              data-testid="gemini-decisions-close"
+              onClick={onClose}
+              className="mc-btn px-3 py-1.5 font-mono font-bold text-xs cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5" role="tablist" aria-label="Режимы Gemini Decision 2">
-          {MODE_ORDER.map((m) => {
-            const selected = m === mode;
+        {/* Live Autonomous Integration Controls */}
+        <div className="px-4 py-2 bg-[#141417] border-b-2 border-[#26262b] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="decision-auto-director-toggle"
+              onClick={onToggleAutoDirector}
+              className={`px-2.5 py-1 font-mono font-bold text-[11px] uppercase tracking-wide cursor-pointer border-2 ${
+                autoDirectorEnabled
+                  ? 'bg-[#3b6a2c] border-[#11240b] text-[#ffffff]'
+                  : 'bg-[#222227] border-[#0a0a0c] text-[#b4b4be]'
+              }`}
+            >
+              АВТО-ДИРЕКТОР: {autoDirectorEnabled ? 'ВКЛ (45с)' : 'ВЫКЛ'}
+            </button>
+            <button
+              type="button"
+              data-testid="decision-chat-shield-toggle"
+              onClick={onToggleChatShield}
+              className={`px-2.5 py-1 font-mono font-bold text-[11px] uppercase tracking-wide cursor-pointer border-2 ${
+                chatShieldEnabled
+                  ? 'bg-[#8f1d1d] border-[#1c0606] text-[#ffffff]'
+                  : 'bg-[#222227] border-[#0a0a0c] text-[#b4b4be]'
+              }`}
+            >
+              ЩИТ ЧАТА: {chatShieldEnabled ? 'ВКЛ' : 'ВЫКЛ'}
+            </button>
+          </div>
+          <div className="font-mono text-[11px] text-[#9c9ca6]">
+            {isPlaying
+              ? `HP ${telemetry.health}/20 · Голод ${telemetry.hunger}/20 · ${telemetry.biome ?? 'Мир'} · День ${telemetry.dayCount ?? 1}`
+              : 'Меню запуска · Зайдите в мир для 3D-действий'}
+          </div>
+        </div>
+
+        {/* 6 Mode Tabs */}
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-2 bg-[#0d0d0f] border-b-2 border-[#26262b]">
+          {MODE_LIST.map((m) => {
+            const active = !showHistory && m.id === activeMode;
             return (
               <button
-                key={m}
+                key={m.id}
                 type="button"
-                role="tab"
-                aria-selected={selected}
-                data-testid={`decisions-tab-${m}`}
-                onClick={() => handleSelectMode(m)}
-                className={`${selected ? 'mc-btn-primary' : 'mc-btn'} py-2 px-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap`}
+                data-testid={`decision-tab-${m.id}`}
+                onClick={() => handleSelectMode(m.id)}
+                className={`py-2 px-1.5 font-mono font-bold text-[11px] cursor-pointer truncate ${
+                  active ? 'mc-brutal-btn-crimson' : 'mc-btn'
+                }`}
               >
-                {MODE_META[m].tabLabel}
+                {m.tabLabel}
               </button>
             );
           })}
         </div>
 
-        <div className="p-3 bg-[#b4b4b4] border-2 border-[#6e6e6e] flex flex-col gap-2.5">
-          <div className="flex flex-col gap-0.5">
-            <h3 className="font-pixel text-xs sm:text-sm text-[#1a1a1a]">{meta.title}</h3>
-            <p className="text-xs text-[#303030] leading-snug">{meta.description}</p>
-          </div>
-
-          {meta.needsText && (
-            <div className="flex flex-col gap-1">
-              <label htmlFor="gemini-decision-text" className="text-[11px] font-semibold text-[#222]">
-                Текст для анализа:
-              </label>
-              <textarea
-                id="gemini-decision-text"
-                data-testid="decisions-text-input"
-                rows={2}
-                maxLength={500}
-                value={textInput}
-                onChange={(e) => setTextInput(e.target.value)}
-                placeholder={meta.placeholder}
-                className="w-full px-2.5 py-2 font-mono text-xs text-white border-2 border-[#1e1e1e] resize-none outline-none focus:border-[#d6d6d6]"
-                style={{ backgroundColor: '#1d1f24' }}
-              />
+        {/* Body */}
+        <div className="p-4 overflow-y-auto flex-1 flex flex-col gap-3 bg-[#17171a]">
+          {showHistory ? (
+            <div className="flex flex-col gap-2" data-testid="decision-history-list">
+              <div className="text-xs text-[#a1a1aa]">
+                Последние калиброванные решения сессии (ручные, Авто-Директор, клавиша V и чат-команды):
+              </div>
+              {history.length === 0 ? (
+                <div className="bg-[#111113] border-2 border-[#2c2c30] p-4 text-xs text-[#8a8a94]">
+                  Журнал пока пуст. Запустите любой анализ или нажмите <span className="font-mono text-[#e4e4e7]">V</span> в игре.
+                </div>
+              ) : (
+                history.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="bg-[#111113] border-2 border-[#2c2c30] p-3 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-pixel text-xs text-[#f5f5f2]">{entry.headline}</span>
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 bg-[#202024] border border-[#3a3a40] text-[#d4d4d8]">
+                          {MODE_MAP[entry.mode]?.tabLabel ?? entry.mode}
+                        </span>
+                        <span className="font-mono text-[10px] text-[#9b9ba4]">
+                          {Math.round(entry.confidence * 100)}% · {entry.elapsedMs} мс · {entry.source}
+                        </span>
+                      </div>
+                      {entry.appliedMessage && (
+                        <div className="text-[11px] text-[#86c963] mt-1">{entry.appliedMessage}</div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveMode(entry.mode);
+                          setResult(entry.response);
+                          setShowHistory(false);
+                        }}
+                        className="mc-btn px-2.5 py-1 font-pixel text-[10px] cursor-pointer"
+                      >
+                        Детали
+                      </button>
+                      {isPlaying && entry.response.directorAction && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const msg = onApplyDirectorAction(entry.response.directorAction!);
+                            setActionFeedback(msg);
+                            setShowHistory(false);
+                          }}
+                          className="mc-btn-primary px-2.5 py-1 font-pixel text-[10px] cursor-pointer"
+                        >
+                          Повторить
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
-          )}
+          ) : (
+            <>
+              <div className="border-l-4 border-[#a82424] pl-3 py-0.5">
+                <h3 className="font-mono font-bold text-sm text-[#f5f5f2]">{modeMeta.title}</h3>
+                <p className="text-xs text-[#b5b5bf] mt-1 leading-relaxed">{modeMeta.description}</p>
+              </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] font-mono-num text-[#2e2e2e]">
-              Сид {telemetry.seed} · {telemetry.biome ?? 'Plains'} · XYZ {Math.floor(telemetry.pos.x)},
-              {Math.floor(telemetry.pos.y)},{Math.floor(telemetry.pos.z)} · Блоки +{telemetry.blocksPlaced}/-
-              {telemetry.blocksMined}
-            </span>
-            <button
-              type="button"
-              data-testid="decisions-run-btn"
-              disabled={busy}
-              onClick={() => void handleRun()}
-              className="mc-btn-primary px-4 py-2 font-pixel text-xs cursor-pointer whitespace-nowrap disabled:opacity-60"
-            >
-              {busy ? 'Запрос к API…' : meta.actionLabel}
-            </button>
-          </div>
-        </div>
-
-        {errorMsg && (
-          <div
-            data-testid="decisions-error"
-            className="p-2.5 bg-[#5a1f1f] border-2 border-[#2a0c0c] text-xs text-white leading-snug flex flex-col gap-1"
-          >
-            <div>{errorMsg}</div>
-            <div className="text-[11px] text-white/80">
-              Убедитесь, что активный ключ GEMINI_API_KEY задан в настройках секретов (Settings → Secrets).
-            </div>
-          </div>
-        )}
-
-        {result && (
-          <div data-testid="decisions-results" className="flex flex-col gap-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 bg-[#a6a6a6] border-2 border-[#6e6e6e] text-xs font-mono-num text-[#1c1c1c]">
-              <span className="font-semibold">{result.summaryText}</span>
-              <span className="text-[11px] text-[#333]">
-                {result.model} · {result.elapsedMs} мс · {result.totalOutputTokens} вых. токенов
-              </span>
-            </div>
-
-            {snapshotUrl && (mode === 'scene_critic' || mode === 'world_director') && (
-              <div className="flex items-center gap-3 p-2 bg-[#b2b2b2] border-2 border-[#6e6e6e]">
-                <img
-                  src={snapshotUrl}
-                  alt="Снимок 8K PBR мира Minecraft"
-                  className="w-28 h-16 object-cover border-2 border-[#1a1a1a] shrink-0"
+              {modeMeta.needsText && (
+                <textarea
+                  data-testid="decision-text-input"
+                  value={textInput}
+                  onChange={(e) => setTextInput(e.target.value)}
+                  placeholder={modeMeta.placeholder}
+                  rows={2}
+                  maxLength={500}
+                  className="w-full bg-[#0c0c0e] border-2 border-[#34343a] focus:border-[#b92d2d] p-2.5 text-xs text-white outline-none resize-none select-text"
                 />
-                <div className="text-[11px] text-[#262626] leading-snug">
-                  Живой кадр 8K PBR мира, оценённый моделью{' '}
-                  <span className="font-mono font-semibold">gemini-decision-2</span>.
+              )}
+
+              {/* Run Controls */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 bg-[#111113] border-2 border-[#2a2a30] p-2.5">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <button
+                    type="button"
+                    data-testid="decision-run-btn"
+                    disabled={busy}
+                    onClick={() => void handleRun()}
+                    className="mc-brutal-btn-crimson px-4 py-2 font-mono font-bold text-xs uppercase tracking-wide cursor-pointer"
+                  >
+                    {busy ? 'ОПРОС DECISION 2...' : modeMeta.actionLabel}
+                  </button>
+
+                  {modeMeta.supportsSnapshot && (
+                    <label className="flex items-center gap-2 text-xs text-[#d4d4d8] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includeSnapshot && isPlaying}
+                        disabled={!isPlaying}
+                        onChange={(e) => setIncludeSnapshot(e.target.checked)}
+                        className="accent-[#b92d2d]"
+                      />
+                      <span>
+                        {isPlaying
+                          ? `Прикрепить 3D-кадр (${activeMode === 'world_architect' || activeMode === 'scene_critic' ? 'medium' : 'low'})`
+                          : '3D-кадр доступен в мире'}
+                      </span>
+                    </label>
+                  )}
+                </div>
+
+                <div className="font-mono text-[11px] text-[#9b9ba4]">
+                  Поз: {Math.round(telemetry.pos.x)}, {Math.round(telemetry.pos.y)}, {Math.round(telemetry.pos.z)} · Броня {telemetry.armorDefense ?? 0}
                 </div>
               </div>
-            )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {result.answers.map((ans) => (
-                <AnswerCard key={ans.key} answer={ans} />
-              ))}
-            </div>
-
-            {result.directorAction && isPlaying && (
-              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-[#a8ba9f] border-2 border-[#3e5b32]">
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-[#162811]">{result.directorAction.label}</div>
-                  <div className="text-[11px] text-[#243d1d]">{result.directorAction.description}</div>
-                </div>
-                <button
-                  type="button"
-                  data-testid="decisions-apply-action-btn"
-                  onClick={() => setAppliedNote(onApplyDirectorAction(result.directorAction!))}
-                  className="mc-btn-primary px-3.5 py-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
+              {errorMsg && (
+                <div
+                  role="alert"
+                  data-testid="decision-error-banner"
+                  className="bg-[#2a0f12] border-2 border-[#a82424] px-3 py-2.5 text-xs text-[#ffd2d2] leading-relaxed"
                 >
-                  Применить в мире
-                </button>
-              </div>
-            )}
+                  {errorMsg}
+                </div>
+              )}
 
-            {mode === 'seed_triage' && isContentSafe && onLaunchSeed && (
-              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-[#a8ba9f] border-2 border-[#3e5b32]">
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-[#162811]">
-                    {prefersCreative ? 'Запустить мир в Творческом режиме' : 'Запустить мир в режиме Выживания'}
+              {result && (
+                <div data-testid="decision-results" className="flex flex-col gap-3">
+                  {/* Telemetry Strip */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-[#101012] border-2 border-[#2a2a30] px-3 py-2 font-mono text-[11px]">
+                    <span className="text-[#86c963] font-bold">
+                      {result.model} · {result.elapsedMs} мс
+                    </span>
+                    <span className="text-[#d4d4d8]">
+                      Выходные токены: {result.totalOutputTokens} · Вопросов: {result.answers.length}
+                    </span>
                   </div>
-                  <div className="text-[11px] text-[#243d1d]">
-                    Сид «{textInput.trim().slice(0, 28) || telemetry.seed}» в полном 8K PBR движке Minecraft.
+
+                  {/* Executable Real-World Action Banner */}
+                  {result.directorAction && (
+                    <div
+                      data-testid="decision-action-banner"
+                      className="bg-[#1b1414] border-2 border-[#a82424] p-3 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="font-pixel text-xs text-[#ffffff]">
+                          РЕШЕНИЕ: {result.directorAction.label} ({Math.round(result.directorAction.confidence * 100)}%)
+                        </div>
+                        <div className="text-xs text-[#d4b8b8] mt-1">{result.directorAction.summary}</div>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="decision-apply-director-btn"
+                        disabled={!isPlaying}
+                        onClick={() => {
+                          const msg = onApplyDirectorAction(result.directorAction!);
+                          setActionFeedback(msg);
+                        }}
+                        className="mc-btn-primary px-3.5 py-2 font-pixel text-xs cursor-pointer shrink-0"
+                      >
+                        {isPlaying ? 'Исполнить в мире' : 'Зайдите в мир'}
+                      </button>
+                    </div>
+                  )}
+
+                  {activeMode === 'seed_triage' && seedSafe?.type === 'noul' && seedSafe.verdict && (
+                    <div className="bg-[#141d15] border-2 border-[#4f8f34] p-3 flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-xs text-[#d8f3dc]">
+                        Сид одобрен ({Math.round(seedSafe.noul * 100)}%). Режим:{' '}
+                        <strong className="text-white">
+                          {seedCreative?.type === 'noul' && seedCreative.verdict ? 'Творчество' : 'Выживание'}
+                        </strong>
+                        .
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="decision-launch-seed-btn"
+                        onClick={() => {
+                          onLaunchSeed(
+                            textInput.trim(),
+                            seedCreative?.type === 'noul' ? seedCreative.verdict : false,
+                          );
+                          onClose();
+                        }}
+                        className="mc-btn-primary px-3.5 py-2 font-pixel text-xs cursor-pointer"
+                      >
+                        Запустить этот мир
+                      </button>
+                    </div>
+                  )}
+
+                  {activeMode === 'chat_moderation' && chatSafe?.type === 'noul' && (
+                    <div
+                      className={`border-2 p-3 flex flex-wrap items-center justify-between gap-3 ${
+                        chatSafe.verdict
+                          ? 'bg-[#141d15] border-[#4f8f34] text-[#d8f3dc]'
+                          : 'bg-[#2a0f12] border-[#a82424] text-[#ffd2d2]'
+                      }`}
+                    >
+                      <div className="text-xs">
+                        {chatSafe.verdict
+                          ? `Сообщение прошло щит (${Math.round(chatSafe.noul * 100)}%). Можно отправить в чат.`
+                          : `Заблокировано щитом Decision 2 (P(safe) = ${Math.round(chatSafe.noul * 100)}%).`}
+                      </div>
+                      {chatSafe.verdict && isPlaying && (
+                        <button
+                          type="button"
+                          data-testid="decision-send-chat-btn"
+                          onClick={() => {
+                            onSendSafeChat(textInput.trim());
+                            setActionFeedback('Проверенное сообщение отправлено в игровой чат.');
+                          }}
+                          className="mc-btn-primary px-3.5 py-2 font-pixel text-xs cursor-pointer"
+                        >
+                          Отправить в чат
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {actionFeedback && (
+                    <div className="bg-[#142014] border-2 border-[#4f8f34] px-3 py-2 text-xs text-[#bbf7d0] font-bold">
+                      {actionFeedback}
+                    </div>
+                  )}
+
+                  {/* Calibrated Answer Cards Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {result.answers.map((ans) => (
+                      <AnswerCard key={ans.key} answer={ans} />
+                    ))}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  data-testid="decisions-launch-seed-btn"
-                  onClick={() => {
-                    onClose();
-                    onLaunchSeed(textInput.trim().slice(0, 28) || telemetry.seed, prefersCreative);
-                  }}
-                  className="mc-btn-primary px-3.5 py-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
-                >
-                  Создать мир
-                </button>
-              </div>
-            )}
-
-            {mode === 'chat_moderation' && isContentSafe && isPlaying && onSendSafeChat && (
-              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-[#a8ba9f] border-2 border-[#3e5b32]">
-                <div className="text-xs font-semibold text-[#162811]">
-                  Сообщение прошло проверку безопасности Gemini Decision 2.
-                </div>
-                <button
-                  type="button"
-                  data-testid="decisions-send-chat-btn"
-                  onClick={() => {
-                    onSendSafeChat(textInput.trim());
-                    setAppliedNote('Сообщение отправлено в игровой чат.');
-                  }}
-                  className="mc-btn-primary px-3.5 py-2 font-pixel text-[11px] cursor-pointer whitespace-nowrap"
-                >
-                  Отправить в чат
-                </button>
-              </div>
-            )}
-
-            {appliedNote && (
-              <div className="text-xs font-semibold text-[#1c4b14] px-1">{appliedNote}</div>
-            )}
-          </div>
-        )}
+              )}
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

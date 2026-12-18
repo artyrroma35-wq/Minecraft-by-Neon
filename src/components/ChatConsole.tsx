@@ -5,23 +5,32 @@ import { ChatMessage } from '../game/multiplayerProtocol';
 interface ChatConsoleProps {
   open: boolean;
   messages: ChatMessage[];
+  chatShieldEnabled?: boolean;
+  onToggleChatShield?: () => void;
   onSubmit: (text: string) => void;
   onClose: () => void;
 }
 
 const QUICK_COMMANDS = [
-  { label: '/help', cmd: '/help' },
+  { label: '/director', cmd: '/director' },
+  { label: '/tactics', cmd: '/tactics' },
+  { label: '/architect', cmd: '/architect' },
+  { label: '/critic', cmd: '/critic' },
   { label: 'Пагода', cmd: '/build pagoda' },
-  { label: 'Обсерватория', cmd: '/build observatory' },
-  { label: 'Пирамида', cmd: '/pyramid sandstone 7' },
   { label: 'Замок', cmd: '/build castle' },
   { label: '/undo', cmd: '/undo' },
-  { label: 'Тёплый свет', cmd: '/grade golden' },
   { label: 'Шейдеры', cmd: '/shader vibrant' },
-  { label: 'Сводка мира', cmd: '/worldinfo' },
+  { label: '/help', cmd: '/help' },
 ];
 
-export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsoleProps) {
+export function ChatConsole({
+  open,
+  messages,
+  chatShieldEnabled = false,
+  onToggleChatShield,
+  onSubmit,
+  onClose,
+}: ChatConsoleProps) {
   const [text, setText] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [historyCursor, setHistoryCursor] = useState(-1);
@@ -131,7 +140,21 @@ export function ChatConsole({ open, messages, onSubmit, onClose }: ChatConsolePr
             </div>
           )}
 
-          <div className="flex flex-wrap gap-1 mb-1.5">
+          <div className="flex flex-wrap items-center gap-1 mb-1.5">
+            {onToggleChatShield && (
+              <button
+                type="button"
+                data-testid="chat-shield-toggle"
+                onClick={onToggleChatShield}
+                className={`border px-1.5 py-0.5 font-pixel text-[10px] cursor-pointer ${
+                  chatShieldEnabled
+                    ? 'bg-[#8f1d1d] border-[#c93b3b] text-white'
+                    : 'bg-[#1e1e22] border-[#4a4a4a] text-[#b4b4be]'
+                }`}
+              >
+                Щит D2: {chatShieldEnabled ? 'ВКЛ' : 'ВЫКЛ'}
+              </button>
+            )}
             {QUICK_COMMANDS.map((q) => (
               <button
                 key={q.cmd}

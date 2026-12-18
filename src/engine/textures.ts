@@ -17,7 +17,13 @@ import {
   synthesizeTilePbrPass,
   worleyNoise2D,
 } from '../game/texturePipeline';
-import { resolveTargetPbrAtlasSize, ULTRA_8K_ATLAS_URLS } from '../game/ultraAssets';
+import {
+  resolvePbrAtlasMapUrl,
+  resolveTargetPbrAtlasSize,
+  ULTRA_8K_ATLAS_URLS,
+  type AtlasManifestMaps,
+  type PbrAtlasTier,
+} from '../game/ultraAssets';
 
 export { ATLAS_GRID, ATLAS_PX, TILE_PX };
 export type { TileUVRect };
@@ -2821,13 +2827,23 @@ interface BakedUltraPbrCanvases {
   normalCanvas: HTMLCanvasElement;
   roughnessCanvas: HTMLCanvasElement;
   resolution: string;
+  tierLabel: PbrAtlasTier;
+  cappedByGpu: boolean;
   targetSize: number;
 }
 
 export interface AtlasPbrOptions {
   maxTextureSize?: number;
   isSoftwareGl?: boolean;
+  ktx2Ready?: boolean;
   onProgress?: (fraction: number, detail: string) => void;
+}
+
+export interface AppliedAtlasPbrResult {
+  active: boolean;
+  resolution: string;
+  tierLabel: PbrAtlasTier;
+  cappedByGpu: boolean;
 }
 
 let cachedUltraPbrKey = '';
@@ -2953,30 +2969,38 @@ async function ensureUltraPbrCanvases(
   const cacheKey = `${gpuCap}:${isSw ? 1 : 0}`;
   if (cachedUltraPbrPromise && cachedUltraPbrKey === cacheKey) {
     const existing = await cachedUltraPbrPromise;
-    options.onProgress?.(1, '8K PBR текстуры готовы');
+    options.onProgress?.(
+      1,
+      existing ? `${existing.tierLabel} PBR атласы (${existing.resolution}) готовы` : 'PBR текстуры готовы',
+    );
     return existing;
   }
   cachedUltraPbrKey = cacheKey;
   cachedUltraPbrPromise = (async () => {
     try {
       const report = options.onProgress;
-      report?.(0.05, 'Загрузка манифеста 8K PBR...');
+      report?.(0.05, 'Загрузка манифеста PBR...');
       // Fetch manifest + start decoding maps sequentially/off-thread with frame yields so UI stays 60 FPS
-      const manifestData = await fetch(ULTRA_8K_ATLAS_URLS.manifest)
+      const manifestData = (await fetch(ULTRA_8K_ATLAS_URLS.manifest)
         .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null);
+        .catch(() => null)) as (AtlasManifestMaps & { tileIndices?: number[] }) | null;
       const tileIndices: readonly number[] =
         manifestData && Array.isArray(manifestData.tileIndices) && manifestData.tileIndices.length > 0
           ? manifestData.tileIndices
           : FALLBACK_ULTRA_TILE_INDICES;
 
-      // Kick off parallel HTTP fetches immediately while decoding & compositing one 8K map per frame
-      const diffPromise = decodeAtlasSource(ULTRA_8K_ATLAS_URLS.diffuse);
-      const normPromise = decodeAtlasSource(ULTRA_8K_ATLAS_URLS.normal);
-      const heightPromise = decodeAtlasSource(ULTRA_8K_ATLAS_URLS.height);
-      const armPromise = decodeAtlasSource(ULTRA_8K_ATLAS_URLS.arm);
+      const diffUrl = resolvePbrAtlasMapUrl('diffuse', manifestData, false).url;
+      const normUrl = resolvePbrAtlasMapUrl('normal', manifestData, false).url;
+      const heightUrl = resolvePbrAtlasMapUrl('height', manifestData, false).url;
+      const armUrl = resolvePbrAtlasMapUrl('arm', manifestData, false).url;
 
-      report?.(0.15, '8K Diffuse альбедо (1/4)...');
+      // Kick off parallel HTTP fetches immediately while decoding & compositing one map per frame
+      const diffPromise = decodeAtlasSource(diffUrl);
+      const normPromise = decodeAtlasSource(normUrl);
+      const heightPromise = decodeAtlasSource(heightUrl);
+      const armPromise = decodeAtlasSource(armUrl);
+
+      report?.(0.15, 'PBR Diffuse альбедо (1/4)...');
       const diffImg = await diffPromise;
       const negotiated = resolveTargetPbrAtlasSize({
         sourceWidth: diffImg.width || 8192,
@@ -2986,25 +3010,25 @@ async function ensureUltraPbrCanvases(
       const size = negotiated.targetSize;
       const colorCanvas = compositeUltraPbrCanvas(backups.colorCanvas, diffImg, size, tileIndices);
       diffImg.close();
-      report?.(0.38, '8K OpenGL Normal (2/4)...');
+      report?.(0.38, `${negotiated.tierLabel} OpenGL Normal (2/4)...`);
       await yieldFrame();
 
       const normImg = await normPromise;
       const normalCanvas = compositeUltraPbrCanvas(backups.normalCanvas, normImg, size, tileIndices);
       normImg.close();
-      report?.(0.60, '8K Height / POM карта (3/4)...');
+      report?.(0.6, `${negotiated.tierLabel} Height / POM карта (3/4)...`);
       await yieldFrame();
 
       const heightImg = await heightPromise;
       const bumpCanvas = compositeUltraPbrCanvas(backups.bumpCanvas, heightImg, size, tileIndices);
       heightImg.close();
-      report?.(0.80, '8K ARM Roughness/AO (4/4)...');
+      report?.(0.8, `${negotiated.tierLabel} ARM Roughness/AO (4/4)...`);
       await yieldFrame();
 
       const armImg = await armPromise;
       const roughnessCanvas = compositeUltraPbrCanvas(backups.roughnessCanvas, armImg, size, tileIndices);
       armImg.close();
-      report?.(1.0, `8K PBR атласы (${negotiated.resolutionLabel}) готовы`);
+      report?.(1.0, `${negotiated.tierLabel} PBR атласы (${negotiated.resolutionLabel}) готовы`);
       await yieldFrame();
 
       return {
@@ -3013,6 +3037,8 @@ async function ensureUltraPbrCanvases(
         normalCanvas,
         roughnessCanvas,
         resolution: negotiated.resolutionLabel,
+        tierLabel: negotiated.tierLabel,
+        cappedByGpu: negotiated.cappedByGpu,
         targetSize: size,
       };
     } catch {
@@ -3033,10 +3059,10 @@ export async function applyAtlas8KPbrMode(
   atlas: AtlasBundle,
   enabled: boolean,
   options: AtlasPbrOptions = {},
-): Promise<{ active: boolean; resolution: string }> {
+): Promise<AppliedAtlasPbrResult> {
   const backups = atlas.classicBackups;
   if (!backups) {
-    return { active: false, resolution: `${ATLAS_PX}×${ATLAS_PX}` };
+    return { active: false, resolution: `${ATLAS_PX}×${ATLAS_PX}`, tierLabel: '512', cappedByGpu: false };
   }
 
   const targetAnisotropy = options.isSoftwareGl ? 2 : 16;
@@ -3109,12 +3135,12 @@ export async function applyAtlas8KPbrMode(
       );
       atlas.is4kActive = false;
     }
-    return { active: false, resolution: `${ATLAS_PX}×${ATLAS_PX}` };
+    return { active: false, resolution: `${ATLAS_PX}×${ATLAS_PX}`, tierLabel: '512', cappedByGpu: false };
   }
 
   const baked = await ensureUltraPbrCanvases(backups, options);
   if (!baked) {
-    return { active: false, resolution: `${ATLAS_PX}×${ATLAS_PX}` };
+    return { active: false, resolution: `${ATLAS_PX}×${ATLAS_PX}`, tierLabel: '512', cappedByGpu: false };
   }
 
   swapTex(
@@ -3154,7 +3180,12 @@ export async function applyAtlas8KPbrMode(
     THREE.LinearMipmapLinearFilter,
   );
   atlas.is4kActive = true;
-  return { active: true, resolution: baked.resolution };
+  return {
+    active: true,
+    resolution: baked.resolution,
+    tierLabel: baked.tierLabel,
+    cappedByGpu: baked.cappedByGpu,
+  };
 }
 
 /** Backwards-compatible export alias for existing callers. */

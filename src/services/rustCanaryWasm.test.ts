@@ -88,7 +88,7 @@ test('compiled Rust Canary WASM kernel boots and runs all core subsystems', asyn
 
   // Preview benchmark suite & terrain heightmap sampler
   const report = runRustCanaryBenchmarkSuite(kernel, 'preview-seed', 2, -1);
-  assert.equal(report.rows.length, 5);
+  assert.equal(report.rows.length, 6);
   assert.equal(report.disk512Count, 824_721);
   assert.equal(report.mobsSurvived, 128);
   assert.equal(report.engineTicks, 60);

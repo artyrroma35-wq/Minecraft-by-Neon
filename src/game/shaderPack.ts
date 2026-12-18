@@ -600,3 +600,84 @@ export function stepAtmosphereParticles(
     p.z = wrapCoord(p.z, anchorZ, xzHalf);
   }
 }
+
+export type ShaderFallbackReason = 'software_gl' | 'compile_error' | 'zero_draw_calls';
+
+export interface ShaderFallbackEvaluation {
+  shouldFallback: boolean;
+  reason: ShaderFallbackReason | null;
+}
+
+/**
+ * Selects a safe default shader mode on boot:
+ * - Software WebGL2 (SwiftShader/llvmpipe) starts in 'off' (lightweight base materials)
+ *   so heavy 2-step POM / multi-sampler TSL shaders never stall or produce a blank sky screen.
+ * - Hardware GPUs start in 'v2' (Реализм POM).
+ */
+export function resolveInitialShaderMode(isSoftwareGl: boolean): ShaderMode {
+  return isSoftwareGl ? 'off' : 'v2';
+}
+
+/**
+ * Pure watchdog that triggers an automatic fallback to the lightweight base shader/materials
+ * whenever heavy PBR/POM shaders fail to compile/render or produce repeated 0-draw-call frames
+ * despite loaded chunk meshes.
+ */
+export function evaluateShaderFallback(params: {
+  currentMode: ShaderMode;
+  usingBaseMaterials: boolean;
+  isSoftwareGl: boolean;
+  renderError: boolean;
+  consecutiveZeroDrawFrames: number;
+  loadedChunkMeshes: number;
+}): ShaderFallbackEvaluation {
+  if (params.currentMode === 'off' && params.usingBaseMaterials) {
+    return { shouldFallback: false, reason: null };
+  }
+  if (params.renderError) {
+    return { shouldFallback: true, reason: 'compile_error' };
+  }
+  if (params.loadedChunkMeshes > 0 && params.consecutiveZeroDrawFrames >= 2) {
+    return { shouldFallback: true, reason: 'zero_draw_calls' };
+  }
+  if (params.isSoftwareGl && params.currentMode === 'v2' && !params.usingBaseMaterials) {
+    return { shouldFallback: true, reason: 'software_gl' };
+  }
+  return { shouldFallback: false, reason: null };
+}
+
+export function formatShaderFallbackToast(reason: ShaderFallbackReason): string {
+  if (reason === 'software_gl') {
+    return 'Программный WebGL2 (SwiftShader): включён базовый рендер для стабильного 3D';
+  }
+  if (reason === 'zero_draw_calls') {
+    return 'Обнаружен пустой кадр (0 Draw Calls): авто-откат шейдера на базовый рендер';
+  }
+  return 'Ошибка компиляции шейдера: авто-откат на базовый рендер';
+}
+
+export function formatStartupToast(params: {
+  pbrTier: string;
+  pbrResolution: string;
+  isSoftwareGl: boolean;
+  shaderMode: ShaderMode;
+}): string {
+  const tier = params.pbrTier.trim() || '512';
+  const res = params.pbrResolution.trim();
+  const suffix = res ? ` (${res})` : '';
+  if (params.isSoftwareGl && params.shaderMode === 'off') {
+    return `Мир загружен · ${tier} PBR${suffix} · Базовый шейдер (SW)`;
+  }
+  const shaderLabel =
+    params.shaderMode === 'off'
+      ? 'Базовый шейдер'
+      : params.shaderMode === 'v2'
+        ? `Реализм (${tier} POM)`
+        : params.shaderMode === 'neo'
+          ? 'Нео 2.0'
+          : params.shaderMode === 'vibrant'
+            ? 'Яркий'
+            : 'Стандарт (BSL)';
+  return `Мир загружен · ${tier} PBR${suffix} · ${shaderLabel}`;
+}
+
