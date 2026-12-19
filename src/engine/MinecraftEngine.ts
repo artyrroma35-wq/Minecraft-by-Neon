@@ -29,6 +29,45 @@ import {
   SmeltRecipe,
   smeltRecipeOnce,
 } from '../game/crafting';
+import {
+  brewingStandKey,
+  cloneBrewingStandState,
+  createBrewingStandState,
+  deserializeBrewingStands,
+  isBrewingBottle,
+  isBrewingFuel,
+  isBrewingIngredient,
+  refuelBrewingStand,
+  serializeBrewingStands,
+  tickBrewingStand,
+  type BrewingStandState,
+} from '../game/brewing';
+import {
+  createDungeonRegistryState,
+  deserializeDungeonRegistry,
+  findNearestDungeonCrypt,
+  generateCryptLootSlots,
+  getDungeonForChunk,
+  markDungeonCleared,
+  markDungeonDiscovered,
+  type DungeonRegistryState,
+} from '../game/dungeons';
+import {
+  addDynamicQuest,
+  claimQuestReward,
+  createInitialQuestState,
+  deserializeQuestState,
+  recordQuestEvent,
+  setActiveTrackedQuest,
+  type QuestDefinition,
+  type QuestEventType,
+  type QuestJournalState,
+} from '../game/quests';
+import {
+  tryConsumeWitherSummonRitual,
+  WITHER_DEFEAT_REWARDS,
+  WITHER_EFFECT_DURATION_SEC,
+} from './systems/witherBossSystem';
 import type { DirectorActionRecommendation } from '../services/geminiDecisions';
 import {
   blockIntersectsPlayer,
@@ -358,6 +397,8 @@ export type AppState =
   | 'anvil'
   | 'beacon'
   | 'smithing'
+  | 'brewing'
+  | 'quests'
   | 'worldmap'
   | 'advancements'
   | 'multiplayer'
@@ -500,6 +541,10 @@ export interface HudSnapshot {
     hasRoute: boolean;
     conditionText: string | null;
   }) | null;
+  activeBrewingStand: BrewingStandState | null;
+  questState: QuestJournalState;
+  nearestDungeon: { id: string; nameRu: string; x: number; y: number; z: number; distance: number } | null;
+  discoveredDungeonsCount: number;
   multiplayer: {
     connected: boolean;
     roomId: string;
@@ -861,6 +906,12 @@ export class MinecraftEngine {
   private usingCraftingTable = false;
   private chestStorages = new Map<string, InventorySlot[]>();
   private activeChestKey: string | null = null;
+  private brewingStands = new Map<string, BrewingStandState>();
+  private activeBrewingKey: string | null = null;
+  private dungeonRegistry: DungeonRegistryState = createDungeonRegistryState();
+  private questState: QuestJournalState = createInitialQuestState();
+  private witherEffectAccum = 0;
+  private cryptCheckTimer = 0;
   private activeEnchantBookshelves = 0;
   private statusEffects: ActiveStatusEffect[] = [];
   private lavaBurnState: LavaBurnState = createInitialLavaBurnState();
@@ -2107,6 +2158,8 @@ export class MinecraftEngine {
       this.appState === 'anvil' ||
       this.appState === 'beacon' ||
       this.appState === 'smithing' ||
+      this.appState === 'brewing' ||
+      this.appState === 'quests' ||
       this.appState === 'worldmap' ||
       this.appState === 'advancements' ||
       this.appState === 'multiplayer' ||
@@ -2124,6 +2177,7 @@ export class MinecraftEngine {
       this.usingCraftingTable = false;
       this.activeChestKey = null;
       this.activeBeaconPos = null;
+      this.activeBrewingKey = null;
       const shouldRelock = this.overlayHadPointerLock;
       this.overlayHadPointerLock = false;
       this.appState = 'playing';
@@ -2146,6 +2200,8 @@ export class MinecraftEngine {
       this.appState === 'anvil' ||
       this.appState === 'beacon' ||
       this.appState === 'smithing' ||
+      this.appState === 'brewing' ||
+      this.appState === 'quests' ||
       this.appState === 'worldmap' ||
       this.appState === 'multiplayer' ||
       this.appState === 'gdrive' ||
@@ -2159,6 +2215,7 @@ export class MinecraftEngine {
       this.usingCraftingTable = false;
       this.activeChestKey = null;
       this.activeBeaconPos = null;
+      this.activeBrewingKey = null;
       this.appState = 'paused';
       this.sound.silenceAmbient();
       this.exitPointerLockSafe();
@@ -2185,6 +2242,8 @@ export class MinecraftEngine {
       this.appState === 'anvil' ||
       this.appState === 'beacon' ||
       this.appState === 'smithing' ||
+      this.appState === 'brewing' ||
+      this.appState === 'quests' ||
       this.appState === 'worldmap' ||
       this.appState === 'multiplayer' ||
       this.appState === 'gdrive' ||
@@ -2362,6 +2421,344 @@ export class MinecraftEngine {
     this.showToast(`Выковано: ${tItemName(upgraded.id)} (Незерит)!`);
     this.emitHud(true);
     return true;
+  }
+
+  // --- v4.1 Dungeons, Alchemy Brewing Stand, Two-Phase Wither & Adventure Quests ---
+
+  openBrewingStand(x: number, y: number, z: number): void {
+    if (this.appState !== 'playing') return;
+    const key = brewingStandKey(x, y, z);
+    if (!this.brewingStands.has(key)) {
+      this.brewingStands.set(key, createBrewingStandState(key));
+    }
+    this.activeBrewingKey = key;
+    this.clearAllInputs();
+    this.chatOpen = false;
+    this.appState = 'brewing';
+    this.exitPointerLockSafe();
+    this.syncDocumentState();
+    this.emitHud(true);
+  }
+
+  openBrewingQuick(): void {
+    const key = brewingStandKey(Math.floor(this.player.x), Math.floor(this.player.y), Math.floor(this.player.z));
+    if (!this.brewingStands.has(key)) {
+      const stand = createBrewingStandState(key);
+      if (this.mode === 'creative') {
+        stand.fuelCharges = stand.maxFuelCharges;
+      }
+      this.brewingStands.set(key, stand);
+    }
+    this.activeBrewingKey = key;
+    this.clearAllInputs();
+    this.chatOpen = false;
+    this.appState = 'brewing';
+    this.exitPointerLockSafe();
+    this.syncDocumentState();
+    this.emitHud(true);
+  }
+
+  openQuestJournal(): void {
+    if (this.appState === 'quests') {
+      this.resumeGame();
+      return;
+    }
+    if (this.appState === 'playing' || this.appState === 'paused') {
+      this.clearAllInputs();
+      this.chatOpen = false;
+      this.appState = 'quests';
+      this.exitPointerLockSafe();
+      this.syncDocumentState();
+      this.emitHud(true);
+    }
+  }
+
+  interactBrewingStand(
+    action:
+      | { type: 'refuel'; invSlot: number }
+      | { type: 'set_ingredient'; invSlot: number }
+      | { type: 'take_ingredient' }
+      | { type: 'set_bottle'; bottleIdx: 0 | 1 | 2; invSlot: number }
+      | { type: 'take_bottle'; bottleIdx: 0 | 1 | 2 }
+      | { type: 'quick_load'; ingredientId: BlockId; bottleId: BlockId },
+  ): boolean {
+    if (!this.activeBrewingKey) return false;
+    let stand = this.brewingStands.get(this.activeBrewingKey);
+    if (!stand) {
+      stand = createBrewingStandState(this.activeBrewingKey);
+      this.brewingStands.set(this.activeBrewingKey, stand);
+    }
+
+    if (action.type === 'refuel') {
+      const slot = this.inventory[action.invSlot];
+      if (!slot || !isBrewingFuel(slot.id)) return false;
+      if (!refuelBrewingStand(stand, slot.id)) return false;
+      if (this.mode !== 'creative') consumeSlotItem(this.inventory, action.invSlot, 1);
+      this.sound.playPickup();
+      this.emitHud(true);
+      return true;
+    }
+
+    if (action.type === 'set_ingredient') {
+      const slot = this.inventory[action.invSlot];
+      if (!slot || !isBrewingIngredient(slot.id)) return false;
+      if (stand.ingredient) {
+        addItemToInventory(this.inventory, stand.ingredient.id, stand.ingredient.count);
+      }
+      stand.ingredient = { id: slot.id, count: 1 };
+      if (this.mode !== 'creative') consumeSlotItem(this.inventory, action.invSlot, 1);
+      this.sound.playPickup();
+      this.emitHud(true);
+      return true;
+    }
+
+    if (action.type === 'take_ingredient') {
+      if (!stand.ingredient) return false;
+      addItemToInventory(this.inventory, stand.ingredient.id, stand.ingredient.count);
+      stand.ingredient = null;
+      stand.progressSec = 0;
+      this.sound.playPickup();
+      this.emitHud(true);
+      return true;
+    }
+
+    if (action.type === 'set_bottle') {
+      const slot = this.inventory[action.invSlot];
+      if (!slot || !isBrewingBottle(slot.id)) return false;
+      const prev = stand.bottles[action.bottleIdx];
+      if (prev) {
+        addItemToInventory(this.inventory, prev.id, prev.count);
+      }
+      stand.bottles[action.bottleIdx] = { id: slot.id, count: 1 };
+      if (this.mode !== 'creative') consumeSlotItem(this.inventory, action.invSlot, 1);
+      this.sound.playPickup();
+      this.emitHud(true);
+      return true;
+    }
+
+    if (action.type === 'take_bottle') {
+      const prev = stand.bottles[action.bottleIdx];
+      if (!prev) return false;
+      addItemToInventory(this.inventory, prev.id, prev.count);
+      stand.bottles[action.bottleIdx] = null;
+      this.sound.playPickup();
+      this.updateHeldViewmodel();
+      this.emitHud(true);
+      return true;
+    }
+
+    if (action.type === 'quick_load') {
+      const creative = this.mode === 'creative';
+      if (stand.fuelCharges <= 0) {
+        const fuelIdx = this.inventory.findIndex((s) => s && isBrewingFuel(s.id));
+        if (fuelIdx >= 0) {
+          refuelBrewingStand(stand, this.inventory[fuelIdx]!.id);
+          if (!creative) consumeSlotItem(this.inventory, fuelIdx, 1);
+        } else if (creative) {
+          stand.fuelCharges = stand.maxFuelCharges;
+        } else {
+          this.showToast('Нужен Огненный порошок или стержень ифрита для топлива!');
+          this.emitHud(true);
+          return false;
+        }
+      }
+      if (!stand.ingredient) {
+        const ingIdx = this.inventory.findIndex((s) => s?.id === action.ingredientId);
+        if (ingIdx >= 0) {
+          stand.ingredient = { id: action.ingredientId, count: 1 };
+          if (!creative) consumeSlotItem(this.inventory, ingIdx, 1);
+        } else if (creative) {
+          stand.ingredient = { id: action.ingredientId, count: 1 };
+        } else {
+          this.showToast(`Не хватает ингредиента: ${tItemName(action.ingredientId)}`);
+          this.emitHud(true);
+          return false;
+        }
+      }
+      let loadedBottle = stand.bottles.some((b) => b?.id === action.bottleId);
+      for (let i = 0; i < 3; i++) {
+        if (stand.bottles[i] !== null) continue;
+        const bIdx = this.inventory.findIndex((s) => s?.id === action.bottleId);
+        if (bIdx >= 0) {
+          stand.bottles[i] = { id: action.bottleId, count: 1 };
+          if (!creative) consumeSlotItem(this.inventory, bIdx, 1);
+          loadedBottle = true;
+        } else if (creative && i === 0) {
+          stand.bottles[i] = { id: action.bottleId, count: 1 };
+          loadedBottle = true;
+        }
+      }
+      if (!loadedBottle) {
+        this.showToast(`Не хватает колб: ${tItemName(action.bottleId)}`);
+        this.emitHud(true);
+        return false;
+      }
+      this.sound.playPickup();
+      this.updateHeldViewmodel();
+      this.emitHud(true);
+      return true;
+    }
+
+    return false;
+  }
+
+  selectTrackedQuest(questId: string): void {
+    this.questState = setActiveTrackedQuest(this.questState, questId);
+    this.emitHud(true);
+  }
+
+  claimQuestRewardById(questId: string): boolean {
+    const res = claimQuestReward(this.questState, questId);
+    if (!res.quest) return false;
+    this.questState = res.state;
+    for (const item of res.quest.rewards) {
+      addItemToInventory(this.inventory, item.id, item.count);
+    }
+    if (res.quest.xpLevels > 0) {
+      this.grantXpLevels(res.quest.xpLevels);
+    }
+    this.sound.playAdvancement();
+    this.updateHeldViewmodel();
+    this.showToast(`Награда за «${res.quest.titleRu}» получена!`);
+    this.emitHud(true);
+    return true;
+  }
+
+  addDynamicQuestContract(contract: QuestDefinition): void {
+    this.questState = addDynamicQuest(this.questState, contract);
+    this.showToast(`Новый контракт: ${contract.titleRu}`);
+    this.emitHud(true);
+  }
+
+  recordQuestProgress(eventType: QuestEventType, amount = 1): void {
+    const outcome = recordQuestEvent(this.questState, eventType, amount);
+    if (outcome.state === this.questState) return;
+    this.questState = outcome.state;
+    if (outcome.newlyCompleted.length > 0) {
+      this.sound.playAdvancement();
+      const first = outcome.newlyCompleted[0];
+      this.showToast(`Контракт выполнен: «${first.titleRu}»! Заберите награду (Q)`);
+      this.pushSystemChat(`✓ Квест выполнен: «${first.titleRu}» — откройте Кодекс приключений (Q), чтобы забрать награду.`);
+    }
+    this.emitHud(true);
+  }
+
+  locateOrTeleportDungeon(teleport: boolean): string {
+    if (this.dimension !== 'overworld') {
+      if (!teleport) return 'Подземные склепы находятся в Обычном мире (используйте /dim overworld).';
+      this.travelToDimension('overworld');
+    }
+    const crypt = findNearestDungeonCrypt(
+      this.overworldWorld.seed,
+      this.player.x,
+      this.player.z,
+      this.dungeonRegistry.clearedIds,
+    );
+    if (!crypt) return 'Подземные склепы поблизости не найдены.';
+    const surfaceY = Math.max(20, this.overworldWorld.findHighestSolidY(crypt.entranceX, crypt.entranceZ + 2) + 1);
+    if (teleport) {
+      this.teleportTo(crypt.entranceX + 0.5, surfaceY + 0.5, crypt.entranceZ + 2.5);
+      const disc = markDungeonDiscovered(this.dungeonRegistry, crypt.id);
+      this.dungeonRegistry = disc.state;
+      this.recordQuestProgress('discover_crypt', 1);
+      this.showToast(`Вы у входа в «${crypt.nameRu}»!`);
+      return `Телепортация к подземелью «${crypt.nameRu}» (${crypt.entranceX}, ${surfaceY}, ${crypt.entranceZ + 2}). Спуститесь по лестнице вниз!`;
+    }
+    return `Ближайший склеп: «${crypt.nameRu}» в (${crypt.entranceX}, ${crypt.floorY}, ${crypt.entranceZ}), дистанция ~${Math.round(crypt.distance)}м. Введите /dungeon tp для перехода.`;
+  }
+
+  summonWitherBossAhead(): void {
+    this.camera.getWorldDirection(_camDir);
+    const sx = this.player.x + _camDir.x * 8;
+    const sz = this.player.z + _camDir.z * 8;
+    const sy = Math.max(this.player.y + 1.5, this.world.findHighestSolidY(Math.floor(sx), Math.floor(sz)) + 2);
+    this.mobs.spawnMob('wither_boss', sx, sy, sz);
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.45);
+    this.sound.playExplosion();
+    this.spawnParticles(sx, sy + 1.5, sz, '#a855f7', 24);
+    this.showToast('Иссушитель (300 HP) пробудился! Остерегайтесь 2-й фазы (<50% HP)!');
+    this.emitHud(true);
+  }
+
+  private awakenCryptAltar(x: number, y: number, z: number): void {
+    const existing = this.mobs.mobs.find((m) => m.kind === 'wither_boss' && !m.dead && m.dyingTimer <= 0);
+    if (existing) {
+      this.showToast('Иссушитель уже пробуждён поблизости!');
+      return;
+    }
+    this.world.setBlock(x, y, z, BlockId.Obsidian);
+    this.mobs.spawnMob('wither_boss', x + 0.5, y + 1.5, z + 0.5);
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.5);
+    this.sound.playExplosion();
+    this.spawnParticles(x + 0.5, y + 1.4, z + 0.5, '#a855f7', 28);
+    this.pushSystemChat('☠ Алтарь склепа активирован! Пробудился двухфазный Иссушитель (300 HP)!');
+    this.showToast('☠ Иссушитель пробудился в Алтарном зале!');
+    this.emitHud(true);
+  }
+
+  private checkWitherSummonAt(x: number, y: number, z: number): void {
+    const match = tryConsumeWitherSummonRitual(
+      this.boundGetBlock,
+      (bx, by, bz, id) => this.world.setBlock(bx, by, bz, id),
+      x,
+      y,
+      z,
+    );
+    if (!match) return;
+    this.mobs.spawnMob('wither_boss', match.spawnX, match.spawnY + 1.2, match.spawnZ);
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.55);
+    this.sound.playExplosion();
+    this.spawnParticles(match.spawnX, match.spawnY + 1.5, match.spawnZ, '#a855f7', 28);
+    this.pushSystemChat('☠ Ритуал песка душ завершён! Призван Иссушитель (300 HP)!');
+    this.showToast('☠ Призван Иссушитель (300 HP)!');
+    this.emitHud(true);
+  }
+
+  private throwSplashPotion(kind: 'harming' | 'healing'): void {
+    this.camera.getWorldDirection(_camDir);
+    const impactX = this.player.x + _camDir.x * 3.8;
+    const impactY = this.player.y + 1.1 + _camDir.y * 2.2;
+    const impactZ = this.player.z + _camDir.z * 3.8;
+    const color = kind === 'healing' ? '#fb7185' : '#9333ea';
+    this.spawnParticles(impactX, impactY, impactZ, color, 20);
+
+    if (kind === 'healing') {
+      this.hp = Math.min(this.maxHp, this.hp + 8);
+    }
+
+    let hitCount = 0;
+    for (const mob of [...this.mobs.mobs]) {
+      if (mob.dead || mob.dyingTimer > 0) continue;
+      const d = Math.hypot(mob.x - impactX, mob.y + 1.0 - impactY, mob.z - impactZ);
+      if (d > 5.2) continue;
+      if (kind === 'healing') {
+        const isUndead = mob.kind === 'wither_boss' || mob.kind === 'zombie' || mob.kind === 'skeleton';
+        if (!isUndead) continue;
+        const killed = this.mobs.damageMob(mob, 12, impactX, impactZ, 'splash_healing');
+        this.spawnParticles(mob.x, mob.y + 1.2, mob.z, '#ff8fa3', 12);
+        if (killed) this.handleMobKilled(mob);
+        hitCount++;
+      } else {
+        const killed = this.mobs.damageMob(mob, 10, impactX, impactZ, 'splash_harming');
+        this.spawnParticles(mob.x, mob.y + 1.2, mob.z, '#c084fc', 12);
+        if (killed) this.handleMobKilled(mob);
+        hitCount++;
+      }
+    }
+
+    if (kind === 'healing') {
+      this.showToast(
+        hitCount > 0
+          ? `Взрывное лечение (+8 HP, поражено нежити: ${hitCount})!`
+          : 'Взрывное зелье лечения (+8 HP)',
+      );
+    } else {
+      this.showToast(
+        hitCount > 0
+          ? `Взрывное зелье урона: поражено целей ${hitCount}!`
+          : 'Взрывное зелье урона разбилось',
+      );
+    }
   }
 
   openWorldMap(): void {
@@ -2851,6 +3248,9 @@ export class MinecraftEngine {
       addWaypoint: (name) => {
         this.addWaypoint(name);
       },
+      locateOrTeleportDungeon: (teleport) => this.locateOrTeleportDungeon(teleport),
+      summonWitherBoss: () => this.summonWitherBossAhead(),
+      openBrewingQuick: () => this.openBrewingQuick(),
     });
     if (handled) {
       this.emitHud(true);
@@ -3239,15 +3639,28 @@ export class MinecraftEngine {
     if (this.appState !== 'playing') return;
     const key = chestPosKey(x, y, z);
     const isFirstOpen = !this.openedChests.has(key) && !this.chestStorages.has(key);
-    const slots = getOrCreateChestSlots(this.chestStorages, x, y, z, isFirstOpen);
+    const cx = Math.floor(x / 16);
+    const cz = Math.floor(z / 16);
+    const crypt = this.dimension === 'overworld' ? getDungeonForChunk(this.overworldWorld.seed, cx, cz) : null;
+    const isCryptVault = Boolean(crypt && y <= crypt.floorY + 3);
+    if (isFirstOpen && isCryptVault && crypt) {
+      const chestIdx = crypt.chestPositions.findIndex((p) => p.x === x && p.z === z);
+      this.chestStorages.set(key, generateCryptLootSlots(crypt.id, Math.max(0, chestIdx)));
+      this.recordQuestProgress('loot_crypt_chest', 1);
+      const disc = markDungeonDiscovered(this.dungeonRegistry, crypt.id);
+      this.dungeonRegistry = disc.state;
+      this.showToast(`Сокровищница «${crypt.nameRu}» открыта!`);
+    }
+    const slots = getOrCreateChestSlots(this.chestStorages, x, y, z, isFirstOpen && !isCryptVault);
     if (isFirstOpen) {
       this.openedChests.add(key);
-      this.addXp(0.35);
+      this.addXp(isCryptVault ? 0.85 : 0.35);
       this.unlockAdvancement('treasure_hunter');
+      if (isCryptVault) this.unlockAdvancement('dungeon_raider');
       if (slots.some((s) => s?.id === BlockId.Diamond)) {
         this.unlockAdvancement('diamonds');
       }
-      this.spawnParticles(x + 0.5, y + 1.0, z + 0.5, '#ffdf6b', 14);
+      this.spawnParticles(x + 0.5, y + 1.0, z + 0.5, isCryptVault ? '#a855f7' : '#ffdf6b', 14);
     }
     this.sound.playChestOpen();
     this.clearAllInputs();
@@ -4111,6 +4524,9 @@ export class MinecraftEngine {
       gameRules: { ...this.gameRules },
       stats: { ...this.worldStats },
       modifications: this.world.exportModifications(),
+      brewingStands: serializeBrewingStands(this.brewingStands),
+      dungeons: this.dungeonRegistry,
+      quests: this.questState,
     };
   }
 
@@ -4180,6 +4596,9 @@ export class MinecraftEngine {
       this.neoCombat.bestStreak = Math.max(0, data.bestComboStreak ?? 0);
       this.gameRules = normalizeGameRules(data.gameRules);
       this.worldStats = normalizePersistedStats(data.stats);
+      this.brewingStands = deserializeBrewingStands(data.brewingStands);
+      this.dungeonRegistry = deserializeDungeonRegistry(data.dungeons);
+      this.questState = deserializeQuestState(data.quests);
       if (Array.isArray(data.beacons)) {
         for (const b of data.beacons) {
           this.syncBeaconAt(b.x, b.y, b.z, b.effect);
@@ -4274,7 +4693,9 @@ export class MinecraftEngine {
       this.appState === 'enchant' ||
       this.appState === 'trade' ||
       this.appState === 'anvil' ||
-      this.appState === 'beacon';
+      this.appState === 'beacon' ||
+      this.appState === 'brewing' ||
+      this.appState === 'quests';
     document.body.dataset.state = isModalInPlay ? 'playing' : this.appState;
     document.body.dataset.screen = this.appState;
     document.body.dataset.mode = this.mode;
@@ -4590,10 +5011,11 @@ export class MinecraftEngine {
     const isFallingCrit = aerial.isCrit && chargeMult > 0.85;
     const sharpnessBonus = getSharpnessBonusDamage(heldStack);
     const { damage: rawDmg, critical } = computeAttackDamage(heldId, isFallingCrit, sharpnessBonus);
-    const baseChargeDmg = Math.max(1, Math.round(rawDmg * chargeMult));
+    const strengthMult = hasStatusEffect(this.statusEffects, 'strength') ? 1.6 : 1;
+    const baseChargeDmg = Math.max(1, Math.round(rawDmg * chargeMult * strengthMult));
     const comboHit = registerCombatHit(this.neoCombat, baseChargeDmg, critical, hitMob.hp <= baseChargeDmg);
     const dmg = comboHit.finalDamage;
-    const killed = this.mobs.damageMob(hitMob, dmg, this.player.x, this.player.z);
+    const killed = this.mobs.damageMob(hitMob, dmg, this.player.x, this.player.z, 'melee');
     this.wearSelectedSlotDurability(1);
     this.sound.playHurt();
     this.hitstopTimer = Math.max(critical ? 0.055 : 0.04, comboHit.hitstop);
@@ -4678,7 +5100,19 @@ export class MinecraftEngine {
     }
     if (mob.kind === 'wither_boss') {
       this.unlockAdvancement('nether_slayer');
-      this.showToast('Хранитель Незера повержен! Выпала Звезда Незера!');
+      this.recordQuestProgress('defeat_wither', 1);
+      const crypt = this.dimension === 'overworld'
+        ? getDungeonForChunk(this.overworldWorld.seed, Math.floor(mob.x / 16), Math.floor(mob.z / 16))
+        : null;
+      if (crypt) {
+        this.dungeonRegistry = markDungeonCleared(this.dungeonRegistry, crypt.id).state;
+        this.recordQuestProgress('clear_crypt', 1);
+      }
+      for (const reward of WITHER_DEFEAT_REWARDS) {
+        addItemToInventory(this.inventory, reward.id, reward.count);
+      }
+      this.updateHeldViewmodel();
+      this.showToast('Иссушитель повержен! Получена Звезда Незера + награды!');
     } else if (mob.kind === 'warden') {
       this.unlockAdvancement('deep_dark');
       this.showToast('Хранитель (Warden) повержен! Выпали Осколки эха!');
@@ -4796,6 +5230,11 @@ export class MinecraftEngine {
       openAnvil: () => this.openAnvil(),
       openBeacon: (x, y, z) => this.openBeacon(x, y, z),
       openSmithing: () => this.openSmithing(),
+      openBrewingStand: (x, y, z) => this.openBrewingStand(x, y, z),
+      awakenCryptAltar: (x, y, z) => this.awakenCryptAltar(x, y, z),
+      throwSplashPotion: (kind) => this.throwSplashPotion(kind),
+      onPotionConsumed: () => this.recordQuestProgress('use_potion', 1),
+      checkWitherSummonAt: (x, y, z) => this.checkWitherSummonAt(x, y, z),
       updateHeldViewmodel: () => this.updateHeldViewmodel(),
       wearSelectedSlotDurability: (amount) => this.wearSelectedSlotDurability(amount),
       spawnParticles: (x, y, z, color, count) => this.spawnParticles(x, y, z, color, count),
@@ -5163,10 +5602,15 @@ export class MinecraftEngine {
       endDragon: this.endDragon,
       mobs: this.mobs.mobs,
       getBlock: this.boundGetBlock,
-      damageMob: (mob, amount, fromX, fromZ) => this.mobs.damageMob(mob, amount, fromX, fromZ),
+      damageMob: (mob, amount, fromX, fromZ) => this.mobs.damageMob(mob, amount, fromX, fromZ, 'projectile'),
       onMobKilled: (mob) => this.handleMobKilled(mob),
       onEndCrystalDestroyed: (id) => this.handleEndCrystalDestroyed(id),
-      onDamagePlayer: (amount, bypassArmor) => this.damagePlayer(amount, bypassArmor),
+      onDamagePlayer: (amount, bypassArmor) => {
+        this.damagePlayer(amount, bypassArmor);
+        if (this.activeBoss && this.activeBoss.name.includes('Иссушитель')) {
+          this.statusEffects = upsertStatusEffect(this.statusEffects, 'wither', WITHER_EFFECT_DURATION_SEC);
+        }
+      },
       onPlayHurt: () => this.sound.playHurt(),
       onPlayAdvancement: () => this.sound.playAdvancement(),
       onPlayMineTick: (sound) => this.sound.playMineTick(sound),
@@ -6287,7 +6731,7 @@ export class MinecraftEngine {
       }
     }
 
-    // Active Potion Status Effects & Crop Growth ticks
+    // Active Potion Status Effects, Background Brewing Stands, Crypt Discovery & Crop Growth ticks
     if (this.statusEffects.length > 0 && activePlay) {
       this.statusEffects = tickStatusEffects(this.statusEffects, dt);
       if (hasStatusEffect(this.statusEffects, 'regeneration') && this.hp < this.maxHp) {
@@ -6299,9 +6743,61 @@ export class MinecraftEngine {
       } else {
         this.regenEffectAccum = 0;
       }
+      if (hasStatusEffect(this.statusEffects, 'wither') && this.mode === 'survival') {
+        this.witherEffectAccum += dt;
+        if (this.witherEffectAccum >= 1.5) {
+          this.witherEffectAccum = 0;
+          this.damagePlayer(1, true);
+          this.spawnParticles(this.player.x, this.player.y + 1.2, this.player.z, '#a855f7', 5);
+        }
+      } else {
+        this.witherEffectAccum = 0;
+      }
+    }
+    if (this.brewingStands.size > 0 && (activePlay || this.appState === 'brewing')) {
+      let brewingUpdated = false;
+      for (const stand of this.brewingStands.values()) {
+        const wasActive = stand.active;
+        const brewRes = tickBrewingStand(stand, dt);
+        if (stand.active || wasActive) brewingUpdated = true;
+        if (brewRes.completedCount > 0) {
+          this.sound.playPickup();
+          this.recordQuestProgress('brew_potion', brewRes.completedCount);
+          const hasSplash = brewRes.outputIds.some(
+            (id) => id === BlockId.SplashPotionHarming || id === BlockId.SplashPotionHealing,
+          );
+          if (hasSplash) {
+            this.recordQuestProgress('brew_splash_potion', 1);
+          }
+          this.showToast(`Сварено зелий: ${brewRes.completedCount}×!`);
+          brewingUpdated = true;
+        }
+      }
+      if (brewingUpdated && this.appState === 'brewing') {
+        this.emitHud(false);
+      }
     }
     if (activePlay) {
       this.tickNearbyCrops(dt);
+      if (this.dimension === 'overworld') {
+        this.cryptCheckTimer += dt;
+        if (this.cryptCheckTimer >= 1.0) {
+          this.cryptCheckTimer = 0;
+          const cx = Math.floor(this.player.x / 16);
+          const cz = Math.floor(this.player.z / 16);
+          const crypt = getDungeonForChunk(this.overworldWorld.seed, cx, cz);
+          if (crypt && this.player.y <= crypt.floorY + 6) {
+            const disc = markDungeonDiscovered(this.dungeonRegistry, crypt.id);
+            if (disc.isNew) {
+              this.dungeonRegistry = disc.state;
+              this.unlockAdvancement('dungeon_raider');
+              this.recordQuestProgress('discover_crypt', 1);
+              this.showToast(`Открыто подземелье: «${crypt.nameRu}»!`);
+              this.pushSystemChat(`⚔ Вы вошли в «${crypt.nameRu}»! Ищите сундуки, Варочную стойку и Алтарь склепа.`);
+            }
+          }
+        }
+      }
     }
 
     // Camera position (1st or 3rd person with collision pull-in), smooth sneak/step-up glide, sprint FOV & trauma shake
@@ -6985,7 +7481,18 @@ export class MinecraftEngine {
     const targetBlockSig = this.currentTarget
       ? `${this.currentTarget.blockId}@${this.currentTarget.x},${this.currentTarget.y},${this.currentTarget.z}`
       : '0';
-    const bossSig = this.activeBoss ? `${this.activeBoss.name}:${this.activeBoss.hp}` : '';
+    const bossSig = this.activeBoss
+      ? `${this.activeBoss.name}:${this.activeBoss.hp}:${this.activeBoss.phase ?? 1}:${this.activeBoss.armored ? 1 : 0}`
+      : '';
+    const activeBrewRaw =
+      this.activeBrewingKey && this.brewingStands.has(this.activeBrewingKey)
+        ? this.brewingStands.get(this.activeBrewingKey)!
+        : null;
+    const brewingSig = activeBrewRaw
+      ? `${activeBrewRaw.fuelCharges}:${Math.round(activeBrewRaw.progressSec * 20)}:${activeBrewRaw.active ? 1 : 0}:${activeBrewRaw.ingredient?.id ?? 0}:${activeBrewRaw.bottles.map((b) => b?.id ?? 0).join(',')}`
+      : '';
+    const activeQuestEntry = this.questState.entries[this.questState.activeQuestId];
+    const questSig = `${this.questState.activeQuestId}:${activeQuestEntry?.progress ?? 0}:${activeQuestEntry?.completed ? 1 : 0}:${activeQuestEntry?.claimed ? 1 : 0}:${this.questState.dynamicQuests.length}:${this.dungeonRegistry.discoveredIds.length}:${this.dungeonRegistry.clearedIds.length}`;
     const targetMobSig = this.targetMobInfo ? `${this.targetMobInfo.id}:${this.targetMobInfo.hp}` : '';
     const hitMarkerSig = this.hitMarkerTimer > 0.01 ? `${Math.round(this.hitMarkerTimer * 25)}:${this.hitMarkerCrit ? 1 : 0}` : '';
     const effectsSig =
@@ -6994,7 +7501,7 @@ export class MinecraftEngine {
         : '';
 
     const ultraSnap = this.getUltraAssetStatus();
-    const sig = `${this.appState}|${this.preloadProgress.ready ? 1 : 0}:${this.preloadProgress.percent}:${this.preloadProgress.stage}|${this.mode}|${this.difficulty}|${this.dimension}|${this.shaderMode}|${this.colorGrade}|${this.handheldLightLabel}|${this.neoCombat.streak}:${this.neoCombat.bestStreak}|${this.structuresBuilt}|${this.biomesVisited.size}|${this.biomeBannerRu ?? ''}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockSig}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}|${this.unlockedAdvancements.size}|${this.lastReportedFps}|${this.backendInfo.kind}|${this.geoDiscoveredIds.size}|${this.geoTrackedPlaceId ?? ''}|${this.geoAerialTourActive ? this.geoAerialTourCaption ?? '1' : '0'}|${ultraSnap.texturesPbrEnabled ? 1 : 0}${ultraSnap.texturesPbrReady ? 1 : 0}${ultraSnap.ktx2BasisReady ? 1 : 0}${ultraSnap.modelsEnabled ? 1 : 0}:${ultraSnap.modelsLoaded}:${ultraSnap.flacEnabled ? 1 : 0}:${ultraSnap.flacLoaded}`;
+    const sig = `${this.appState}|${this.preloadProgress.ready ? 1 : 0}:${this.preloadProgress.percent}:${this.preloadProgress.stage}|${this.mode}|${this.difficulty}|${this.dimension}|${this.shaderMode}|${this.colorGrade}|${this.handheldLightLabel}|${this.neoCombat.streak}:${this.neoCombat.bestStreak}|${this.structuresBuilt}|${this.biomesVisited.size}|${this.biomeBannerRu ?? ''}|${rx},${ry},${rz}|${Math.round(headingDeg)}|${biome}|${timeLabel}|${this.sky.weather}|${this.sky.dayCount}|${hpR}|${hungerR}|${oxyR}|${targetBlockSig}|${Math.round(miningProgress * 50)}|${Math.round(bowCharge * 50)}|${Math.round(attackCharge * 50)}|${Math.round(this.damageFlash * 25)}|${Math.round(this.portalOverlay * 25)}|${Math.round(this.totemFlash * 20)}|${Math.round(this.darknessPulse * 20)}|${this.raid.active ? `${this.raid.wave}:${this.raid.remainingInWave}` : ''}|${this.chatOpen ? 1 : 0}:${this.chatMessages.length}|${this.mpConnected ? 1 : 0}:${this.mpPlayers.length}|${Math.round(horseJump * 50)}|${this.player.flying ? 1 : 0}${this.player.gliding ? 1 : 0}${this.player.headInWater ? 1 : 0}${this.player.inLava ? 1 : 0}${this.blockingWithShield ? 1 : 0}${this.spyglassZooming ? 1 : 0}${this.quickZooming ? 1 : 0}|${this.ridingBoatId ?? ''}:${this.ridingHorseId ?? ''}:${this.ridingMinecartId ?? ''}|${bossSig}|${brewingSig}|${questSig}|${targetMobSig}|${hitMarkerSig}|${effectsSig}|${this.pickupFeed.length}|${this.toastMessage ?? ''}|${this.activeBeaconAura ?? ''}|${this.unlockedAdvancements.size}|${this.lastReportedFps}|${this.backendInfo.kind}|${this.geoDiscoveredIds.size}|${this.geoTrackedPlaceId ?? ''}|${this.geoAerialTourActive ? this.geoAerialTourCaption ?? '1' : '0'}|${ultraSnap.texturesPbrEnabled ? 1 : 0}${ultraSnap.texturesPbrReady ? 1 : 0}${ultraSnap.ktx2BasisReady ? 1 : 0}${ultraSnap.modelsEnabled ? 1 : 0}:${ultraSnap.modelsLoaded}:${ultraSnap.flacEnabled ? 1 : 0}:${ultraSnap.flacLoaded}`;
 
     // Skip React re-render completely on periodic 10Hz ticks when zero visible HUD fields changed!
     if (!immediate && sig === this.lastHudSignature) {
@@ -7170,6 +7677,33 @@ export class MinecraftEngine {
       isSoftwareRenderer: this.backendInfo.isSoftware,
       ultraAssets: ultraSnap,
       preloadProgress: { ...this.preloadProgress },
+      activeBrewingStand:
+        this.activeBrewingKey && this.brewingStands.has(this.activeBrewingKey)
+          ? cloneBrewingStandState(this.brewingStands.get(this.activeBrewingKey)!)
+          : null,
+      questState: this.questState,
+      nearestDungeon:
+        this.dimension === 'overworld'
+          ? (() => {
+              const d = findNearestDungeonCrypt(
+                this.overworldWorld.seed,
+                this.player.x,
+                this.player.z,
+                this.dungeonRegistry.clearedIds,
+              );
+              return d
+                ? {
+                    id: d.id,
+                    nameRu: d.nameRu,
+                    x: d.entranceX,
+                    y: d.floorY + 1,
+                    z: d.entranceZ,
+                    distance: Math.round(d.distance),
+                  }
+                : null;
+            })()
+          : null,
+      discoveredDungeonsCount: this.dungeonRegistry.discoveredIds.length,
       geoLocation:
         this.geoProfile && this.dimension === 'overworld'
           ? (() => {

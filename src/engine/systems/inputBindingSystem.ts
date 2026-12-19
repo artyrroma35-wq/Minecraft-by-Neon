@@ -101,6 +101,8 @@ const ESCAPE_CLOSABLE_STATES = new Set<string>([
   'anvil',
   'beacon',
   'smithing',
+  'brewing',
+  'quests',
   'worldmap',
   'advancements',
   'multiplayer',
@@ -121,6 +123,8 @@ const KEY_E_TOGGLE_STATES = new Set<string>([
   'anvil',
   'beacon',
   'smithing',
+  'brewing',
+  'quests',
   'worldmap',
   'advancements',
   'multiplayer',
@@ -301,7 +305,7 @@ export class InputBindingSystem {
       h.setRightMouseJustPressed(true);
     }
 
-    if (code === 'KeyQ' && !e.repeat) {
+    if (code === 'KeyQ' && e.shiftKey && !e.repeat) {
       e.preventDefault();
       h.dropActiveItem();
     }

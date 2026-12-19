@@ -4457,32 +4457,100 @@ function drawToolOrMaterialIcon(ctx: CanvasRenderingContext2D, id: BlockId): voi
       }
       break;
     }
+    case BlockId.WaterBottle:
     case BlockId.PotionHealing:
     case BlockId.PotionSwiftness:
     case BlockId.PotionRegen:
-    case BlockId.PotionFireRes: {
+    case BlockId.PotionFireRes:
+    case BlockId.PotionNightVision:
+    case BlockId.PotionJumpBoost:
+    case BlockId.PotionStrength:
+    case BlockId.SplashPotionHarming:
+    case BlockId.SplashPotionHealing: {
       const [liqHi, liqMid, liqLo] =
-        id === BlockId.PotionHealing
-          ? ['#ff8fa3', '#f43f5e', '#9f1239']
-          : id === BlockId.PotionSwiftness
-            ? ['#bae6fd', '#38bdf8', '#0369a1']
-            : id === BlockId.PotionRegen
-              ? ['#fbcfe8', '#ec4899', '#9d174d']
-              : ['#fed7aa', '#f97316', '#9a3412'];
+        id === BlockId.WaterBottle
+          ? ['#e0f2fe', '#60a5fa', '#2563eb']
+          : id === BlockId.PotionHealing || id === BlockId.SplashPotionHealing
+            ? ['#ff8fa3', '#f43f5e', '#9f1239']
+            : id === BlockId.PotionSwiftness
+              ? ['#bae6fd', '#38bdf8', '#0369a1']
+              : id === BlockId.PotionRegen
+                ? ['#fbcfe8', '#ec4899', '#9d174d']
+                : id === BlockId.PotionFireRes
+                  ? ['#fed7aa', '#f97316', '#9a3412']
+                  : id === BlockId.PotionNightVision
+                    ? ['#c7d2fe', '#6366f1', '#312e81']
+                    : id === BlockId.PotionJumpBoost
+                      ? ['#bbf7d0', '#22c55e', '#15803d']
+                      : id === BlockId.PotionStrength
+                        ? ['#fca5a5', '#dc2626', '#7f1d1d']
+                        : ['#e9d5ff', '#9333ea', '#581c87'];
+      const isSplash = id === BlockId.SplashPotionHarming || id === BlockId.SplashPotionHealing;
+      const rows = isSplash
+        ? [
+            '................',
+            '.......CC.......',
+            '......TTTT......',
+            '.....TGGGGT.....',
+            '....TGHHHHGT....',
+            '...TGHHMMMLGT...',
+            '..TGHHMMMMMLLT..',
+            '..TGHMMMMMMLLT..',
+            '..TGMMMMMMMLLT..',
+            '..TGMMMMMMLLLT..',
+            '...TGMMMMLLLT...',
+            '....TGLLLLGT....',
+            '.....TTTTTT.....',
+            '................',
+            '................',
+            '................',
+          ]
+        : [
+            '................',
+            '......CCCC......',
+            '......CCCC......',
+            '.....TTTTTT.....',
+            '......TGGT......',
+            '.....TGGGGT.....',
+            '....TGHHHHGT....',
+            '...TGHHMMMLGT...',
+            '...TGHMMMMLLT...',
+            '...TGMMMMMLLT...',
+            '...TGMMMMLLLT...',
+            '....TGLLLLGT....',
+            '.....TTTTTT.....',
+            '................',
+            '................',
+            '................',
+          ];
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const ch = rows[y][x];
+          if (ch === 'C') px(x, y, isSplash ? '#facc15' : '#9c6838');
+          else if (ch === 'G') px(x, y, '#d8ecfa');
+          else if (ch === 'H') px(x, y, liqHi);
+          else if (ch === 'M') px(x, y, liqMid);
+          else if (ch === 'L') px(x, y, liqLo);
+          else if (ch === 'T') px(x, y, '#3b4a5e');
+        }
+      }
+      break;
+    }
+    case BlockId.BlazePowder: {
       const rows = [
         '................',
-        '......CCCC......',
-        '......CCCC......',
-        '.....TTTTTT.....',
-        '......TGGT......',
-        '.....TGGGGT.....',
-        '....TGHHHHGT....',
-        '...TGHHMMMLGT...',
-        '...TGHMMMMLLT...',
-        '...TGMMMMMLLT...',
-        '...TGMMMMLLLT...',
-        '....TGLLLLGT....',
-        '.....TTTTTT.....',
+        '................',
+        '.......HH.......',
+        '.....HHMMH......',
+        '....HMMMMML.....',
+        '...HMMHHMMML....',
+        '...HMMMMMMLL....',
+        '..LMMHHMMMLLL...',
+        '...LMMMMMLLL....',
+        '....LLMMLLL.....',
+        '.....LLLLL......',
+        '......LLL.......',
+        '................',
         '................',
         '................',
         '................',
@@ -4490,12 +4558,9 @@ function drawToolOrMaterialIcon(ctx: CanvasRenderingContext2D, id: BlockId): voi
       for (let y = 0; y < 16; y++) {
         for (let x = 0; x < 16; x++) {
           const ch = rows[y][x];
-          if (ch === 'C') px(x, y, '#9c6838');
-          else if (ch === 'G') px(x, y, '#d8ecfa');
-          else if (ch === 'H') px(x, y, liqHi);
-          else if (ch === 'M') px(x, y, liqMid);
-          else if (ch === 'L') px(x, y, liqLo);
-          else if (ch === 'T') px(x, y, '#3b4a5e');
+          if (ch === 'H') px(x, y, '#fef08a');
+          else if (ch === 'M') px(x, y, '#f59e0b');
+          else if (ch === 'L') px(x, y, '#c2410c');
         }
       }
       break;

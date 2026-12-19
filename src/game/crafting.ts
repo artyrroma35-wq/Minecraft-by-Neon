@@ -1177,6 +1177,45 @@ export const RECIPES: CraftingRecipe[] = [
     output: { id: B.Crossbow, count: 1 },
     requiresTable: true,
   },
+  // v4.1 Alchemy recipes
+  {
+    id: 'brewing_stand',
+    name: 'Brewing Stand',
+    pattern: [
+      [null, B.BlazeRod, null],
+      [B.Cobblestone, B.Cobblestone, B.Cobblestone],
+    ],
+    output: { id: B.BrewingStand, count: 1 },
+    requiresTable: true,
+  },
+  {
+    id: 'brewing_stand_alt',
+    name: 'Brewing Stand (Coal)',
+    pattern: [
+      [null, B.BlazePowder, null],
+      [B.Cobblestone, B.Cobblestone, B.Cobblestone],
+    ],
+    output: { id: B.BrewingStand, count: 1 },
+    requiresTable: true,
+  },
+  {
+    id: 'blaze_powder',
+    name: 'Blaze Powder',
+    pattern: [[B.BlazeRod]],
+    shapeless: true,
+    output: { id: B.BlazePowder, count: 2 },
+    requiresTable: false,
+  },
+  {
+    id: 'water_bottles',
+    name: 'Water Bottles',
+    pattern: [
+      [B.Glass, null, B.Glass],
+      [null, B.Glass, null],
+    ],
+    output: { id: B.WaterBottle, count: 3 },
+    requiresTable: true,
+  },
 ];
 
 export interface SmeltRecipe {

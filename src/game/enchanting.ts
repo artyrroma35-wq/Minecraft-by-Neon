@@ -30,7 +30,9 @@ export type StatusEffectId =
   | 'jump_boost'
   | 'conduit_power'
   | 'hero_of_village'
-  | 'darkness';
+  | 'darkness'
+  | 'strength'
+  | 'wither';
 
 export interface ActiveStatusEffect {
   id: StatusEffectId;
@@ -328,6 +330,8 @@ export function upsertStatusEffect(
     conduit_power: 'Сила источника',
     hero_of_village: 'Герой деревни',
     darkness: 'Тьма Вардена',
+    strength: 'Сила',
+    wither: 'Иссушение',
   };
   const next = effects.filter((e) => e.id !== id).map((e) => ({ ...e }));
   next.push({

@@ -24,6 +24,7 @@ import {
 } from './geoWorld';
 import { placeGeoWorldFeaturesInChunk } from './worldGeoStructures';
 import { placeStructuresInChunk, placeUndergroundDungeonsInChunk } from './worldStructures';
+import { carveUndergroundCryptInChunk } from './dungeons';
 import { fastChunkKey } from './graphicsMath';
 import { SeededNoise } from './noise';
 import { packBlockKey, unpackBlockKey, type UnpackedCoord } from './perfOptimizer';
@@ -970,6 +971,8 @@ export class VoxelWorld {
     } else {
       // Place procedural landmarks (Explorer Cabin, Village Trading Post, Ruined Portal, Desert Pyramid, Stronghold, Outpost)
       placeStructuresInChunk(blocks, cx, cz, heights, biomes, this.detailNoise);
+      // Carve v4.1 Underground Crypts & Boss Sanctuaries (with surface entrance shaft, Alchemy Stand & Dungeon Altar)
+      carveUndergroundCryptInChunk(blocks, cx, cz, heights, this.seed);
     }
 
     // Apply any persisted player modifications inside this chunk in O(k)

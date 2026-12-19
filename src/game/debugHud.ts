@@ -76,6 +76,9 @@ export const SLASH_COMMAND_CATALOG: readonly ChatCommandSuggestion[] = [
   { command: '/tactics', usage: '/tactics', description: 'Боевой советник Decision 2 (защита, лечение, голем)' },
   { command: '/architect', usage: '/architect', description: '3D-архитектор Decision 2: подобрать и построить структуру' },
   { command: '/critic', usage: '/critic', description: 'Оценить текущий 3D-кадр через Decision 2 в чат' },
+  { command: '/dungeon', usage: '/dungeon [tp]', description: 'Найти ближайший подземный склеп (или перейти к нему)' },
+  { command: '/wither', usage: '/wither', description: 'Пробудить двухфазного босса Иссушителя (300 HP)' },
+  { command: '/brew', usage: '/brew', description: 'Открыть Варочную стойку для варки зелий' },
 ];
 
 /**

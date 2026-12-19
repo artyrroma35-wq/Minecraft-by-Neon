@@ -314,7 +314,7 @@ export const TitleScreen = memo(function TitleScreen({
 
       {/* Classic Minecraft Java Edition bottom corners */}
       <div className="relative z-10 w-full flex items-center justify-between text-[11px] sm:text-xs text-white/90 font-mono-num mc-text-shadow shrink-0 pt-2">
-        <span>Minecraft 1.21 · v4.0.0 R Beta Stable</span>
+        <span>Minecraft 1.21 · v4.1.0 R Beta Stable</span>
         <span className="hidden sm:inline text-white/80">
           WASD Ходьба · Пробел Прыжок · E Инвентарь · F3 Отладка · Esc Пауза
         </span>

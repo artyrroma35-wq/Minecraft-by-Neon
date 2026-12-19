@@ -12,14 +12,13 @@ interface ChatConsoleProps {
 }
 
 const QUICK_COMMANDS = [
+  { label: '/dungeon tp', cmd: '/dungeon tp' },
+  { label: '/brew', cmd: '/brew' },
+  { label: '/wither', cmd: '/wither' },
   { label: '/director', cmd: '/director' },
   { label: '/tactics', cmd: '/tactics' },
-  { label: '/architect', cmd: '/architect' },
-  { label: '/critic', cmd: '/critic' },
-  { label: 'Пагода', cmd: '/build pagoda' },
   { label: 'Замок', cmd: '/build castle' },
   { label: '/undo', cmd: '/undo' },
-  { label: 'Шейдеры', cmd: '/shader vibrant' },
   { label: '/help', cmd: '/help' },
 ];
 
@@ -172,6 +171,7 @@ export function ChatConsole({
           <div className="flex gap-1.5">
             <input
               ref={inputRef}
+              data-testid="chat-input"
               type="text"
               value={text}
               onChange={(e) => {

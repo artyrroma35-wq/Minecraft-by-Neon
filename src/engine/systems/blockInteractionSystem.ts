@@ -144,6 +144,11 @@ export interface BlockInteractionHost {
   openAnvil(): void;
   openBeacon(x: number, y: number, z: number): void;
   openSmithing(): void;
+  openBrewingStand(x: number, y: number, z: number): void;
+  awakenCryptAltar(x: number, y: number, z: number): void;
+  throwSplashPotion(kind: 'harming' | 'healing'): void;
+  onPotionConsumed(): void;
+  checkWitherSummonAt(x: number, y: number, z: number): void;
 
   updateHeldViewmodel(): void;
   wearSelectedSlotDurability(amount: number): void;
@@ -736,6 +741,14 @@ export function executeRightClickAction(h: BlockInteractionHost): void {
       h.openSmithing();
       return;
     }
+    if (targetId === BlockId.BrewingStand) {
+      h.openBrewingStand(tx, ty, tz);
+      return;
+    }
+    if (targetId === BlockId.DungeonAltar) {
+      h.awakenCryptAltar(tx, ty, tz);
+      return;
+    }
     if (targetId === BlockId.RedstoneRepeater) {
       const nextDelay = h.redstone.cycleRepeaterDelay(tx, ty, tz);
       const rsRes = h.redstone.evaluateRegion(h.world, [{ x: tx, y: ty, z: tz }]);
@@ -773,27 +786,41 @@ export function executeRightClickAction(h: BlockInteractionHost): void {
     }
   }
 
-  // 3. Drink Potions
+  // 3. Drink or Throw Potions (all 9 v4.1 elixirs & splash potions)
   if (heldId !== null) {
     const heldDef = getItemDef(heldId);
     if (heldDef.potionEffect) {
-      if (heldDef.potionEffect === 'healing') {
+      if (heldDef.potionEffect === 'splash_harming') {
+        h.throwSplashPotion('harming');
+      } else if (heldDef.potionEffect === 'splash_healing') {
+        h.throwSplashPotion('healing');
+      } else if (heldDef.potionEffect === 'healing') {
         h.setHp(Math.min(h.maxHp, h.getHp() + 8));
         h.showToast('Выпито Зелье исцеления (+8 HP)');
       } else if (heldDef.potionEffect === 'swiftness') {
-        h.setStatusEffects(upsertStatusEffect(h.getStatusEffects(), 'swiftness', 45));
-        h.showToast('Эффект Скорости на 45с!');
+        h.setStatusEffects(upsertStatusEffect(h.getStatusEffects(), 'swiftness', 60));
+        h.showToast('Эффект Скорости на 60с!');
       } else if (heldDef.potionEffect === 'regeneration') {
-        h.setStatusEffects(upsertStatusEffect(h.getStatusEffects(), 'regeneration', 25));
-        h.showToast('Эффект Регенерации на 25с!');
+        h.setStatusEffects(upsertStatusEffect(h.getStatusEffects(), 'regeneration', 35));
+        h.showToast('Эффект Регенерации на 35с!');
       } else if (heldDef.potionEffect === 'fire_resistance') {
-        h.setStatusEffects(upsertStatusEffect(h.getStatusEffects(), 'fire_resistance', 60));
-        h.showToast('Эффект Огнестойкости на 60с!');
+        h.setStatusEffects(upsertStatusEffect(h.getStatusEffects(), 'fire_resistance', 90));
+        h.showToast('Эффект Огнестойкости на 90с!');
+      } else if (heldDef.potionEffect === 'night_vision') {
+        h.setStatusEffects(upsertStatusEffect(h.getStatusEffects(), 'night_vision', 120));
+        h.showToast('Эффект Ночного зрения на 120с!');
+      } else if (heldDef.potionEffect === 'jump_boost') {
+        h.setStatusEffects(upsertStatusEffect(h.getStatusEffects(), 'jump_boost', 60));
+        h.showToast('Эффект Прыгучести на 60с!');
+      } else if (heldDef.potionEffect === 'strength') {
+        h.setStatusEffects(upsertStatusEffect(h.getStatusEffects(), 'strength', 60));
+        h.showToast('Эффект Силы (+60% урона) на 60с!');
       }
       if (h.mode === 'survival') {
         consumeSlotItem(h.inventory, h.selectedSlot, 1);
         h.updateHeldViewmodel();
       }
+      h.onPotionConsumed();
       h.sound.playEat();
       h.setSwingTimer(0.24);
       h.spawnParticles(h.player.x, h.player.y + 1.3, h.player.z, heldDef.particleColor, 10);
@@ -1042,6 +1069,9 @@ export function executeRightClickAction(h: BlockInteractionHost): void {
       h.syncBeaconAt(px, py, pz);
     } else {
       h.refreshBeaconsNear(px, py, pz);
+    }
+    if (heldId === BlockId.WitherSkeletonSkull) {
+      h.checkWitherSummonAt(px, py, pz);
     }
     h.fluids.onBlockChanged(h.world, px, py, pz);
     const rsPlaced = h.redstone.evaluateRegion(h.world, [{ x: px, y: py, z: pz }]);

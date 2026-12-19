@@ -71,6 +71,9 @@ export interface ChatCommandContext {
   startPillagerRaid(): void;
   travelToDimension(dim: DimensionId): void;
   addWaypoint(name: string): void;
+  locateOrTeleportDungeon?(teleport: boolean): string;
+  summonWitherBoss?(): void;
+  openBrewingQuick?(): void;
 }
 
 /**
@@ -306,6 +309,24 @@ export class ChatCommandSystem {
         ctx.pushSystemChat(list ? `Структуры: ${list}` : 'В этом измерении структуры не обнаружены.');
         return true;
       }
+
+      case 'dungeon': {
+        const msg =
+          ctx.locateOrTeleportDungeon?.(parsed.teleport) ??
+          'Ближайший подземный склеп расположен в Обычном мире (введите /dungeon tp для перехода).';
+        ctx.pushSystemChat(msg);
+        return true;
+      }
+
+      case 'wither':
+        ctx.summonWitherBoss?.();
+        ctx.pushSystemChat('Пробуждён двухфазный босс Иссушитель (300 HP)! Готовьте зелья Силы и Исцеления.');
+        return true;
+
+      case 'brew':
+        ctx.openBrewingQuick?.();
+        ctx.pushSystemChat('Открыта Варочная стойка алхимии.');
+        return true;
 
       case 'error':
         ctx.pushSystemChat(`Ошибка: ${parsed.message}`);

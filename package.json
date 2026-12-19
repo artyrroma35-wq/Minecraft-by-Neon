@@ -2,7 +2,7 @@
   "name": "minecraft",
   "description": "3D Minecraft voxel sandbox in the browser built with Three.js WebGPU/WebGL2 TSL, Vibrant Visuals sky/water optics, 3-channel RGB colored block lighting, 8K PBR+POM textures with KTX2/Basis GPU transcoding, Rust Ultra Canary v1.1 WASM, 26 articulated Blender .glb models, 44 lossless FLAC tracks, 4-neighbor Smooth Lighting, Web Workers, and WebSocket multiplayer.",
   "private": true,
-  "version": "4.0.0",
+  "version": "4.1.0",
   "license": "MIT",
   "homepage": "https://minecraft-by-neon.ai.studio",
   "repository": {

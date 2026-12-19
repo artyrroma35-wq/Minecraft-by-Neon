@@ -12,6 +12,7 @@ const AdvancementsModal = lazy(() =>
 );
 const AnvilModal = lazy(() => import('./components/AnvilModal').then((m) => ({ default: m.AnvilModal })));
 const BeaconModal = lazy(() => import('./components/BeaconModal').then((m) => ({ default: m.BeaconModal })));
+const BrewingModal = lazy(() => import('./components/BrewingModal').then((m) => ({ default: m.BrewingModal })));
 const ChatConsole = lazy(() => import('./components/ChatConsole').then((m) => ({ default: m.ChatConsole })));
 const ChestModal = lazy(() => import('./components/ChestModal').then((m) => ({ default: m.ChestModal })));
 const CommandPaletteModal = lazy(() =>
@@ -57,6 +58,9 @@ const NeoJournalModal = lazy(() =>
 const PauseModal = lazy(() => import('./components/PauseModal').then((m) => ({ default: m.PauseModal })));
 const PhotoModeOverlay = lazy(() =>
   import('./components/PhotoModeOverlay').then((m) => ({ default: m.PhotoModeOverlay })),
+);
+const QuestJournalModal = lazy(() =>
+  import('./components/QuestJournalModal').then((m) => ({ default: m.QuestJournalModal })),
 );
 const RustCanaryModal = lazy(() =>
   import('./components/RustCanaryModal').then((m) => ({ default: m.RustCanaryModal })),
@@ -134,6 +138,9 @@ import {
   type DirectorActionRecommendation,
   type RustWorldTelemetry,
 } from './services/geminiDecisions';
+import { createDynamicContract, createInitialQuestState } from './game/quests';
+import { useModalHotkeys } from './hooks/useModalHotkeys';
+import type { BrewingAction } from './components/BrewingModal';
 
 function detectMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -277,6 +284,10 @@ const INITIAL_HUD: HudSnapshot = {
     stage: 'Инициализация движка',
     detail: 'Запуск графического конвейера...',
   },
+  activeBrewingStand: null,
+  questState: createInitialQuestState(),
+  nearestDungeon: null,
+  discoveredDungeonsCount: 0,
   geoLocation: null,
   multiplayer: {
     connected: false,
@@ -334,6 +345,7 @@ function MinecraftGameApp() {
   const [geoExplorerOpen, setGeoExplorerOpen] = useState<boolean>(false);
   const [photoModeOpen, setPhotoModeOpen] = useState<boolean>(false);
   const [photoFov, setPhotoFov] = useState<number>(72);
+  const [generatingContract, setGeneratingContract] = useState<boolean>(false);
   const [trackedWaypoint, setTrackedWaypoint] = useState<TrackedWaypointTarget | null>(null);
   const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
   const [activeWorldName, setActiveWorldName] = useState<string | null>(null);
@@ -1188,6 +1200,96 @@ function MinecraftGameApp() {
     engineRef.current?.applySmithingUpgrade(slotIdx);
   }, []);
 
+  const handleOpenQuestJournal = useCallback(() => {
+    engineRef.current?.openQuestJournal();
+  }, []);
+
+  useModalHotkeys({
+    hudRef,
+    onToggleQuestJournal: handleOpenQuestJournal,
+  });
+
+  const handleBrewingAction = useCallback((action: BrewingAction) => {
+    engineRef.current?.interactBrewingStand(action);
+  }, []);
+
+  const handleSelectTrackedQuest = useCallback((questId: string) => {
+    engineRef.current?.selectTrackedQuest(questId);
+  }, []);
+
+  const handleClaimQuestReward = useCallback((questId: string) => {
+    engineRef.current?.claimQuestRewardById(questId);
+  }, []);
+
+  const handleTrackNearestDungeon = useCallback(() => {
+    const nearest = hudRef.current.nearestDungeon;
+    if (!nearest) return;
+    setTrackedWaypoint({
+      id: `crypt-${nearest.id}`,
+      name: nearest.nameRu,
+      x: nearest.x,
+      y: nearest.y,
+      z: nearest.z,
+      dimension: 'overworld',
+      color: '#c084fc',
+    });
+  }, []);
+
+  const handleTeleportNearestDungeon = useCallback(() => {
+    engineRef.current?.locateOrTeleportDungeon(true);
+  }, []);
+
+  const handleGenerateDynamicContract = useCallback(() => {
+    if (generatingContract) return;
+    setGeneratingContract(true);
+    const seedIndex =
+      hudRef.current.questState.dynamicQuests.length +
+      hudRef.current.discoveredDungeonsCount +
+      hudRef.current.dayCount;
+    const telemetry: RustWorldTelemetry = {
+      seed: hudRef.current.seed,
+      creative: hudRef.current.mode === 'creative',
+      pos: { x: hudRef.current.x, y: hudRef.current.y, z: hudRef.current.z },
+      health: hudRef.current.hp,
+      hunger: hudRef.current.hunger,
+      blocksMined: hudRef.current.blocksMined,
+      blocksPlaced: hudRef.current.blocksPlaced,
+      renderedChunks: hudRef.current.renderDistance * hudRef.current.renderDistance * 4,
+      mobCount: hudRef.current.mobsDefeated + 12,
+      timeOfDay: hudRef.current.timeOfDay,
+      selectedBlock: hudRef.current.targetBlockName ?? 'Блок',
+      biome: hudRef.current.biome,
+      dimension: hudRef.current.dimension,
+      weather: hudRef.current.weather,
+      mobsDefeated: hudRef.current.mobsDefeated,
+      xpLevel: hudRef.current.xpLevel,
+      armorDefense: hudRef.current.armorDefense,
+      dayCount: hudRef.current.dayCount,
+      shaderMode: hudRef.current.shaderMode,
+      colorGrade: hudRef.current.colorGrade,
+      difficulty: hudRef.current.difficulty,
+    };
+    void evaluateGeminiDecision({
+      mode: 'world_director',
+      telemetry,
+    })
+      .then((res) => {
+        const rawSummary = res.directorAction?.summary ?? res.directorAction?.label ?? '';
+        const summaryHint = rawSummary.trim().length > 0
+          ? `Decision 2: ${rawSummary.trim()}`
+          : undefined;
+        const contract = createDynamicContract(seedIndex, summaryHint);
+        engineRef.current?.addDynamicQuestContract(contract);
+      })
+      .catch(() => {
+        const contract = createDynamicContract(seedIndex);
+        engineRef.current?.addDynamicQuestContract(contract);
+      })
+      .finally(() => {
+        setGeneratingContract(false);
+      });
+  }, [generatingContract]);
+
   const handleSampleWorldMap = useCallback((radius: number) => {
     return (
       engineRef.current?.getWorldMapSample(radius) ?? {
@@ -1602,6 +1704,8 @@ function MinecraftGameApp() {
           hud.appState === 'anvil' ||
           hud.appState === 'beacon' ||
           hud.appState === 'smithing' ||
+          hud.appState === 'brewing' ||
+          hud.appState === 'quests' ||
           hud.appState === 'advancements' ||
           hud.appState === 'multiplayer' ||
           hud.appState === 'gdrive' ||
@@ -1631,6 +1735,8 @@ function MinecraftGameApp() {
             onOpenGeoExplorer={handleOpenGeoExplorer}
             onStartGeoDemo={handleStartGeoDemo}
             onOpenChat={handleOpenChat}
+            onOpenQuestJournal={handleOpenQuestJournal}
+            onTrackNearestDungeon={handleTrackNearestDungeon}
             onToggleMute={handleToggleMute}
             onPause={handlePause}
           />
@@ -1804,6 +1910,31 @@ function MinecraftGameApp() {
           inventory={hud.inventory}
           mode={hud.mode}
           onUpgrade={handleSmithingUpgrade}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'brewing' && hud.activeBrewingStand && (
+        <BrewingModal
+          stand={hud.activeBrewingStand}
+          inventory={hud.inventory}
+          creative={hud.mode === 'creative'}
+          onAction={handleBrewingAction}
+          onClose={handleResume}
+        />
+      )}
+
+      {hud.appState === 'quests' && (
+        <QuestJournalModal
+          questState={hud.questState}
+          nearestDungeon={hud.nearestDungeon}
+          discoveredDungeonsCount={hud.discoveredDungeonsCount}
+          generatingContract={generatingContract}
+          onSelectTrackedQuest={handleSelectTrackedQuest}
+          onClaimReward={handleClaimQuestReward}
+          onGenerateContract={handleGenerateDynamicContract}
+          onTrackNearestDungeon={handleTrackNearestDungeon}
+          onTeleportNearestDungeon={handleTeleportNearestDungeon}
           onClose={handleResume}
         />
       )}

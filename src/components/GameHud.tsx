@@ -10,6 +10,7 @@ import { tBeaconEffect, tBiome, tDimension, tEffect, tItemName, tTime } from '..
 import { formatComboLabelRu } from '../game/neoCombat';
 import { HudSnapshot, MinimapData } from '../engine/MinecraftEngine';
 import { formatLatLngRu } from '../services/googleMapsHelpers';
+import { getActiveQuestSummary } from '../game/quests';
 import { getStatusEffectAccent } from '../game/statusEffects';
 import { computeWaypointNavigation, type TrackedWaypointTarget } from '../game/waypointNav';
 import { CompassHud } from './CompassHud';
@@ -41,6 +42,8 @@ interface GameHudProps {
   onOpenGeoExplorer?: () => void;
   onStartGeoDemo?: () => void;
   onOpenChat: () => void;
+  onOpenQuestJournal?: () => void;
+  onTrackNearestDungeon?: () => void;
   onToggleMute: () => void;
   onPause: () => void;
 }
@@ -173,10 +176,13 @@ export const GameHud = memo(function GameHud({
   onOpenGeoExplorer,
   onStartGeoDemo,
   onOpenChat,
+  onOpenQuestJournal,
+  onTrackNearestDungeon,
   onToggleMute,
   onPause,
 }: GameHudProps) {
   const [moreOpen, setMoreOpen] = useState(false);
+  const [questTrackerCollapsed, setQuestTrackerCollapsed] = useState(false);
   const moreRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -351,48 +357,72 @@ export const GameHud = memo(function GameHud({
         />
       )}
 
-      {/* Top-Center Boss Health Bar (Ender Dragon / Warden / Elder Guardian / Nether Guardian) */}
+      {/* Top-Center Boss Health Bar (Wither / Ender Dragon / Warden / Elder Guardian / Nether Guardian) */}
       {hud.activeBoss && hud.appState === 'playing' && (() => {
+        const isWither = hud.activeBoss.name.includes('Иссушитель') || hud.activeBoss.name.includes('Wither');
         const isDragon = hud.activeBoss.name.includes('Дракон') || hud.activeBoss.name === 'Ender Dragon';
         const isWarden = hud.activeBoss.name.includes('Хранитель (Warden)') || hud.activeBoss.name.includes('Warden');
         const isGuardian = hud.activeBoss.name.includes('Страж') || hud.activeBoss.name.includes('Guardian');
-        const titleColor = isDragon
-          ? 'text-[#e3b5e8]'
-          : isWarden
-            ? 'text-[#a8ccd0]'
-            : isGuardian
-              ? 'text-[#b5cfe3]'
-              : 'text-[#e8b4b4]';
-        const barFill = isDragon
-          ? '#9a2b9a'
-          : isWarden
-            ? '#356870'
-            : isGuardian
-              ? '#3d6b99'
-              : '#a82424';
+        const witherArmored = isWither && Boolean(hud.activeBoss.armored);
+        const titleColor = isWither
+          ? witherArmored
+            ? 'text-[#93c5fd]'
+            : 'text-[#d8b4fe]'
+          : isDragon
+            ? 'text-[#e3b5e8]'
+            : isWarden
+              ? 'text-[#a8ccd0]'
+              : isGuardian
+                ? 'text-[#b5cfe3]'
+                : 'text-[#e8b4b4]';
+        const barFill = isWither
+          ? witherArmored
+            ? '#3b82f6'
+            : '#7c3aed'
+          : isDragon
+            ? '#9a2b9a'
+            : isWarden
+              ? '#356870'
+              : isGuardian
+                ? '#3d6b99'
+                : '#a82424';
 
         return (
           <div
-            className="fixed top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 w-[260px] sm:w-[360px] pointer-events-none"
+            className="fixed top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 w-[270px] sm:w-[380px] pointer-events-none"
             data-testid="boss-health-bar"
           >
-            <div className="flex items-center justify-between w-full px-1">
-              <span className={`font-pixel text-xs mc-text-shadow tracking-wide ${titleColor}`}>
+            <div className="flex items-center justify-between w-full px-1 gap-2">
+              <span className={`font-pixel text-xs mc-text-shadow tracking-wide truncate ${titleColor}`}>
                 {hud.activeBoss.name}
               </span>
-              <span className="font-mono-num text-[11px] text-white/90 mc-text-shadow">
+              <span className="font-mono-num text-[11px] text-white/90 mc-text-shadow tabular-nums whitespace-nowrap">
                 {Math.ceil(hud.activeBoss.hp)} / {hud.activeBoss.maxHp}
               </span>
             </div>
-            <div className="w-full h-3 p-0.5 bg-[#181818]" style={{ border: '2px solid #0e0e0e' }}>
+            <div
+              className="w-full h-3 p-0.5 bg-[#141418]"
+              style={{
+                border: witherArmored ? '2px solid #60a5fa' : '2px solid #0e0e0e',
+              }}
+            >
               <div
-                className="h-full"
+                className="h-full transition-[width] duration-100"
                 style={{
                   width: `${Math.max(0, Math.min(100, (hud.activeBoss.hp / hud.activeBoss.maxHp) * 100))}%`,
                   backgroundColor: barFill,
                 }}
               />
             </div>
+            {witherArmored && (
+              <div
+                className="px-2 py-0.5 font-pixel text-[10px] text-[#bfdbfe] mc-text-shadow"
+                style={{ backgroundColor: 'rgba(15, 23, 42, 0.86)', border: '1px solid #3b82f6' }}
+                data-testid="wither-armor-phase-label"
+              >
+                ФАЗА II · БРОНЯ ОТ СТРЕЛ (-65% УРОНА СНАРЯДОВ)
+              </div>
+            )}
           </div>
         );
       })()}
@@ -1134,6 +1164,95 @@ export const GameHud = memo(function GameHud({
           <Minimap getMinimapData={getMinimapData} />
         </div>
       )}
+
+      {/* Compact Collapsible Adventure Quest & Crypt Tracker (v4.1, zero backdrop-filter, zero pills) */}
+      {hud.appState === 'playing' && !hud.advancementBanner && (() => {
+        const qSummary = getActiveQuestSummary(hud.questState);
+        const qPct = Math.min(
+          100,
+          Math.round((qSummary.entry.progress / Math.max(1, qSummary.quest.targetCount)) * 100),
+        );
+        return (
+          <div
+            className={`hidden sm:flex fixed right-3 flex-col pointer-events-auto text-white ${
+              minimapVisible && !touchControlsEnabled ? 'top-40' : 'top-14'
+            } ${questTrackerCollapsed ? 'w-auto' : 'w-[228px]'}`}
+            style={{
+              backgroundColor: 'rgba(16, 17, 22, 0.86)',
+              border: qSummary.unclaimedCount > 0 ? '1px solid #d99f2b' : '1px solid #353844',
+            }}
+            data-testid="quest-tracker"
+          >
+            <div className="flex items-center justify-between gap-2 px-2 py-1 border-b border-white/10">
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenQuestJournal?.();
+                }}
+                className="font-pixel text-[10px] text-[#ffdf6b] mc-text-shadow hover:brightness-110 cursor-pointer text-left truncate"
+                title="Открыть Кодекс приключений (Q)"
+                data-testid="hud-quest-open-btn"
+              >
+                {qSummary.unclaimedCount > 0
+                  ? `КОДЕКС [Q] · НАГРАДА (${qSummary.unclaimedCount})`
+                  : 'КОДЕКС [Q]'}
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setQuestTrackerCollapsed((v) => !v);
+                }}
+                aria-label={questTrackerCollapsed ? 'Развернуть трекер квеста' : 'Свернуть трекер квеста'}
+                className="font-mono-num text-[11px] text-white/65 hover:text-white px-1 cursor-pointer leading-none"
+                data-testid="quest-tracker-toggle-btn"
+              >
+                {questTrackerCollapsed ? '+' : '−'}
+              </button>
+            </div>
+            {!questTrackerCollapsed && (
+              <div className="px-2 py-1.5 flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-pixel text-[10px] text-[#f2f2f0] truncate">
+                    {qSummary.quest.titleRu}
+                  </span>
+                  <span className="font-mono-num text-[10px] text-[#ffdf6b] tabular-nums shrink-0">
+                    {qSummary.entry.progress}/{qSummary.quest.targetCount}
+                  </span>
+                </div>
+                <div className="w-full h-1.5 bg-[#0c0d10] border border-[#2a2d38]">
+                  <div
+                    className={`h-full ${qSummary.entry.completed ? 'bg-[#7ec850]' : 'bg-[#d99f2b]'}`}
+                    style={{ width: `${qPct}%` }}
+                  />
+                </div>
+                {hud.nearestDungeon && (
+                  <div className="flex items-center justify-between gap-1 pt-0.5 text-[10px] font-mono-num text-white/70">
+                    <span className="truncate">Склеп: ~{hud.nearestDungeon.distance}м</span>
+                    {onTrackNearestDungeon && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          onTrackNearestDungeon();
+                        }}
+                        className="text-[#93c5fd] hover:text-white cursor-pointer shrink-0"
+                        data-testid="hud-track-dungeon-btn"
+                      >
+                        Метка ▸
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Animated Floating Item Pickup Feed */}
       {hud.pickupFeed.length > 0 && hud.appState === 'playing' && (

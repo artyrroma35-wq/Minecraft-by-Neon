@@ -239,6 +239,17 @@ export enum BlockId {
   TotemOfUndying = 240,
   OminousBanner = 241,
   SculkEchoShard = 242,
+  // v4.1 Dungeons, Alchemy & Wither Update (IDs 243..252)
+  BrewingStand = 243,
+  WitherSkeletonSkull = 244,
+  BlazePowder = 245,
+  WaterBottle = 246,
+  PotionNightVision = 247,
+  PotionJumpBoost = 248,
+  PotionStrength = 249,
+  SplashPotionHarming = 250,
+  SplashPotionHealing = 251,
+  DungeonAltar = 252,
 }
 
 export type ToolKind = 'none' | 'pickaxe' | 'axe' | 'shovel' | 'sword' | 'hoe';
@@ -269,7 +280,16 @@ export type BlockShape =
   | 'repeater'
   | 'hopper'
   | 'conduit';
-export type PotionEffectKind = 'healing' | 'swiftness' | 'regeneration' | 'fire_resistance';
+export type PotionEffectKind =
+  | 'healing'
+  | 'swiftness'
+  | 'regeneration'
+  | 'fire_resistance'
+  | 'night_vision'
+  | 'jump_boost'
+  | 'strength'
+  | 'splash_harming'
+  | 'splash_healing';
 
 export type SoundMaterial = 'grass' | 'stone' | 'wood' | 'sand' | 'glass' | 'leaves' | 'water' | 'snow';
 
@@ -3778,6 +3798,147 @@ export const ITEMS: Record<BlockId, ItemDef> = {
     sound: 'glass',
     particleColor: '#0d9488',
   },
+  // v4.1 Dungeons, Alchemy & Wither Update
+  [BlockId.BrewingStand]: {
+    id: BlockId.BrewingStand,
+    name: 'Brewing Stand',
+    isBlock: true,
+    solid: true,
+    transparent: false,
+    hardness: 1.4,
+    preferredTool: 'pickaxe',
+    stackSize: 64,
+    lightLevel: 8,
+    category: 'functional',
+    sound: 'stone',
+    faces: { top: TILE.ENCHANT_TOP, bottom: TILE.COBBLESTONE, side: TILE.ANVIL },
+    particleColor: '#f59e0b',
+  },
+  [BlockId.WitherSkeletonSkull]: {
+    id: BlockId.WitherSkeletonSkull,
+    name: 'Wither Skeleton Skull',
+    isBlock: true,
+    solid: true,
+    transparent: false,
+    hardness: 1.0,
+    preferredTool: 'none',
+    stackSize: 64,
+    category: 'functional',
+    sound: 'stone',
+    faces: { top: TILE.BLACKSTONE, bottom: TILE.BLACKSTONE, side: TILE.OBSIDIAN },
+    particleColor: '#27272a',
+  },
+  [BlockId.BlazePowder]: {
+    id: BlockId.BlazePowder,
+    name: 'Blaze Powder',
+    isBlock: false,
+    solid: false,
+    transparent: true,
+    hardness: 0,
+    preferredTool: 'none',
+    stackSize: 64,
+    category: 'materials',
+    sound: 'sand',
+    particleColor: '#f59e0b',
+  },
+  [BlockId.WaterBottle]: {
+    id: BlockId.WaterBottle,
+    name: 'Water Bottle',
+    isBlock: false,
+    solid: false,
+    transparent: true,
+    hardness: 0,
+    preferredTool: 'none',
+    stackSize: 16,
+    category: 'materials',
+    sound: 'glass',
+    particleColor: '#60a5fa',
+  },
+  [BlockId.PotionNightVision]: {
+    id: BlockId.PotionNightVision,
+    name: 'Potion of Night Vision',
+    isBlock: false,
+    solid: false,
+    transparent: true,
+    hardness: 0,
+    preferredTool: 'none',
+    stackSize: 16,
+    potionEffect: 'night_vision',
+    category: 'materials',
+    sound: 'glass',
+    particleColor: '#6366f1',
+  },
+  [BlockId.PotionJumpBoost]: {
+    id: BlockId.PotionJumpBoost,
+    name: 'Potion of Leaping',
+    isBlock: false,
+    solid: false,
+    transparent: true,
+    hardness: 0,
+    preferredTool: 'none',
+    stackSize: 16,
+    potionEffect: 'jump_boost',
+    category: 'materials',
+    sound: 'glass',
+    particleColor: '#4ade80',
+  },
+  [BlockId.PotionStrength]: {
+    id: BlockId.PotionStrength,
+    name: 'Potion of Strength',
+    isBlock: false,
+    solid: false,
+    transparent: true,
+    hardness: 0,
+    preferredTool: 'none',
+    stackSize: 16,
+    potionEffect: 'strength',
+    category: 'materials',
+    sound: 'glass',
+    particleColor: '#dc2626',
+  },
+  [BlockId.SplashPotionHarming]: {
+    id: BlockId.SplashPotionHarming,
+    name: 'Splash Potion of Harming',
+    isBlock: false,
+    solid: false,
+    transparent: true,
+    hardness: 0,
+    preferredTool: 'none',
+    stackSize: 16,
+    potionEffect: 'splash_harming',
+    category: 'materials',
+    sound: 'glass',
+    particleColor: '#9333ea',
+  },
+  [BlockId.SplashPotionHealing]: {
+    id: BlockId.SplashPotionHealing,
+    name: 'Splash Potion of Healing',
+    isBlock: false,
+    solid: false,
+    transparent: true,
+    hardness: 0,
+    preferredTool: 'none',
+    stackSize: 16,
+    potionEffect: 'splash_healing',
+    category: 'materials',
+    sound: 'glass',
+    particleColor: '#fb7185',
+  },
+  [BlockId.DungeonAltar]: {
+    id: BlockId.DungeonAltar,
+    name: 'Crypt Boss Altar',
+    isBlock: true,
+    solid: true,
+    transparent: false,
+    hardness: 4.5,
+    preferredTool: 'pickaxe',
+    stackSize: 64,
+    lightLevel: 12,
+    category: 'functional',
+    sound: 'stone',
+    faces: { top: TILE.GILDED_BLACKSTONE, bottom: TILE.OBSIDIAN, side: TILE.ENCHANT_SIDE },
+    particleColor: '#a855f7',
+  },
 };
 
 export const CREATIVE_CATALOG: BlockId[] = [
@@ -3975,6 +4136,17 @@ export const CREATIVE_CATALOG: BlockId[] = [
   BlockId.Crossbow,
   BlockId.TotemOfUndying,
   BlockId.OminousBanner,
+  // v4.1 Dungeons, Alchemy & Wither
+  BlockId.BrewingStand,
+  BlockId.DungeonAltar,
+  BlockId.WitherSkeletonSkull,
+  BlockId.BlazePowder,
+  BlockId.WaterBottle,
+  BlockId.PotionNightVision,
+  BlockId.PotionJumpBoost,
+  BlockId.PotionStrength,
+  BlockId.SplashPotionHarming,
+  BlockId.SplashPotionHealing,
 ];
 
 // ── Precomputed Flat Typed-Array Block Property LUTs (Zero object-lookup overhead in hot loops) ──

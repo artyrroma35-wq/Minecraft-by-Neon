@@ -242,6 +242,16 @@ export const RU_ITEM_NAMES: Partial<Record<BlockId, string>> = {
   [BlockId.TotemOfUndying]: 'Тотем бессмертия',
   [BlockId.OminousBanner]: 'Зловещее знамя',
   [BlockId.SculkEchoShard]: 'Осколок эха',
+  [BlockId.BrewingStand]: 'Варочная стойка',
+  [BlockId.WitherSkeletonSkull]: 'Череп визер-скелета',
+  [BlockId.BlazePowder]: 'Огненный порошок',
+  [BlockId.WaterBottle]: 'Пузырёк воды',
+  [BlockId.PotionNightVision]: 'Зелье ночного зрения',
+  [BlockId.PotionJumpBoost]: 'Зелье прыгучести',
+  [BlockId.PotionStrength]: 'Зелье силы',
+  [BlockId.SplashPotionHarming]: 'Взрывное зелье урона',
+  [BlockId.SplashPotionHealing]: 'Взрывное зелье лечения',
+  [BlockId.DungeonAltar]: 'Алтарь склепа',
 };
 
 export const RU_BIOMES: Record<BiomeType, string> = {
@@ -286,6 +296,8 @@ export const RU_EFFECTS: Record<StatusEffectId, string> = {
   conduit_power: 'Сила источника',
   hero_of_village: 'Герой деревни',
   darkness: 'Тьма Хранителя',
+  strength: 'Сила',
+  wither: 'Иссушение',
 };
 
 export const RU_BEACON_EFFECTS: Record<BeaconEffectId, string> = {
@@ -316,7 +328,7 @@ export const RU_MOB_NAMES: Record<string, string> = {
   creeper: 'Крипер',
   spider: 'Паук',
   blaze: 'Ифрит',
-  wither_boss: 'Хранитель Незера',
+  wither_boss: 'Иссушитель (Wither)',
   enderman: 'Эндермен',
   warden: 'Хранитель (Warden)',
   dolphin: 'Дельфин',

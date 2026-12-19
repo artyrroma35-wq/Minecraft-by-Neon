@@ -6,7 +6,7 @@
 
 **🇷🇺 Русский** · [🇬🇧 English](README.en.md)
 
-[![Version](https://img.shields.io/badge/Version-v4.0.0%20R%20Beta%20Stable-22c55e.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v4.1.0%20R%20Beta%20Stable-22c55e.svg)](CHANGELOG.md)
 [![CI](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/artyrroma35-wq/Minecraft-by-Neon/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
@@ -21,16 +21,16 @@
 
 ---
 
-Серьёзный воксельный клон Minecraft Java Edition прямо в браузере: **Графика Vibrant Visuals (V2)** на **Three.js WebGPU / WebGL2 TSL** с **физической атмосферой неба, оптикой воды (Beer-Lambert, Френель, окно Снелла, каустики)**, **3-канальным цветным RGB-светом блоков**, **8K PBR + POM (`8192×8192`)** текстурами, **26 артикулированными Blender `.glb` воксельными моделями**, **Звуковым движком 2.0** (44 lossless FLAC-трека, 3D HRTF-акустика, пещерная реверберация и подводный фильтр), честным **4-соседним сглаженным освещением (Smooth Lighting)**, **аутентичной физикой блоков**, **умным ИИ мобов**, тремя измерениями (**Обычный мир**, **Незер** с Долиной душ, **Край** с Эндер-драконом), **5 типами генерации мира**, дальней прорисовкой до **32 чанков** (Distant Horizons), многопоточным Greedy Mesher в **Web Workers**, **30 слэш-командами**, офлайн PWA, WebSocket-мультиплеером, PostgreSQL и Google Maps.
+Серьёзный воксельный клон Minecraft Java Edition прямо в браузере: **Графика Vibrant Visuals (V2)** на **Three.js WebGPU / WebGL2 TSL** с **физической атмосферой неба, оптикой воды (Beer-Lambert, Френель, окно Снелла, каустики)**, **3-канальным цветным RGB-светом блоков**, **8K PBR + POM (`8192×8192`)** текстурами, **26 артикулированными Blender `.glb` воксельными моделями**, **Звуковым движком 2.0** (44 lossless FLAC-трека, 3D HRTF-акустика, пещерная реверберация и подводный фильтр), честным **4-соседним сглаженным освещением (Smooth Lighting)**, **аутентичной физикой блоков**, **умным ИИ мобов**, **подземными склепами, алхимией (12 зелий), двухфазным Иссушителем (300 HP) и Кодексом приключений**, тремя измерениями (**Обычный мир**, **Незер** с Долиной душ, **Край** с Эндер-драконом), **5 типами генерации мира**, дальней прорисовкой до **512 чанков Ultra-Horizon**, многопоточным Greedy Mesher в **Web Workers** + **Rust WASM**, **38 слэш-командами**, офлайн PWA, WebSocket-мультиплеером, PostgreSQL и Google Maps.
 
 > [!NOTE]
-> **🦀 R Beta — Полный релиз Stable (`v4.0.0`) + 8K PBR уже здесь!** Ядро **Rust + WebAssembly (`mc_canary.wasm` ABI `10500`)** вышло в стабильный релиз **R Beta**, а текстурный атлас обновлён до **8K PBR + POM (`8192×8192`, 512px/тайл)** с автоматическим подбором разрешения под возможности GPU (`8192 → 4096`). В планах **R Beta 1.1**: KTX2/Basis VRAM-сжатие 8K и расширение Rust WASM SIMD на Край и редстоун. Подробности в [CHANGELOG.md](CHANGELOG.md).
+> **⚔️ Крупный апдейт `v4.1.0` — Подземелья, Алхимия, Иссушитель и Чистое Ядро!** Добавлены процедурные подземные склепы с сокровищницами и алтарями (`/dungeon`), полноценная **Варочная стойка** с 12 рецептами зелий (`/brew`), двухфазный босс **Иссушитель (300 HP)** (`/wither`), **Кодекс приключений (`Q`)** с контрактами Decision 2, а также рефакторинг архитектуры поверх стабильного ядра **Rust + WebAssembly (`mc_canary.wasm` ABI `10500`)** и **8K PBR + POM (`8192×8192`)**. Подробности в [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
 ## Скриншоты
 
-### Главное меню и живая 3D-панорама (v4.0.0 R Beta Stable)
+### Главное меню и живая 3D-панорама (v4.1.0 R Beta Stable)
 ![Главное меню Minecraft by Neon](docs/screenshots/title-screen.png)
 
 ### Обычный мир — Vibrant Visuals, 8K PBR, оптика воды и Blender `.glb` мобы
@@ -52,7 +52,7 @@
 - **26 артикулированных Blender `.glb` воксельных моделей (151 552 треугольника, `ultraModels.ts`, `mobs.ts`)**: ультра-детализированные кубические модели мобов и окружения с независимой скелетной анимацией конечностей и головы.
 - **Звуковой движок 2.0 v1 Beta (24-bit / 192 кГц · 7.1 Surround + 32f 655 кГц Rust DSP)**: 44 lossless `.flac` дорожки, 192 кГц истинно-стерео реверберация пещер/комнат, 7.1 Discrete / 7.1 HRTF + LFE саббас (58 Гц), трассировка преград и подводный low-pass фильтр.
 - **Дальняя прорисовка до 512 чанков Ultra-Horizon (8.2 км, `distantHorizons.ts`)**: `2..32` 100% чистых полных воксельных чанков + концентрические LOD-кольца до **512 чанков (~824 629 чанков)** за `≤ 12` draw calls с согласованной Ми-дымкой и адаптивным контроллером бюджета кадра (`AdaptivePerformanceController`).
-- **Оптимизированная загрузка и PWA**: Vite 8 / Rolldown code splitting (`game-textures`, `game-worldgen`, `game-entities`, `game-catalog`); `vendor-firebase`, `vendor-maps`, мультиплеер и все модалки подгружаются лениво, а продакшен-сборка кэшируется офлайн-готовым Service Worker (`public/sw.js` `v4.0.0`).
+- **Оптимизированная загрузка и PWA**: Vite 8 / Rolldown code splitting (`game-textures`, `game-worldgen`, `game-entities`, `game-catalog`); `vendor-firebase`, `vendor-maps`, мультиплеер и все модалки подгружаются лениво, а продакшен-сборка кэшируется офлайн-готовым Service Worker (`public/sw.js` `v4.1.0`).
 
 | Профиль графики | Назначение | Дальность LOD | Тени / Пост-обработка / Графика V2 |
 | --- | --- | --- | --- |
@@ -88,7 +88,8 @@
 | Отменить последнюю постройку (`/build`) | `Ctrl+Z` (`Cmd+Z`) |
 | Выбор слота хотбара | `1`–`9` или колесо мыши |
 | Поменять руки (левая/правая) | `F` |
-| Выбросить предмет | `Q` |
+| Кодекс приключений и контрактов | `Q` |
+| Выбросить активный предмет | `Shift+Q` |
 | Инвентарь и крафт | `E` |
 | Карта мира, метки кликом и компасная навигация | `M` |
 | Журнал достижений (29 целей) и статистика мира | `L` |
@@ -99,7 +100,7 @@
 | Фоторежим (солнце, погода, FOV, LUT, шейдеры) | `F4` |
 | Кинематографический режим (скрыть HUD) | `F1` |
 | Быстрый скриншот (PNG) | `F2` |
-| Экран отладки v4.0.0 R Beta (FPS, график, чанки, Rust WASM, WebGPU/WebGL2) | `F3` |
+| Экран отладки v4.1.0 R Beta (FPS, график, чанки, Rust WASM, WebGPU/WebGL2) | `F3` |
 | Камера (1-е / 3-е лицо) | `F5` |
 | Приближение (Зум) | `Z` или `C` |
 | Переключить звук | `N` |
@@ -138,6 +139,9 @@
 | `/worldinfo` | Вывести сводку мира (сид, тип генерации, измерение, сложность, глубина `/undo`) |
 | `/effect <speed\|regen\|fireres\|nightvision\|jump\|clear> [сек]` | Выдать или снять статусный эффект (Ночное зрение, Прыгучесть, Скорость и др.) |
 | `/xp <уровни>` | Начислить уровни опыта игроку |
+| `/dungeon [tp]` | Найти ближайший подземный склеп или телепортироваться ко входу |
+| `/wither` | Призвать двухфазного босса Иссушителя (300 HP) перед игроком |
+| `/brew` | Открыть интерфейс Варочной стойки и книгу 12 рецептов алхимии |
 | `/heal` · `/seed` · `/clear` | Восстановить здоровье/сытость, показать сид мира или очистить чат |
 
 ---
@@ -149,12 +153,12 @@
 ```text
 ├── .github/workflows/               # CI (npm run check:all), CodeQL v4 и авто-релизы v3
 ├── docker-compose.yml               # Стек разработки и продакшена с PostgreSQL 16
-├── public/                          # 8K PBR текстуры, 26 .glb моделей, 44 .flac трека, Rust WASM, PWA (sw.js v4.0.0)
+├── public/                          # 8K PBR текстуры, 26 .glb моделей, 44 .flac трека, Rust WASM, PWA (sw.js v4.1.0)
 ├── server.ts                        # Express + WebSocket сервер (heartbeat, graceful shutdown, облачные сейвы)
 ├── firestore.rules                  # Строгие правила безопасности Firestore (owner-only default-deny)
 ├── src/
-│   ├── App.tsx                      # React UI, ленивая загрузка модалок, F1–F5, H, K, J, M, L
-│   ├── components/                  # Классический Minecraft HUD, DebugOverlay v4.0.0 (F3), модалки
+│   ├── App.tsx                      # React UI, ленивая загрузка модалок, F1–F5, Q, H, K, J, M, L
+│   ├── components/                  # Классический Minecraft HUD, DebugOverlay v4.1.0 (F3), BrewingModal, QuestJournalModal
 │   ├── game/                        # Чистая игровая логика (0 зависимостей от Three.js и DOM)
 │   │   ├── chunkMesherCore.ts       # Padded 18×66×18 halo, Greedy Meshing + 4-соседнее RGB Smooth Lighting
 │   │   ├── mesher/                  # mesherConstants.ts (FACE_TILE_LUT, AO) и specialBlocks.ts (некубические блоки)
@@ -163,7 +167,8 @@
 │   │   ├── physics.ts               # AABB-физика: лёд, песок душ, паутина, сено, кровать, спринт-прыжок, плавание
 │   │   ├── mobAi.ts                 # Обход обрывов/лавы, паника мирных мобов, стрейф, разделение стад, взгляд
 │   │   ├── gameplayPolish.ts        # Плавное приседание, подъём по ступенькам, наклон при уроне, инерция руки
-│   │   ├── ultraAssets.ts           # Каталоги 4K PBR+POM текстур, 26 Blender .glb моделей и 44 FLAC звуков
+│   │   ├── ultraAssets.ts           # Каталоги 8K PBR+POM текстур, KTX2/Basis, 26 Blender .glb и 44 FLAC
+│   │   ├── dungeons.ts / brewing.ts / witherBoss.ts / quests.ts # Подземные склепы, алхимия, Иссушитель, квесты
 │   │   ├── spatialAudio.ts          # 3D-затухание и стереопанорамирование для Звука 2.0
 │   │   └── world.ts / worldStructures.ts / worldGeoStructures.ts / blocks.ts # Мир, структуры, гео-здания, блоки
 │   ├── engine/                      # 3D-движок на Three.js WebGPU / WebGL2 TSL

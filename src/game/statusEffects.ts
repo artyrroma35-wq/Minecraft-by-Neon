@@ -56,6 +56,18 @@ export const STATUS_EFFECT_META: Record<StatusEffectId, StatusEffectMeta> = {
     accent: '#2dd4bf',
     defaultDurationSec: 15,
   },
+  strength: {
+    id: 'strength',
+    labelRu: 'Сила',
+    accent: '#ef4444',
+    defaultDurationSec: 60,
+  },
+  wither: {
+    id: 'wither',
+    labelRu: 'Иссушение',
+    accent: '#a855f7',
+    defaultDurationSec: 10,
+  },
 };
 
 export type EffectCommandTarget = StatusEffectId | 'clear';
@@ -92,6 +104,11 @@ const EFFECT_ALIASES: Record<string, EffectCommandTarget> = {
   hero: 'hero_of_village',
   hero_of_village: 'hero_of_village',
   герой: 'hero_of_village',
+  strength: 'strength',
+  str: 'strength',
+  сила: 'strength',
+  wither: 'wither',
+  иссушение: 'wither',
 };
 
 export function parseStatusEffectToken(raw: string | undefined): EffectCommandTarget | null {
@@ -117,6 +134,8 @@ export interface GameplayEffectModifiers {
   nightVisionBoost: number;
   fireImmune: boolean;
   regenerating: boolean;
+  meleeDamageMultiplier: number;
+  withering: boolean;
 }
 
 export function computeEffectModifiers(effects: readonly ActiveStatusEffect[]): GameplayEffectModifiers {
@@ -125,6 +144,8 @@ export function computeEffectModifiers(effects: readonly ActiveStatusEffect[]): 
   let nightVisionBoost = 0;
   let fireImmune = false;
   let regenerating = false;
+  let meleeDamageMultiplier = 1;
+  let withering = false;
 
   for (const eff of effects) {
     if (eff.remainingSec <= 0) continue;
@@ -133,7 +154,17 @@ export function computeEffectModifiers(effects: readonly ActiveStatusEffect[]): 
     if (eff.id === 'night_vision') nightVisionBoost = 1;
     if (eff.id === 'fire_resistance') fireImmune = true;
     if (eff.id === 'regeneration') regenerating = true;
+    if (eff.id === 'strength') meleeDamageMultiplier = 1.6;
+    if (eff.id === 'wither') withering = true;
   }
 
-  return { speedMultiplier, jumpMultiplier, nightVisionBoost, fireImmune, regenerating };
+  return {
+    speedMultiplier,
+    jumpMultiplier,
+    nightVisionBoost,
+    fireImmune,
+    regenerating,
+    meleeDamageMultiplier,
+    withering,
+  };
 }

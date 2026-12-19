@@ -6,7 +6,7 @@
 
 ## 1. Быстрый старт (локальная разработка)
 
-Требуется **Node.js >= 20** (рекомендуется Node 22 LTS).
+Требуется **Node.js >= 22.6** (Node 22 LTS).
 
 ```bash
 npm install
@@ -50,7 +50,7 @@ npm run check
 # Отдельные проверки
 npm run typecheck    # Проверка типов TypeScript (tsc --noEmit)
 npm run lint:rules   # Аудит правил безопасности firestore.rules
-npm test             # Все модульные и E2E HTTP/WS тесты (212 тестов)
+npm test             # Все модульные и E2E HTTP/WS тесты (254 теста)
 npm run bench        # Бенчмарк генерации миров, мешера и миникарты
 npm run build        # Продакшен-сборка Vite 8 / Rolldown
 ```
@@ -58,11 +58,12 @@ npm run build        # Продакшен-сборка Vite 8 / Rolldown
 Запуск одного конкретного тест-файла:
 
 ```bash
+npx tsx --test src/game/dungeons.test.ts
+npx tsx --test src/game/brewing.test.ts
+npx tsx --test src/game/witherBoss.test.ts
+npx tsx --test src/game/quests.test.ts
+npx tsx --test src/engine/systems/chunkStreamingHelpers.test.ts
 npx tsx --test src/game/mesherOptimization.test.ts
-npx tsx --test src/game/vibrantVisuals.test.ts
-npx tsx --test src/game/engineUpgrade.test.ts
-npx tsx --test src/engine/chunkWorker.test.ts
-npx tsx --test src/engine/systems/systems.test.ts
 ```
 
 ---
@@ -79,7 +80,8 @@ npx tsx --test src/engine/systems/systems.test.ts
 - Для каждой новой подсистемы добавляйте unit-тест в `src/engine/systems/*.test.ts`.
 
 ### Бюджеты бандла и Web Workers (контролируются CI)
-- `chunkWorker-*.js` **должен оставаться <= 130 КБ** (без импорта `three`).
+- `chunkWorker-*.js` **должен оставаться <= 180 КБ** (без импорта `three`).
+- `index-*.js` **должен оставаться <= 680 КБ** (новые модалки подключаются через `React.lazy`).
 - `vendor-firebase` и `vendor-maps` загружаются **только лениво** по действию пользователя и не должны попадать в `<link rel="modulepreload">` внутри `dist/index.html`.
 - `public/` не должен содержать временных скриншотов, `.env` или ключей.
 

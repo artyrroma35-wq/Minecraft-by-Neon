@@ -1,5 +1,5 @@
-// Minecraft by Neon — Offline-ready PWA Service Worker (v4.0.0 R Beta Stable)
-const CACHE_NAME = 'minecraft-neon-v4.0.0';
+// Minecraft by Neon — Offline-ready PWA Service Worker (v4.1.0 Подземелья и Алхимия)
+const CACHE_NAME = 'minecraft-neon-v4.1.0';
 const CORE_SHELL = ['/', '/manifest.webmanifest', '/robots.txt'];
 
 self.addEventListener('install', (event) => {

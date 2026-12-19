@@ -9,6 +9,9 @@ import type { ColorGradeId } from '../../game/neoRemaster';
 import type { BiomeType, WorldModification } from '../../game/world';
 import type { WorldPresetId } from '../../game/worldPresets';
 import type { PersistedWorldStats } from '../../game/worldStats';
+import type { BrewingStandsRecord } from '../../game/brewing';
+import type { DungeonRegistryState } from '../../game/dungeons';
+import type { QuestJournalState } from '../../game/quests';
 import type { WeatherType } from '../sky';
 
 export const SAVE_STORAGE_KEY = 'blockcraft_world_save_v1';
@@ -45,6 +48,9 @@ export interface SavedWorldData {
   blocksPlaced: number;
   mobsDefeated: number;
   modifications: WorldModification[];
+  brewingStands?: BrewingStandsRecord;
+  dungeons?: DungeonRegistryState;
+  quests?: QuestJournalState;
 }
 
 export function hasSavedWorld(): boolean {

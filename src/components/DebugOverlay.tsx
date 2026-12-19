@@ -91,7 +91,7 @@ export const DebugOverlay = memo(function DebugOverlay({
   const canaryStatus =
     typeof window !== 'undefined' ? window.__RUST_CANARY__?.getStatus() ?? null : null;
   const leftLines: string[] = [
-    `Minecraft v4.0.0 R Beta Stable (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
+    `Minecraft v4.1.0 R Beta Stable (${hud.mode === 'creative' ? 'Творческий' : 'Выживание'} · ${diffCfg.labelRu})`,
     liveFps > 0
       ? `${liveFps} FPS (${liveMs.toFixed(1)} ms) · ${backendBadge}${perf ? ` · DPR ${perf.pixelRatio.toFixed(2)}` : ''}`
       : `FPS: измерение... · ${backendBadge}`,

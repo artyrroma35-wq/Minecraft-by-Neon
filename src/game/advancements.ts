@@ -285,7 +285,9 @@ export function isInteractiveBlock(blockId: BlockId): boolean {
     blockId === BlockId.StoneButtonPressed ||
     blockId === BlockId.TNT ||
     blockId === BlockId.EndPortalFrame ||
-    blockId === BlockId.DragonEgg
+    blockId === BlockId.DragonEgg ||
+    blockId === BlockId.BrewingStand ||
+    blockId === BlockId.DungeonAltar
   );
 }
 
@@ -312,6 +314,10 @@ export function getBlockInteractionHint(
       return 'ПКМ: Починить, объединить и переименовать';
     case BlockId.Beacon:
       return 'ПКМ: Настроить ауру Маяка';
+    case BlockId.BrewingStand:
+      return 'ПКМ: Открыть Варочную стойку (Алхимия)';
+    case BlockId.DungeonAltar:
+      return 'ПКМ: Пробудить Иссушителя (Босс)';
     case BlockId.Conduit:
       return 'ПКМ: Проверить силу Морского источника';
     case BlockId.Campfire:

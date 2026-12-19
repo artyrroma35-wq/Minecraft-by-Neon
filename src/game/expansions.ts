@@ -400,6 +400,9 @@ export type ParsedCommand =
   | { type: 'locate'; structure: string }
   | { type: 'dim'; dimension: 'overworld' | 'nether' | 'end' }
   | { type: 'waypoint'; name: string }
+  | { type: 'dungeon'; teleport: boolean }
+  | { type: 'wither' }
+  | { type: 'brew' }
   | { type: 'error'; message: string };
 
 function normalizeSlug(s: string): string {
@@ -725,6 +728,22 @@ export function parseChatCommand(raw: string): ParsedCommand | null {
       return { type: 'waypoint', name: name.slice(0, 24) };
     }
 
+    case 'dungeon':
+    case 'crypt':
+    case 'склеп': {
+      const arg = (parts[1] ?? '').toLowerCase();
+      return { type: 'dungeon', teleport: arg === 'tp' || arg === 'go' || arg === 'тп' };
+    }
+
+    case 'wither':
+    case 'иссушитель':
+      return { type: 'wither' };
+
+    case 'brew':
+    case 'alchemy':
+    case 'алхимия':
+      return { type: 'brew' };
+
     default:
       return { type: 'error', message: `Неизвестная команда /${cmd}. Введите /help.` };
   }
@@ -750,6 +769,7 @@ export const WORLD_LANDMARKS: ReadonlyArray<{
   color: string;
 }> = [
   { id: 'lm_cabin', name: 'Хижина исследователя', x: -8, y: 24, z: -8, dimension: 'overworld', color: '#f59e0b' },
+  { id: 'lm_starter_crypt', name: 'Склеп Забытых Алхимиков', x: 19, y: 24, z: -29, dimension: 'overworld', color: '#a855f7' },
   { id: 'lm_village', name: 'Деревня жителей', x: 24, y: 24, z: -12, dimension: 'overworld', color: '#22c55e' },
   { id: 'lm_portal', name: 'Разрушенный портал', x: 8, y: 23, z: -24, dimension: 'overworld', color: '#a855f7' },
   { id: 'lm_outpost', name: 'Аванпост разбойников', x: 38, y: 26, z: -34, dimension: 'overworld', color: '#ef4444' },

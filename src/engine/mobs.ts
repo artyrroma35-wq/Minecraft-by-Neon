@@ -1,6 +1,15 @@
 import * as THREE from 'three/webgpu';
 import { BlockId, isBlockSolid } from '../game/blocks';
 import { canBreedMobWithItem } from '../game/farming';
+import {
+  WITHER_MAX_HP,
+  WITHER_REGEN_PER_SEC,
+  computeWitherIncomingDamage,
+  evaluateWitherPhase,
+  getWitherVolleySpec,
+  type WitherDamageSource,
+} from '../game/witherBoss';
+import { createWitherArmorShieldMesh } from './systems/witherBossSystem';
 import { canHostileSpawnAtLight, sampleWorldBlockLight } from '../game/lighting';
 import { createMobAnimState, MobAnimState, stepMobAnimation } from '../game/mobAnimation';
 import {
@@ -110,6 +119,8 @@ export interface MobEntity {
   tintState: number;
   shadowDisc: THREE.Mesh;
   glbRig?: ArticulatedMobGlbRig | null;
+  armorShieldMesh?: THREE.Mesh;
+  witherPhase?: 1 | 2;
 }
 
 export interface MobArrowShot {
@@ -120,12 +131,15 @@ export interface MobArrowShot {
   vy: number;
   vz: number;
   isFireball?: boolean;
+  isWitherSkull?: boolean;
 }
 
 export interface ActiveBossHud {
   name: string;
   hp: number;
   maxHp: number;
+  phase?: 1 | 2;
+  armored?: boolean;
 }
 
 export interface MobUpdateResult {
@@ -1240,7 +1254,7 @@ export class MobManager {
       kind === 'warden'
         ? 240
         : kind === 'wither_boss'
-          ? 120
+          ? WITHER_MAX_HP
           : kind === 'ravager'
             ? 80
             : kind === 'guardian'
@@ -1262,8 +1276,11 @@ export class MobManager {
                             : kind === 'chicken'
                               ? 6
                               : 10;
+    let armorShieldMesh: THREE.Mesh | undefined;
     if (kind === 'wither_boss') {
-      group.scale.set(1.22, 1.22, 1.22);
+      group.scale.set(1.26, 1.26, 1.26);
+      armorShieldMesh = createWitherArmorShieldMesh();
+      group.add(armorShieldMesh);
     } else if (kind === 'warden') {
       group.scale.set(1.16, 1.16, 1.16);
     }
@@ -1318,6 +1335,8 @@ export class MobManager {
       baseMaterials,
       tintState: TINT_NONE,
       shadowDisc,
+      armorShieldMesh,
+      witherPhase: kind === 'wither_boss' ? 1 : undefined,
     };
     this.applyVoxelOverrideToMob(mob);
     this.mobs.push(mob);
@@ -1438,9 +1457,24 @@ export class MobManager {
     return null;
   }
 
-  damageMob(mob: MobEntity, damage: number, fromX: number, fromZ: number): boolean {
+  damageMob(
+    mob: MobEntity,
+    damage: number,
+    fromX: number,
+    fromZ: number,
+    source: WitherDamageSource = 'melee',
+  ): boolean {
     if (mob.dyingTimer > 0 || mob.dead) return false;
-    mob.hp -= damage;
+    if (mob.kind === 'wither_boss') {
+      const res = computeWitherIncomingDamage(damage, source, mob.hp, mob.maxHp);
+      mob.hp = res.nextHp;
+      mob.witherPhase = res.phaseAfter;
+      if (mob.armorShieldMesh) {
+        mob.armorShieldMesh.visible = res.phaseAfter === 2 && !res.defeated;
+      }
+    } else {
+      mob.hp -= damage;
+    }
     mob.hitFlashTimer = 0.22;
     if (mob.kind === 'enderman' || mob.kind === 'piglin') {
       mob.angry = true;
@@ -1456,9 +1490,10 @@ export class MobManager {
     const dx = mob.x - fromX;
     const dz = mob.z - fromZ;
     const len = Math.hypot(dx, dz) || 1;
-    mob.vx = (dx / len) * 6.5;
-    mob.vz = (dz / len) * 6.5;
-    mob.vy = 4.6;
+    const knock = mob.kind === 'wither_boss' ? 2.4 : 6.5;
+    mob.vx = (dx / len) * knock;
+    mob.vz = (dz / len) * knock;
+    mob.vy = mob.kind === 'wither_boss' ? 1.5 : 4.6;
 
     if (mob.hp <= 0) {
       mob.dyingTimer = 0.35;
@@ -1692,11 +1727,25 @@ export class MobManager {
         }
       }
 
-      if (m.kind === 'wither_boss' && distSq < 42 * 42) {
+      if (m.kind === 'wither_boss' && distSq < 48 * 48) {
+        const phase = evaluateWitherPhase(m.hp, m.maxHp);
+        m.witherPhase = phase;
+        if (m.hp > 0 && m.hp < m.maxHp) {
+          m.hp = Math.min(m.maxHp, m.hp + WITHER_REGEN_PER_SEC * dt);
+        }
+        if (m.armorShieldMesh) {
+          m.armorShieldMesh.visible = phase === 2;
+          if (phase === 2) {
+            m.armorShieldMesh.rotation.y += dt * 1.4;
+            m.armorShieldMesh.rotation.x += dt * 0.7;
+          }
+        }
         result.activeBoss = {
-          name: 'Хранитель Незера',
+          name: 'Иссушитель (Wither)',
           hp: Math.max(0, Math.ceil(m.hp)),
           maxHp: m.maxHp,
+          phase,
+          armored: phase === 2,
         };
       } else if (m.kind === 'warden' && distSq < 36 * 36) {
         result.nearWarden = true;
@@ -1911,7 +1960,9 @@ export class MobManager {
           }
         } else if (m.kind === 'blaze' || m.kind === 'wither_boss') {
           const isBoss = m.kind === 'wither_boss';
-          const idealDist = isBoss ? 11 : 8;
+          const witherPhase = isBoss ? evaluateWitherPhase(m.hp, m.maxHp) : 1;
+          const volley = isBoss ? getWitherVolleySpec(witherPhase) : null;
+          const idealDist = volley ? volley.idealDistance : 8;
           m.strafeFlipTimer -= dt;
           if (m.strafeFlipTimer <= 0) {
             m.strafeFlipTimer = 2.0 + Math.random() * 2.4;
@@ -1924,34 +1975,48 @@ export class MobManager {
             dist,
             idealDist - 3,
             idealDist + 3,
-            isBoss ? 3.2 : 2.6,
+            isBoss ? (witherPhase === 2 ? 3.8 : 3.2) : 2.6,
             2.0,
             2.2,
             m.strafeSign,
           );
           targetVx = _mobStrafeVel.x;
           targetVz = _mobStrafeVel.z;
-          if (dist < (isBoss ? 26 : 18) && m.attackCooldown <= 0) {
+          if (dist < (isBoss ? 30 : 18) && m.attackCooldown <= 0) {
             m.telegraphTimer += dt;
-            if (m.telegraphTimer >= (isBoss ? 0.55 : 0.7)) {
+            const telegraphReq = volley ? volley.telegraphSec : 0.7;
+            if (m.telegraphTimer >= telegraphReq) {
               m.telegraphTimer = 0;
-              m.attackCooldown = isBoss ? 1.85 : 2.5;
+              m.attackCooldown = volley ? volley.cooldownSec : 2.5;
               const originY = m.y + (isBoss ? 2.2 : 1.5);
               const targetY = playerY + 1.1;
-              const speed = isBoss ? 20 : 17;
+              const speed = volley ? volley.projectileSpeed : 17;
               const aimDx = playerX - m.x;
               const aimDy = targetY - originY;
               const aimDz = playerZ - m.z;
               const aimLen = Math.hypot(aimDx, aimDy, aimDz) || 1;
-              result.firedArrows.push({
-                x: m.x + (aimDx / aimLen) * 0.9,
-                y: originY,
-                z: m.z + (aimDz / aimLen) * 0.9,
-                vx: (aimDx / aimLen) * speed,
-                vy: (aimDy / aimLen) * speed + 1.1,
-                vz: (aimDz / aimLen) * speed,
-                isFireball: true,
-              });
+              const count = volley ? volley.skullCount : 1;
+              const spread = volley ? volley.spreadRad : 0;
+              const baseYaw = Math.atan2(aimDx, aimDz);
+              const horizLen = Math.hypot(aimDx, aimDz) || 1;
+              const vyRatio = aimDy / aimLen;
+              const horizRatio = horizLen / aimLen;
+
+              for (let s = 0; s < count; s++) {
+                const offset = count > 1 ? (s - (count - 1) / 2) * spread : 0;
+                const dirX = Math.sin(baseYaw + offset) * horizRatio;
+                const dirZ = Math.cos(baseYaw + offset) * horizRatio;
+                result.firedArrows.push({
+                  x: m.x + dirX * 0.95,
+                  y: originY,
+                  z: m.z + dirZ * 0.95,
+                  vx: dirX * speed,
+                  vy: vyRatio * speed + 1.0,
+                  vz: dirZ * speed,
+                  isFireball: true,
+                  isWitherSkull: isBoss,
+                });
+              }
             }
           }
         } else if (m.kind === 'enderman') {
