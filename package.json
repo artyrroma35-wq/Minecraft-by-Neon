@@ -43,7 +43,7 @@
     "@types/google.maps": "^3.67.0",
     "@types/node": "^22.14.0",
     "@types/pg": "^8.23.1",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
     "@types/ws": "^8.18.2",
